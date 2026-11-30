@@ -70,6 +70,8 @@ type PublicRepository = Pick<
   | "claimTurn"
   | "withdrawDeveloperConsent"
   | "withdrawFeedbackWebhook"
+  | "withdrawComplaintConsent"
+  | "withdrawReviewParticipation"
   | "feedbackWebhookOffer"
   | "claimReview"
   | "completeReviewResult"
@@ -378,39 +380,43 @@ export function createPublicInterviewApp(
   configureHttp(app, dependencies.allowedOrigins);
   app.use("/public-interview/*", dependencies.authMiddleware);
 
-  app.post("/public-interview/feedback-consent/withdraw", async (c) => {
-    const body = await readJsonObject(c, 512);
-    if (
-      typeof body.receipt !== "string" || !/^[a-f0-9]{64}$/.test(body.receipt)
-    ) {
-      throw appError(
-        "INVALID_CONSENT_RECEIPT",
+  for (
+    const [purpose, withdraw, invalidMessage] of [
+      [
+        "feedback",
+        "withdrawDeveloperConsent",
         "共有停止リンクを確認してください。",
-        400,
-      );
-    }
-    const withdrawn = await dependencies.repository(c).withdrawDeveloperConsent(
-      await sha256Hex(body.receipt),
-    );
-    return success(c, { withdrawn });
-  });
-
-  app.post("/public-interview/webhook-consent/withdraw", async (c) => {
-    const body = await readJsonObject(c, 512);
-    if (
-      typeof body.receipt !== "string" || !/^[a-f0-9]{64}$/.test(body.receipt)
-    ) {
-      throw appError(
-        "INVALID_CONSENT_RECEIPT",
+      ],
+      [
+        "webhook",
+        "withdrawFeedbackWebhook",
         "通知停止リンクを確認してください。",
-        400,
+      ],
+      [
+        "complaint",
+        "withdrawComplaintConsent",
+        "店舗改善への同意の取り消しリンクを確認してください。",
+      ],
+      [
+        "review",
+        "withdrawReviewParticipation",
+        "口コミ下書きへの同意の取り消しリンクを確認してください。",
+      ],
+    ] as const
+  ) {
+    app.post(`/public-interview/${purpose}-consent/withdraw`, async (c) => {
+      const body = await readJsonObject(c, 512);
+      if (
+        typeof body.receipt !== "string" || !/^[a-f0-9]{64}$/.test(body.receipt)
+      ) {
+        throw appError("INVALID_CONSENT_RECEIPT", invalidMessage, 400);
+      }
+      const withdrawn = await dependencies.repository(c)[withdraw](
+        await sha256Hex(body.receipt),
       );
-    }
-    const withdrawn = await dependencies.repository(c).withdrawFeedbackWebhook(
-      await sha256Hex(body.receipt),
-    );
-    return success(c, { withdrawn });
-  });
+      return success(c, { withdrawn });
+    });
+  }
 
   app.get("/public-interview/stores/:slug", async (c) => {
     const publicSlug = requireString(c.req.param("slug"), {
@@ -718,36 +724,59 @@ export function createPublicInterviewApp(
       p_visit_frequency: validated.visitFrequency,
     };
 
-    const consent = body.developerConsent;
+    function writtenChoice(value: unknown) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return;
+      const choice = value as JsonObject;
+      if (choice.version !== 1 || choice.allow !== true) return;
+      const answers = validated.structuredAnswers.answers as Record<
+        string,
+        SurveyAnswer
+      >;
+      const nominated = typeof choice.questionId === "string" &&
+          Object.hasOwn(answers, choice.questionId)
+        ? answers[choice.questionId]
+        : undefined;
+      const shareable = nominated &&
+        (nominated.type === "short_text" || nominated.type === "long_text") &&
+        typeof nominated.value === "string" &&
+        !/(?:https?:\/\/|www\.|[^\s@]+@[^\s@]+\.[^\s@]+|(?:\d[ .()-]?){8,}|google maps|google business profile)/iu
+          .test(nominated.value);
+      return { questionId: shareable ? choice.questionId : null, choice };
+    }
+
+    const developer = writtenChoice(body.developerConsent);
     let receipt: string | undefined;
-    if (consent && typeof consent === "object" && !Array.isArray(consent)) {
-      const choice = consent as JsonObject;
-      if (choice.version === 1 && choice.allow === true) {
-        const answers = validated.structuredAnswers.answers as Record<
-          string,
-          SurveyAnswer
-        >;
-        const nominated = typeof choice.questionId === "string" &&
-            Object.hasOwn(answers, choice.questionId)
-          ? answers[choice.questionId]
-          : undefined;
-        const shareableText = nominated &&
-          (nominated.type === "short_text" || nominated.type === "long_text") &&
-          typeof nominated.value === "string" &&
-          !/(?:https?:\/\/|www\.|[^\s@]+@[^\s@]+\.[^\s@]+|(?:\d[ .()-]?){8,}|google maps|google business profile)/iu
-            .test(nominated.value);
-        const questionId = shareableText ? choice.questionId : null;
-        if (questionId || validated.rating !== null) {
-          receipt = await dependencies.secretDeriver.subjectHash(
-            "session",
-            `developer-consent:v1:${sessionId}:${authentication.raw}`,
-          );
-          params.p_withdrawal_hash = await sha256Hex(receipt);
-          params.p_question_id = questionId;
-          params.p_review_participation = questionId !== null &&
-            choice.reviewParticipation === true;
-        }
+    let reviewReceipt: string | undefined;
+    if (developer && (developer.questionId || validated.rating !== null)) {
+      receipt = await dependencies.secretDeriver.subjectHash(
+        "session",
+        `developer-consent:v1:${sessionId}:${authentication.raw}`,
+      );
+      params.p_withdrawal_hash = await sha256Hex(receipt);
+      params.p_question_id = developer.questionId;
+      params.p_review_participation = developer.questionId !== null &&
+        developer.choice.reviewParticipation === true;
+      if (params.p_review_participation === true) {
+        reviewReceipt = await dependencies.secretDeriver.subjectHash(
+          "session",
+          `review-participation:v1:${sessionId}:${authentication.raw}`,
+        );
+        params.p_review_withdrawal_hash = await sha256Hex(reviewReceipt);
       }
+    }
+
+    const complaint = writtenChoice(body.complaintConsent);
+    let complaintReceipt: string | undefined;
+    if (complaint?.questionId) {
+      complaintReceipt = await dependencies.secretDeriver.subjectHash(
+        "session",
+        `complaint-consent:v1:${sessionId}:${authentication.raw}`,
+      );
+      params.p_complaint_withdrawal_hash = await sha256Hex(complaintReceipt);
+      params.p_complaint_question_id = complaint.questionId;
+      params.p_withdrawal_hash ??= null;
+      params.p_question_id ??= null;
+      params.p_review_participation ??= false;
     }
     const webhookChoice = body.webhookConsent;
     let webhookReceipt: string | undefined;
@@ -784,6 +813,12 @@ export function createPublicInterviewApp(
         : {}),
       ...(webhookReceipt && claim.webhook_consent_saved === true
         ? { webhookWithdrawalReceipt: webhookReceipt }
+        : {}),
+      ...(complaintReceipt && claim.complaint_consent_saved === true
+        ? { complaintWithdrawalReceipt: complaintReceipt }
+        : {}),
+      ...(reviewReceipt && claim.review_participation_saved === true
+        ? { reviewWithdrawalReceipt: reviewReceipt }
         : {}),
     });
   });

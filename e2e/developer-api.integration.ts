@@ -410,7 +410,14 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
           : [question.options?.[0]?.value];
         return [[question.id, { type: question.type, value }]];
       }));
-      return await request<{ data: { withdrawalReceipt?: string } }>(
+      return await request<
+        {
+          data: {
+            withdrawalReceipt?: string;
+            reviewWithdrawalReceipt?: string;
+          };
+        }
+      >(
         `${publicPath}/sessions/${session.data.sessionId}/turns`,
         200,
         {
@@ -445,6 +452,11 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
     assert(
       selected.data.withdrawalReceipt && withdrawable.data.withdrawalReceipt,
     );
+    assert(selected.data.reviewWithdrawalReceipt);
+    assert(
+      selected.data.reviewWithdrawalReceipt !== selected.data.withdrawalReceipt,
+    );
+    assertEquals(withdrawable.data.reviewWithdrawalReceipt, undefined);
     const listFeedback = (suffix = "") =>
       request<
         {
@@ -453,6 +465,7 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
             text: string;
             rating: number;
             provenance: string;
+            reviewParticipation: boolean;
           }[];
           nextCursor: string | null;
         }
@@ -479,6 +492,7 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
     assert(list.every((record) => record.provenance === "first_party"));
     const consented = list.find((record) => record.text === words);
     assert(consented);
+    assertEquals(consented.reviewParticipation, true);
     const analysis = () =>
       request<
         {
@@ -658,6 +672,24 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
     );
     assert(history.data.some(({ id }) => id === quotation.data.id));
     assert(!JSON.stringify(history).includes(words));
+
+    assertEquals(
+      (await request<{ data: { withdrawn: boolean } }>(
+        `${publicPath}/review-consent/withdraw`,
+        200,
+        {
+          method: "POST",
+          payload: { receipt: selected.data.reviewWithdrawalReceipt },
+        },
+      )).data.withdrawn,
+      true,
+    );
+    const stillShared = (await listFeedback()).data.find(({ id }) =>
+      id === consented.id
+    );
+    assertEquals(stillShared?.text, words);
+    assertEquals(stillShared?.reviewParticipation, false);
+    await draft(locationPath, review, 422, reviewKey);
 
     await request(`${publicPath}/feedback-consent/withdraw`, 200, {
       method: "POST",
