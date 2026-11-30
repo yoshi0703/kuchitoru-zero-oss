@@ -108,9 +108,9 @@ Flat and nested operations enqueue from new entries in the Developer API idempot
 
 ### Other event producers
 
-Ranking and audit notifications require a server-verified C owned-evidence record or F independent diagnosis, plus explicit sharing to a currently authorized recipient. Manual ranks, legacy diagnoses, GBP records, and unknown-source rows remain ineligible. The current schemas provide no integrated sharing record for these event types.
+The event table above lists every active producer. Ranking measurements and audits have no destination-specific sharing record. The worker does not forward manual ranks, older diagnoses, GBP-derived data, or records of unknown origin.
 
-Once the parent verifies the human proposal review contract, use a new migration to enqueue a decision notification atomically on the first persisted decision in `private.developer_api_proposal_decisions`. Resolve the store through the linked proposal, check current recipient authorization, and use the proposal ID and allowlisted decision metadata. Keep the reviewer identity out of the payload. Approval and rejection are internal decisions. Reserve `action.approval_requested` for a verified transition into approval pending, and `action.completed` or `action.failed` for verified terminal execution transitions. Keep new producers disconnected until their source, transition, and sharing contracts are verified. Legacy rows are ineligible.
+The human proposal review stores a local approval or rejection. It does not execute an action or grant a recipient permission to receive a decision. Approval requests and terminal execution results need a persisted transition and current permission for the specific recipient. Existing proposals, decisions, and historical rows are never replayed as new action events.
 
 ## Local n8n rehearsal and CI
 
@@ -120,9 +120,9 @@ Run the rehearsal from the repository root with Node.js 24, Deno 2.9.2, OpenSSL,
 sh scripts/outbox/rehearsal/run.sh
 ```
 
-The rehearsal creates an internal Docker network with no published ports. PostgreSQL applies Stream C and each outbox migration in order. Synthetic legacy and GBP inputs test each outbox boundary, and simulated outstanding work checks upgrade quarantine. The public QR handler runs on loopback and uses the disposable PostgREST gateway. The rehearsal exercises omitted, denied and granted Developer API consent, then tests the separate webhook choice. It verifies rollback on enqueue failure, affirmative consent, omitted and denied choices, wrong-store and wrong-version choices, replay, withdrawal, and replacement of a disclosed destination.
+The rehearsal creates an internal Docker network with no published ports. PostgreSQL applies the Developer API and outbox migrations in order. Synthetic legacy and GBP inputs test each outbox boundary, and simulated outstanding work checks upgrade quarantine. The public QR handler runs on loopback and uses the disposable PostgREST gateway. The rehearsal exercises omitted, denied and granted Developer API consent, then tests the separate webhook choice. It verifies rollback on enqueue failure, affirmative consent, omitted and denied choices, wrong-store and wrong-version choices, replay, withdrawal, and replacement of a disclosed destination.
 
-The n8n CLI imports and activates the workflow locally. It records a signed QR notification and authorized C events at the isolated receiver. The relay returns `503` after recording the first receipt, and redelivery returns `204` without duplicating it. The rehearsal also checks historical materialization and backfills, persistent IDs, and wrong-store registration. The TLS relay verifies that post-claim withdrawal, recipient revocation, and disclosure replacement stop the HTTP request itself.
+The n8n CLI imports and activates the workflow locally. It records a signed QR notification and authorized report and proposal events at the isolated receiver. The relay returns `503` after recording the first receipt, and redelivery returns `204` without duplicating it. The rehearsal also checks historical materialization and backfills, persistent IDs, and wrong-store registration. The TLS relay verifies that post-claim withdrawal, recipient revocation, and disclosure replacement stop the HTTP request itself.
 
 Auth records, Turnstile verification, and receiver certificates are synthetic fixtures. The script prints only stages and results. The independent reusable GitHub Actions workflow runs the same local script and Node tests.
 
