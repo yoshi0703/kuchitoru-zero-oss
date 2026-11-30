@@ -9,6 +9,7 @@ The outbox is opt-in for self-hosted Community installations. An eligible operat
 | `feedback.received` | `public_interview` | A newly submitted QR survey with explicit notification consent for the store's published disclosure. |
 | `report.generated` | `developer_report` | A newly created location-status report, or a nested report based entirely on active survey-publication state recorded by the server. |
 | `proposal.created` | `developer_proposal` | A location-status proposal, or a nested proposal based entirely on the same server-recorded state. |
+| `action.approval_requested` | `developer_proposal_review` | A store owner or admin explicitly requested a human review of a pending first-party proposal, selected a destination and authorized its notification. |
 
 Each body contains `version`, `id`, `type`, `origin`, `storeId`, `resourceId`, and `occurredAt` (UTC). For reports and proposals, the resource UUID matches the persistent ID returned by the Developer API. A feedback notification uses an opaque consent-record UUID. The envelope carries identifiers and event metadata only.
 
@@ -110,7 +111,7 @@ Flat and nested operations enqueue from new entries in the Developer API idempot
 
 The event table above lists every active producer. Ranking measurements and audits have no destination-specific sharing record. The worker does not forward manual ranks, older diagnoses, GBP-derived data, or records of unknown origin.
 
-The human proposal review stores a local approval or rejection. It does not execute an action or grant a recipient permission to receive a decision. Approval requests and terminal execution results need a persisted transition and current permission for the specific recipient. Existing proposals, decisions, and historical rows are never replayed as new action events.
+In the store's proposal review screen, choose **Request approval**, select the exact destination and confirm the metadata to send. The recipient needs an active store-bound `proposals:read` token. On every attempt, the worker rechecks the requester's store role, the selected recipient, eligibility of the proposal's evidence, and its pending status. Creating, approving or rejecting a proposal alone sends no approval-request notification. Historical decisions are not replayed. There is no producer for terminal action execution results.
 
 ## Local n8n rehearsal and CI
 
