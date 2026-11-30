@@ -96,9 +96,11 @@ export async function rotateCredentials(
   return result;
 }
 
-// A single bound parameter carries all values as Base64 JSON through stdin.
-// SQL statements, process arguments, and SQL error logs do not contain it.
-const INPUT = "convert_from(decode($1, 'base64'), 'UTF8')::jsonb";
+// Only the pagination cursor is bound as a SQL parameter. Encrypted batches
+// use COPY data so the payload stays out of statement and bind-parameter logs.
+const CURSOR_INPUT = "convert_from(decode($1, 'base64'), 'UTF8')::jsonb";
+const BATCH_INPUT =
+  "convert_from(decode((select payload from pg_temp.rotation_input), 'base64'), 'UTF8')::jsonb";
 const PG_VARIABLES = ["PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD"];
 const APP_VARIABLES = [
   "AI_CREDENTIALS_MASTER_KEY_V1",
@@ -114,7 +116,7 @@ with credentials as (
   select store_id, 'integration' as kind, provider, credential_ciphertext, credential_iv, key_version
   from private.meo_provider_connections
 ), cursor_position as (
-  select * from jsonb_to_recordset(${INPUT}) as t("storeId" uuid, kind text, provider text)
+  select * from jsonb_to_recordset(${CURSOR_INPUT}) as t("storeId" uuid, kind text, provider text)
 ), page as (
   select credential.store_id as "storeId", credential.kind, credential.provider,
     credential.credential_ciphertext as ciphertext, credential.credential_iv as iv,
@@ -140,7 +142,7 @@ const casMatches = `
 
 const REPLACE_PAGE = `
 with batch as materialized (
-  select * from jsonb_to_recordset(${INPUT}) as t(
+  select * from jsonb_to_recordset(${BATCH_INPUT}) as t(
     "storeId" uuid, kind text, provider text, "oldVersion" smallint, "oldCiphertext" text,
     "oldIv" text, "keyVersion" smallint, ciphertext text, iv text
   )
@@ -171,15 +173,12 @@ export class PostgresCredentialRotationStore
       ...connection,
       PGCONNECT_TIMEOUT: "5",
       PGAPPNAME: "community_credential_rotation",
-      PGOPTIONS: "-c search_path=pg_catalog -c statement_timeout=15000 " +
-        "-c lock_timeout=4000 -c log_parameter_max_length=0 " +
-        "-c log_parameter_max_length_on_error=0",
+      PGOPTIONS:
+        "-c search_path=pg_catalog -c statement_timeout=15000 -c lock_timeout=4000",
     };
   }
 
-  async #query(sql: string, parameters: unknown): Promise<unknown> {
-    const parameter = new TextEncoder().encode(JSON.stringify(parameters))
-      .toBase64();
+  async #query(script: string): Promise<unknown> {
     const child = new Deno.Command("psql", {
       args: [
         "--no-psqlrc",
@@ -196,7 +195,7 @@ export class PostgresCredentialRotationStore
       stderr: "piped",
     }).spawn();
     const output = child.output();
-    const input = new Response(`${sql}\n\\bind ${parameter}\n\\g\n`).body!;
+    const input = new Response(script).body!;
     const [result, written] = await Promise.allSettled([
       output,
       input.pipeTo(child.stdin),
@@ -209,25 +208,35 @@ export class PostgresCredentialRotationStore
   }
 
   async readPage(after: Cursor | null): Promise<CredentialRow[]> {
+    const cursor = new TextEncoder().encode(
+      JSON.stringify(after ? [after] : []),
+    )
+      .toBase64();
     return await this.#query(
-      READ_PAGE,
-      after ? [after] : [],
+      `${READ_PAGE}\n\\bind ${cursor}\n\\g\n`,
     ) as CredentialRow[];
   }
 
   async replacePage(replacements: Replacement[]): Promise<number> {
-    return await this.#query(
-      REPLACE_PAGE,
-      replacements.map(({ previous, next }) => ({
-        ...next,
-        storeId: previous.storeId,
-        kind: previous.kind,
-        provider: previous.provider,
-        oldVersion: previous.keyVersion,
-        oldCiphertext: previous.ciphertext,
-        oldIv: previous.iv,
-      })),
-    ) as number;
+    const batch = replacements.map(({ previous, next }) => ({
+      ...next,
+      storeId: previous.storeId,
+      kind: previous.kind,
+      provider: previous.provider,
+      oldVersion: previous.keyVersion,
+      oldCiphertext: previous.ciphertext,
+      oldIv: previous.iv,
+    }));
+    const payload = new TextEncoder().encode(JSON.stringify(batch)).toBase64();
+    return await this.#query(`
+begin;
+create temporary table rotation_input (payload text not null) on commit drop;
+\\copy pg_temp.rotation_input (payload) from stdin
+${payload}
+\\.
+${REPLACE_PAGE};
+commit;
+`) as number;
   }
 }
 
