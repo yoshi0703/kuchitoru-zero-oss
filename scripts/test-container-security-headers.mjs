@@ -50,7 +50,7 @@ async function waitForHttp(id) {
 }
 
 function expectedHeaders(html, { appOrigin, supabaseUrl }) {
-  const scripts = [...html.matchAll(/<script\b([^>]*)>([^]*?)<\/script>/gi)]
+  const scripts = [...html.matchAll(/<script(?=\s|>)([^>]*)>([^]*?)<\/script\s*>/gi)]
   assert.ok(scripts.some(([, attrs]) => /\bsrc=["']\/runtime-config\.js["']/i.test(attrs)))
   const hashes = scripts.filter(([, attrs]) => !/\ssrc\s*=/i.test(attrs)).map(([, , source]) => {
     const digest = createHash('sha256').update(source.replace(/\r\n?/g, '\n')).digest('base64')
@@ -59,8 +59,8 @@ function expectedHeaders(html, { appOrigin, supabaseUrl }) {
   assert.ok(hashes.length > 0, 'Expected at least one inline script in served index.html')
   return globalBlock
     .replaceAll('__INLINE_SCRIPT_HASHES__', hashes.join(' '))
-    .replaceAll('__APP_ORIGIN__', appOrigin)
-    .replaceAll('__SUPABASE_ORIGIN__', supabaseUrl)
+    .replaceAll(' __APP_ORIGIN__', appOrigin ? ` ${appOrigin}` : '')
+    .replaceAll(' __SUPABASE_ORIGIN__', supabaseUrl ? ` ${supabaseUrl}` : '')
     .split(/\r?\n/).slice(1).map((line) => {
       const header = line.trim()
       const separator = header.indexOf(': ')
@@ -69,11 +69,13 @@ function expectedHeaders(html, { appOrigin, supabaseUrl }) {
     })
 }
 
-async function verifyServing(id, config) {
+async function verifyServing(id, config, policyOrigins = config) {
   const base = await waitForHttp(id)
   const landing = await request(base, '/')
   const html = await landing.text()
-  const policy = expectedHeaders(html, config)
+  const policy = expectedHeaders(html, policyOrigins)
+  const htmlWithTagWhitespace = html.replace(/<\/script\s*>/gi, '</script >')
+  assert.deepEqual(expectedHeaders(htmlWithTagWhitespace, policyOrigins), policy)
   const assetPath = html.match(/<script\b[^>]*\ssrc=["'](\/assets\/[^"']+)["']/i)?.[1]
   assert.ok(assetPath, 'Expected a JavaScript asset in served index.html')
 
@@ -130,15 +132,39 @@ await withContainer({
   turnstileSiteKey: 'turnstile_ci_fixture',
 }))
 
-for (const [variable, value] of [
-  ['KUCHITORU_APP_ORIGIN', 'http://community.deployment.invalid'],
-  ['KUCHITORU_SUPABASE_URL', 'https://supabase.deployment.invalid/path'],
+await withContainer({
+  KUCHITORU_APP_ORIGIN: 'http://localhost:3000',
+  KUCHITORU_SUPABASE_URL: 'http://127.0.0.1:8000',
+}, (id) => verifyServing(id, {
+  appOrigin: 'http://localhost:3000',
+  supabaseUrl: 'http://127.0.0.1:8000',
+}))
+await withContainer({
+  KUCHITORU_APP_ORIGIN: 'http://[::1]:3000',
+  KUCHITORU_SUPABASE_URL: 'http://[0:0:0:0:0:0:0:1]:3000/',
+}, (id) => verifyServing(id, {
+  appOrigin: 'http://[::1]:3000',
+  supabaseUrl: 'http://[0:0:0:0:0:0:0:1]:3000',
+}, {
+  appOrigin: '',
+  supabaseUrl: '',
+}))
+
+const invalidOrigin = 'must be an HTTPS origin'
+const unsupportedIp = 'Use a DNS hostname or a same-origin reverse proxy.'
+for (const [variable, value, diagnostic] of [
+  ['KUCHITORU_APP_ORIGIN', 'http://community.deployment.invalid', invalidOrigin],
+  ['KUCHITORU_SUPABASE_URL', 'https://supabase.deployment.invalid/path', invalidOrigin],
+  ['KUCHITORU_SUPABASE_URL', 'https://192.0.2.10:8443', unsupportedIp],
+  ['KUCHITORU_SUPABASE_URL', 'https://[2001:db8::10]:8443', unsupportedIp],
 ]) {
   await withContainer({ [variable]: value }, async (id) => {
     for (let attempt = 0; attempt < 40; attempt++) {
       if (docker('inspect', '--format', '{{.State.Status}}', id) === 'exited') {
         assert.notEqual(docker('inspect', '--format', '{{.State.ExitCode}}', id), '0', variable)
-        assert.ok(containerLogs(id).includes(`${variable} must be an HTTPS origin`), variable)
+        const logs = containerLogs(id)
+        assert.ok(logs.includes(variable) && logs.includes(diagnostic), variable)
+        assert.ok(!logs.includes(value), `${variable}: invalid input must not be logged`)
         return
       }
       await setTimeout(250)

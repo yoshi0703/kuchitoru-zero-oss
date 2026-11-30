@@ -46,9 +46,10 @@ export function parseExactPublicOrigin(value, variableName) {
 }
 
 export function createInlineScriptSourceList(document) {
-  const hashes = [...document.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]
-    .map((match) => {
-      const source = match[1].replace(/\r\n?/g, '\n')
+  const hashes = [...document.matchAll(/<script(?=\s|>)([^>]*)>([\s\S]*?)<\/script\s*>/gi)]
+    .filter(([, attributes]) => !/\ssrc\s*=/i.test(attributes))
+    .map(([, , body]) => {
+      const source = body.replace(/\r\n?/g, '\n')
       return `'sha256-${createHash('sha256').update(source).digest('base64')}'`
     })
 

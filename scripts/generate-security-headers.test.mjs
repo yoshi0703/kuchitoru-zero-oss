@@ -39,8 +39,16 @@ describe('security header generation', () => {
     expect(sourceList).toMatch(/^'sha256-[A-Za-z0-9+/]+=*'$/)
   })
 
+  it('hashes inline scripts with whitespace before the closing bracket', () => {
+    const inline = '<script>window.theme = "dark"</script>'
+    expect(createInlineScriptSourceList(
+      '<script data-src="theme">window.theme = "dark"</SCRIPT \t>\n' +
+      '<script src = "/app.js"></script >',
+    )).toBe(createInlineScriptSourceList(inline))
+  })
+
   it('renders only global Nginx headers with hashes of the supplied HTML', () => {
-    const distributedHtml = '<script>window.theme = "light"\r\n</script><script src="/runtime-config.js"></script>'
+    const distributedHtml = '<script>window.theme = "light"\r\n</script ><script src="/runtime-config.js"></script>'
     const nginxTemplate = renderNginxSecurityHeaders(`${template}  X-Content-Type-Options: nosniff\n\n/assets/*\n  Cache-Control: immutable\n`, distributedHtml)
     const hash = createInlineScriptSourceList('<script>window.theme = "light"\n</script>')
 
