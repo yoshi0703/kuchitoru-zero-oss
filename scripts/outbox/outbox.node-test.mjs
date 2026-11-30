@@ -86,11 +86,16 @@ test('the distribution migrate command only runs the migration service for an ex
   const script = join(bin, 'self-host.sh')
   await copyFile(new URL('../self-host.sh', import.meta.url), script)
   await writeFile(join(bin, 'git'), "#!/bin/sh\nprintf 'synthetic-sha\\n'\n", { mode: 0o700 })
-  await writeFile(join(bin, 'docker'), "#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit \"$TEST_COMPOSE_EXIT\"\n", { mode: 0o700 })
+  await writeFile(join(bin, 'docker'), [
+    '#!/bin/sh',
+    'if [ "$1" = version ]; then echo "$TEST_ENGINE"; exit 0; fi',
+    'printf \'%s\\n\' "$@"',
+    'exit "$TEST_COMPOSE_EXIT"',
+  ].join('\n'), { mode: 0o700 })
 
-  const migrate = (exit = '0') => spawnSync('sh', [script, 'migrate'], {
+  const migrate = (exit = '0', engine = '28.0.0') => spawnSync('sh', [script, 'migrate'], {
     encoding: 'utf8',
-    env: { PATH: `${bin}:${process.env.PATH}`, TEST_COMPOSE_EXIT: exit },
+    env: { PATH: `${bin}:${process.env.PATH}`, TEST_COMPOSE_EXIT: exit, TEST_ENGINE: engine },
   })
   const missing = migrate()
   assert.equal(missing.status, 1)
@@ -100,11 +105,26 @@ test('the distribution migrate command only runs the migration service for an ex
   await mkdir(bundle, { recursive: true })
   await writeFile(join(bundle, '.env'), '')
   await writeFile(join(bundle, 'docker-compose.yml'), '')
+  const envoy = join(bundle, 'volumes/api/envoy')
+  await mkdir(envoy, { recursive: true })
+  await writeFile(join(envoy, 'lds.template.yaml'), [
+    'resources:',
+    '  - resource:',
+    '    name: supabase',
+    '      inline_string: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% %REQ(REFERER)%"',
+    '',
+  ].join('\n'))
+  await copyFile(new URL('../../deploy/self-hosted/envoy-ingress.awk', import.meta.url), join(root, 'deploy/self-hosted/envoy-ingress.awk'))
+  const oldEngine = migrate('0', '27.0.0')
+  assert.equal(oldEngine.status, 1)
+  assert.match(oldEngine.stderr, /Docker Engine 28/)
+  assert.equal(oldEngine.stdout, '')
   const ready = migrate()
   assert.equal(ready.status, 0)
   assert.deepEqual(ready.stdout.trim().split('\n'), [
     'compose', '--env-file', '.env', '-f', 'docker-compose.yml',
     '-f', join(root, 'deploy/self-hosted/community.compose.yml'),
+    '-f', join(root, 'deploy/self-hosted/community.dev.compose.yml'),
     'run', '--rm', '--no-deps', 'community-migrate',
   ])
   assert.equal(migrate('17').status, 17)
