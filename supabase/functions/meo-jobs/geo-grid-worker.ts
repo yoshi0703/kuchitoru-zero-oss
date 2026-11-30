@@ -17,6 +17,7 @@ type GridJob = {
   store_id: string;
   claim_token: string;
   stage: "submit" | "poll";
+  recurring?: boolean;
   attempt_count: number;
   max_attempts: number;
   provider_task_id: string | null;
@@ -52,18 +53,44 @@ export function createGeoGridWorker(deps: {
   client: (
     credential: DataForSeoCredential,
   ) => Pick<DataForSeoClient, "submitMapsTask" | "mapsTask">;
-  tariff: GridTariff | null;
+  tariff: GridTariff | null | (() => GridTariff | null);
   now?: () => number;
 }) {
   const now = deps.now ?? Date.now;
+  const tariffParams = () => {
+    const tariff = typeof deps.tariff === "function"
+      ? deps.tariff()
+      : deps.tariff;
+    return {
+      p_task_usd_micros: tariff?.usdMicros ?? null,
+      p_tariff_reference: tariff?.reference ?? null,
+    };
+  };
 
   return {
-    claim(limit: number, workerId: string, leaseSeconds: number) {
-      return deps.repository.rpc<GridJob[]>("internal_meo_geo_grid_claim", {
+    scheduleDue(limit: number) {
+      return deps.repository.rpc<number>("internal_meo_geo_grid_schedule_due", {
         p_limit: limit,
-        p_worker_id: workerId,
-        p_lease_seconds: leaseSeconds,
+        ...tariffParams(),
       });
+    },
+
+    claim(
+      limit: number,
+      workerId: string,
+      leaseSeconds: number,
+      includeSchedule = false,
+    ) {
+      return deps.repository.rpc<GridJob[]>(
+        includeSchedule
+          ? "internal_meo_geo_grid_claim_with_schedule"
+          : "internal_meo_geo_grid_claim",
+        {
+          p_limit: limit,
+          p_worker_id: workerId,
+          p_lease_seconds: leaseSeconds,
+        },
+      );
     },
 
     async process(
@@ -71,6 +98,7 @@ export function createGeoGridWorker(deps: {
       canDispatch: () => boolean = () => true,
     ): Promise<JobOutcome> {
       const claim = { p_job_id: job.job_id, p_claim_token: job.claim_token };
+      const recurringSubmit = job.stage === "submit" && job.recurring === true;
       const settle = (data: Settle) =>
         deps.repository.rpc<string>("internal_meo_geo_grid_settle", {
           ...claim,
@@ -95,11 +123,13 @@ export function createGeoGridWorker(deps: {
         competitorPlaceId?: string | null;
         reason?: string;
         retryAt?: string;
-      }>("internal_meo_geo_grid_prepare", {
-        ...claim,
-        p_task_usd_micros: deps.tariff?.usdMicros ?? null,
-        p_tariff_reference: deps.tariff?.reference ?? null,
-      });
+        recurring?: boolean;
+      }>(
+        recurringSubmit
+          ? "internal_meo_geo_grid_recurring_prepare"
+          : "internal_meo_geo_grid_prepare",
+        { ...claim, ...tariffParams() },
+      );
       if (!prepared.connection) {
         if (prepared.retryAt) {
           return await retry("GRID_COOLDOWN_ACTIVE", prepared.retryAt);
@@ -125,8 +155,43 @@ export function createGeoGridWorker(deps: {
         await settle({ p_state: "failed", p_error: "GRID_CONNECTION_INVALID" });
         return "failed";
       }
-      // A submit marker may already exist. Keep the lease and marker intact
-      // when there is no time to dispatch and persist a response.
+      if (recurringSubmit) {
+        if (prepared.recurring !== true) {
+          await settle({
+            p_state: "failed",
+            p_error: "GRID_DISPATCH_NOT_AUTHORIZED",
+          });
+          return "failed";
+        }
+        if (!canDispatch()) throw new Error("WORKER_DEADLINE");
+        const authorization = await deps.repository.rpc<{
+          allowed?: boolean;
+          reason?: string;
+          validUntil?: string;
+        }>("internal_meo_geo_grid_recurring_authorize_dispatch", {
+          ...claim,
+          ...tariffParams(),
+        });
+        if (authorization?.allowed !== true) {
+          const ambiguous = authorization?.reason === "GRID_SUBMISSION_UNKNOWN";
+          await settle({
+            p_state: ambiguous ? "attention_required" : "failed",
+            p_error: authorization?.reason ?? "GRID_DISPATCH_NOT_AUTHORIZED",
+          });
+          return ambiguous ? "attentionRequired" : "failed";
+        }
+        const validUntil = Date.parse(authorization.validUntil ?? "");
+        if (!(validUntil > now())) {
+          await settle({
+            p_state: "failed",
+            p_error: "GRID_DISPATCH_AUTHORIZATION_EXPIRED",
+          });
+          return "failed";
+        }
+      }
+
+      // A permit may already have been recorded while the RPC was in flight.
+      // Keep it and the claim intact if the deadline elapsed before dispatch.
       if (!canDispatch()) throw new Error("WORKER_DEADLINE");
       let evidence: Settle | null;
       try {

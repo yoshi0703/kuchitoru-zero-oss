@@ -51,6 +51,17 @@ type GridAccess = {
   connected: boolean;
 };
 
+function specification(spec: Omit<ReturnType<typeof planGrid>, "points">) {
+  return {
+    ...spec,
+    source: GRID_SOURCE,
+    depth: GRID_DEPTH,
+    zoom: GRID_ZOOM,
+    language: "ja",
+    device: "desktop",
+  };
+}
+
 function storeScope(c: Context<AppEnv>) {
   const actor = c.var.supabaseContext.userClaims?.id;
   if (!actor) throw appError("UNAUTHORIZED", "ログインが必要です。", 401);
@@ -70,6 +81,7 @@ const databaseErrors: Record<string, [number, string]> = {
   STORE_ACCESS_DENIED: [403, "店舗へのアクセス権がありません。"],
   GRID_OWNER_REQUIRED: [403, "自動計測は店舗の所有者が開始できます。"],
   GRID_WORKER_DISABLED: [409, "計測ワーカーが無効です。"],
+  GRID_EXECUTION_DISABLED: [409, "順位計測は現在利用できません。"],
   GRID_TARGET_REQUIRED: [409, "店舗設定にGoogle Place IDを登録してください。"],
   GRID_TARIFF_UNAVAILABLE: [
     409,
@@ -98,6 +110,13 @@ const databaseErrors: Record<string, [number, string]> = {
   GRID_ALREADY_RUNNING: [409, "この店舗のグリッド計測は処理中です。"],
   GRID_DAILY_LIMIT: [429, "本日のグリッド計測上限に達しました。"],
   GRID_NOT_FOUND: [404, "グリッド計測が見つかりません。"],
+  INVALID_GRID_SCHEDULE: [400, "頻度、有効期限、上限回数を確認してください。"],
+  GRID_SCHEDULE_CONSENT_REQUIRED: [400, "定期計測の事前承認が必要です。"],
+  GRID_SCHEDULE_ALREADY_ENABLED: [
+    409,
+    "有効な定期計測を停止してから変更してください。",
+  ],
+  GRID_SCHEDULE_NOT_FOUND: [404, "定期計測が見つかりません。"],
 };
 
 export function registerLocalEvidenceRoutes(
@@ -214,14 +233,7 @@ export function registerLocalEvidenceRoutes(
       await run(c, "internal_meo_geo_grid_enqueue", {
         p_key_hash: hashes.keyHash,
         p_request_hash: hashes.requestHash,
-        p_spec: {
-          ...spec,
-          source: GRID_SOURCE,
-          depth: GRID_DEPTH,
-          zoom: GRID_ZOOM,
-          language: "ja",
-          device: "desktop",
-        },
+        p_spec: specification(spec),
         p_points: points,
         p_target_place_id: access.targetPlaceId,
         p_quote: body.quoteId,
@@ -250,6 +262,94 @@ export function registerLocalEvidenceRoutes(
       c,
       await run(c, "internal_meo_geo_grid_set_budget", {
         p_daily_usd_micros: parseGridBudget(body.dailyUsd),
+      }),
+    );
+  });
+  app.get(
+    `${BASE}/rank/grids/schedule`,
+    async (c) =>
+      success(c, await run(c, "internal_meo_geo_grid_schedule_get", {})),
+  );
+  app.post(`${BASE}/rank/grids/schedule`, async (c) => {
+    const key = requireMutationKey(c);
+    const body = await readJsonObject(c, 4_096);
+    if (body.authorized !== true) {
+      throw appError(
+        "GRID_SCHEDULE_CONSENT_REQUIRED",
+        "定期計測の事前承認が必要です。",
+        400,
+      );
+    }
+    const { frequency, expiresAt, maxRuns, quoteId } = body;
+    if (
+      (frequency !== "daily" && frequency !== "weekly") ||
+      typeof expiresAt !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(expiresAt) ||
+      !Number.isFinite(Date.parse(expiresAt)) ||
+      new Date(expiresAt).toISOString() !== expiresAt ||
+      typeof maxRuns !== "number" || !Number.isInteger(maxRuns) ||
+      maxRuns < 1 || maxRuns > 30
+    ) {
+      throw appError(
+        "INVALID_GRID_SCHEDULE",
+        "定期計測の条件を確認してください。",
+        400,
+      );
+    }
+    if (typeof quoteId !== "string" || !/^[a-f0-9]{64}$/.test(quoteId)) {
+      throw appError(
+        "GRID_QUOTE_REQUIRED",
+        "計測プレビューを確認してください。",
+        400,
+      );
+    }
+
+    const plan = planGrid(body);
+    const { points, ...spec } = plan;
+    const { access, quote } = await preview(c, plan);
+    const hashes = await requestHashes(key, c.req.method, c.req.path, {
+      ...spec,
+      quoteId,
+      frequency,
+      expiresAt,
+      maxRuns,
+      authorized: true,
+    });
+    return success(
+      c,
+      await run(c, "internal_meo_geo_grid_schedule_enable", {
+        p_key_hash: hashes.keyHash,
+        p_request_hash: hashes.requestHash,
+        p_spec: specification(spec),
+        p_points: points,
+        p_target_place_id: access.targetPlaceId,
+        p_quote: quoteId,
+        p_current_quote: quote?.quoteId ?? null,
+        p_task_usd_micros: deps.tariff?.usdMicros ?? null,
+        p_tariff_reference: deps.tariff?.reference ?? null,
+        p_worker_enabled: deps.jobsEnabled,
+        p_frequency: frequency,
+        p_expires_at: expiresAt,
+        p_max_runs: maxRuns,
+        p_authorized: true,
+      }),
+      201,
+    );
+  });
+  app.delete(`${BASE}/rank/grids/schedule/:scheduleId`, async (c) => {
+    requireMutationKey(c);
+    const scheduleId = c.req.param("scheduleId");
+    if (!UUID.test(scheduleId)) {
+      throw appError(
+        "GRID_SCHEDULE_NOT_FOUND",
+        "定期計測が見つかりません。",
+        404,
+      );
+    }
+    return success(
+      c,
+      await run(c, "internal_meo_geo_grid_schedule_disable", {
+        p_schedule_id: scheduleId,
       }),
     );
   });

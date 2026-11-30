@@ -120,7 +120,7 @@ export type MeoJobsDependencies = {
   defaultLimit?: number;
   workerId?: string;
   leaseSeconds?: number;
-  geoGrid?: ReturnType<typeof createGeoGridWorker>;
+  geoGrid?: Pick<ReturnType<typeof createGeoGridWorker>, "claim" | "process">;
   monotonicNow?: () => number;
 };
 
