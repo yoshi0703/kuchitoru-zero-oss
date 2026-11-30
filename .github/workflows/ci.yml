@@ -83,6 +83,9 @@ jobs:
       - name: Local Supabase integration flow
         env:
           KUCHITORU_ALLOW_LOCAL_DB_RESET: "1"
+          # The CLI starts this service on demand. GitHub runners can hit the
+          # public ECR data limit before the Edge runtime image is cached.
+          SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
         run: pnpm test:e2e:integration
       - name: Stop local Supabase
         if: always()
