@@ -10,7 +10,7 @@ import {
   type StoredExternalCredential,
 } from "../_shared/meo-provider.ts";
 import type { JsonObject } from "../_shared/types.ts";
-import { type JobOutcome, nextRetryAt } from "./app.ts";
+import { type JobOutcome, nextRetryAt, respectRetryAfter } from "./app.ts";
 
 type GridJob = {
   job_id: string;
@@ -66,7 +66,10 @@ export function createGeoGridWorker(deps: {
       });
     },
 
-    async process(job: GridJob): Promise<JobOutcome> {
+    async process(
+      job: GridJob,
+      canDispatch: () => boolean = () => true,
+    ): Promise<JobOutcome> {
       const claim = { p_job_id: job.job_id, p_claim_token: job.claim_token };
       const settle = (data: Settle) =>
         deps.repository.rpc<string>("internal_meo_geo_grid_settle", {
@@ -122,6 +125,9 @@ export function createGeoGridWorker(deps: {
         await settle({ p_state: "failed", p_error: "GRID_CONNECTION_INVALID" });
         return "failed";
       }
+      // A submit marker may already exist. Keep the lease and marker intact
+      // when there is no time to dispatch and persist a response.
+      if (!canDispatch()) throw new Error("WORKER_DEADLINE");
       let evidence: Settle | null;
       try {
         if (job.stage === "submit") {
@@ -170,17 +176,11 @@ export function createGeoGridWorker(deps: {
         const time = now();
         const backoff = nextRetryAt(job.attempt_count, job.max_attempts, time);
         if (status === 429) {
-          const delay = failure?.retryAfter?.trim() ?? "";
-          const onlyDigits = /^\d+$/.test(delay);
-          const until = onlyDigits
-            ? time + Number(delay) * 1_000
-            : Date.parse(delay);
-          const latest = time + 2 * 60 * 60 * 1_000;
-          const retryAt = Math.max(
-            backoff ? Date.parse(backoff) : time + 30_000,
-            Number.isNaN(until) ? time : Math.min(until, latest),
+          const retryAfter = respectRetryAfter(
+            backoff ?? new Date(time + 30_000).toISOString(),
+            typeof failure?.retryAfter === "string" ? failure.retryAfter : null,
+            time,
           );
-          const retryAfter = new Date(retryAt).toISOString();
           if (job.stage === "submit") {
             // Throttling alone does not establish whether the paid POST was accepted.
             await settle({
