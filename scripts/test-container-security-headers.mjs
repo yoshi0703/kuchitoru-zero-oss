@@ -52,7 +52,7 @@ async function waitForHttp(id) {
 function expectedHeaders(html, { appOrigin, supabaseUrl }) {
   const scripts = [...html.matchAll(/<script\b([^>]*)>([^]*?)<\/script>/gi)]
   assert.ok(scripts.some(([, attrs]) => /\bsrc=["']\/runtime-config\.js["']/i.test(attrs)))
-  const hashes = scripts.filter(([, attrs]) => !/\ssrc\s*=/i.test(attrs)).map(([, source]) => {
+  const hashes = scripts.filter(([, attrs]) => !/\ssrc\s*=/i.test(attrs)).map(([, , source]) => {
     const digest = createHash('sha256').update(source.replace(/\r\n?/g, '\n')).digest('base64')
     return `'sha256-${digest}'`
   })
@@ -61,7 +61,12 @@ function expectedHeaders(html, { appOrigin, supabaseUrl }) {
     .replaceAll('__INLINE_SCRIPT_HASHES__', hashes.join(' '))
     .replaceAll('__APP_ORIGIN__', appOrigin)
     .replaceAll('__SUPABASE_ORIGIN__', supabaseUrl)
-    .split(/\r?\n/).slice(1).map((line) => line.trim().split(/: +/, 2))
+    .split(/\r?\n/).slice(1).map((line) => {
+      const header = line.trim()
+      const separator = header.indexOf(': ')
+      assert.ok(separator > 0, 'Expected a header name and value in the canonical policy')
+      return [header.slice(0, separator), header.slice(separator + 2)]
+    })
 }
 
 async function verifyServing(id, config) {
