@@ -40,11 +40,13 @@ declare global {
   }
 }
 
+const isE2ETestMode = import.meta.env.DEV && runtimeConfig.isE2ETestMode
+
 function TurnstileWidget({ onToken, locale }: { onToken: (token: string) => void; locale: 'ja' | 'en' }) {
   const c = getPublicInterviewCopy(locale)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (runtimeConfig.isE2ETestMode) { onToken('e2e-turnstile-token'); return }
+    if (isE2ETestMode) { onToken('e2e-turnstile-token'); return }
     if (!runtimeConfig.turnstileSiteKey || !ref.current) return
     let widgetId = ''
     const render = () => {
@@ -67,7 +69,7 @@ function TurnstileWidget({ onToken, locale }: { onToken: (token: string) => void
     }
     return () => { existing?.removeEventListener('load', render); if (widgetId) window.turnstile?.remove(widgetId) }
   }, [onToken])
-  if (!runtimeConfig.isE2ETestMode && !runtimeConfig.turnstileSiteKey) return <Notice tone="error">{c.securityUnavailable}</Notice>
+  if (!isE2ETestMode && !runtimeConfig.turnstileSiteKey) return <Notice tone="error">{c.securityUnavailable}</Notice>
   return <div className="turnstile-box" ref={ref} aria-label={c.securityCheck} />
 }
 
