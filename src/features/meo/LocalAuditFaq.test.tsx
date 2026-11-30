@@ -6,6 +6,7 @@ import { I18nProvider } from '../../shared/i18n'
 import { LocalAuditPanel } from './LocalAuditPanel'
 import { getLocalAudit, saveLocalAudit, type LocalAudit } from './local-evidence-api'
 
+vi.mock('../auth/auth-context', () => ({ useAuth: () => ({ user: { id: 'synthetic-faq-owner' } }) }))
 vi.mock('./local-evidence-api', () => ({ getLocalAudit: vi.fn(), saveLocalAudit: vi.fn() }))
 
 const storeId = '44444444-4444-4444-8444-444444444444'

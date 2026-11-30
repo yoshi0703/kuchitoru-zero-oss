@@ -1,4 +1,5 @@
 import type { Context, Hono } from "hono";
+import { registerLocalAuditRunRoutes } from "./local-audit-runs.ts";
 import {
   appError,
   readJsonObject,
@@ -91,6 +92,13 @@ const databaseErrors: Record<string, [number, string]> = {
     409,
     "料金または店舗情報が変わりました。プレビューを更新してください。",
   ],
+  AUDIT_LOGIN_REQUIRED: [401, "診断を記録するにはログインしてください。"],
+  AUDIT_RUN_CONFLICT: [409, "この入力に対する診断結果は記録済みです。"],
+  AUDIT_WEBHOOK_DESTINATION_UNAVAILABLE: [
+    409,
+    "選択した通知先を確認してください。",
+  ],
+  AUDIT_RUN_LIMIT: [429, "直近24時間の診断記録の上限に達しました。"],
   AUDIT_SETTINGS_CHANGED: [409, "店舗設定が変わりました。再確認してください。"],
   AUDIT_OWNER_REQUIRED: [403, "監査の入力は店舗の所有者が保存できます。"],
   AUDIT_REVISION_CONFLICT: [
@@ -139,6 +147,8 @@ export function registerLocalEvidenceRoutes(
       throw error;
     }
   }
+
+  registerLocalAuditRunRoutes(app, run, deps.now ?? Date.now);
 
   async function preview(
     c: Context<AppEnv>,

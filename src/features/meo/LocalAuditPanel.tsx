@@ -4,9 +4,11 @@ import { Link } from 'react-router'
 import { ApiError } from '../../shared/api/http'
 import { useI18n } from '../../shared/i18n'
 import { Button, Notice, PageTitle, Panel } from '../../shared/ui/ui'
+import { useAuth } from '../auth/auth-context'
 import { ownerStorePath, useActiveStoreId } from '../owner/store-scope'
 import { getLocalAudit, saveLocalAudit, type AuditInput, type FaqEvidence, type LocalAudit } from './local-evidence-api'
 import { FaqAuditFields, FaqAuditFinding } from './LocalAuditFaq'
+import { LocalAuditRunPanel } from './LocalAuditRunPanel'
 import './local-evidence.css'
 
 const fields = {
@@ -47,7 +49,7 @@ function faqFromForm(form: FormData): FaqEvidence | undefined {
   return sourceUrl || question || answer ? { sourceUrl, question, answer } : undefined
 }
 
-function LocalAuditEditor({ storeId, initial }: { storeId: string; initial: NonNullable<LocalAudit['editor']> }) {
+function LocalAuditEditor({ storeId, actorId, initial }: { storeId: string; actorId: string; initial: NonNullable<LocalAudit['editor']> }) {
   const { locale } = useI18n()
   const t = (ja: string, en: string) => locale === 'ja' ? ja : en
   const client = useQueryClient()
@@ -61,7 +63,7 @@ function LocalAuditEditor({ storeId, initial }: { storeId: string; initial: NonN
       ...input, expectedRevision: initial.revision, attested,
       expectedSettingsVersion: input.verifySettings ? initial.settingsVersion : null,
     }),
-    onSuccess: (data) => client.setQueryData(['local-seo-audit', storeId], data),
+    onSuccess: (data) => client.setQueryData(['local-seo-audit', storeId, actorId], data),
   })
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -146,14 +148,16 @@ function LocalAuditEditor({ storeId, initial }: { storeId: string; initial: NonN
 export function LocalAuditPanel({ storeId }: { storeId: string }) {
   const { locale } = useI18n()
   const t = (ja: string, en: string) => locale === 'ja' ? ja : en
+  const actorId = useAuth().user?.id
   const local = (values: readonly [string, string]) => t(values[0], values[1])
   const audit = useQuery({
-    queryKey: ['local-seo-audit', storeId],
+    queryKey: ['local-seo-audit', storeId, actorId], enabled: Boolean(actorId),
     queryFn: ({ signal }) => getLocalAudit(storeId, signal),
     retry: false,
   })
   const stamp = (value: string) => new Date(value).toLocaleString(locale)
 
+  if (!actorId) return null
   return (
     <Panel className="local-evidence-audit">
       {audit.isPending ? <p role="status">{t('監査データを読み込んでいます。', 'Loading audit evidence.')}</p> : null}
@@ -162,7 +166,11 @@ export function LocalAuditPanel({ storeId }: { storeId: string }) {
         <Button type="button" variant="secondary" onClick={() => void audit.refetch()}>{t('再読込', 'Reload')}</Button>
       </Notice> : null}
       {audit.data ? <>
-        {audit.data.editor ? <LocalAuditEditor key={`${storeId}-${audit.data.editor.revision ?? 'new'}`} storeId={storeId} initial={audit.data.editor} /> : null}
+        {audit.data.editor ? <LocalAuditEditor key={`${actorId}-${storeId}-${audit.data.editor.revision ?? 'new'}`} storeId={storeId} actorId={actorId} initial={audit.data.editor} /> : null}
+        {audit.data.editor?.revision && audit.data.editor.settingsVersion && <LocalAuditRunPanel
+          key={`${actorId}/${storeId}/${audit.data.editor.revision}/${audit.data.editor.settingsVersion}`}
+          storeId={storeId} actorId={actorId} revision={audit.data.editor.revision} settingsVersion={audit.data.editor.settingsVersion}
+        />}
         <h2>{t('監査結果', 'Audit findings')}</h2>
         <p>{t('比較は所有者の申告値に基づきます。公開情報の確認には別途証跡が必要です。', 'Comparisons use owner-attested values. Public information requires separate evidence.')}</p>
         <p>{t('確認時刻', 'Evaluated at')} {stamp(audit.data.evaluatedAt)}</p>

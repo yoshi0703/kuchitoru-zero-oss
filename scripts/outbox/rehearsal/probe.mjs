@@ -16,6 +16,7 @@ let stage = 'read claim'
 try {
   const claim = JSON.parse(readFileSync(0, 'utf8'))
   const eventType = phase === 'report' ? 'report.generated'
+    : phase === 'audit' ? 'audit.completed'
     : phase === 'approval' ? 'action.approval_requested'
     : ['feedback', 'withdrawn', 'changed'].includes(phase) ? 'feedback.received' : 'proposal.created'
   if (claim.attempt !== (phase === 'retry' ? 2 : 1) || claim.event.type !== eventType) throw new Error()
@@ -78,10 +79,11 @@ try {
         throw new Error()
       }
 
-      if (phase === 'feedback' || phase === 'approval') {
+      if (phase === 'feedback' || phase === 'approval' || phase === 'audit') {
         stage = 'check notification metadata'
         const event = JSON.parse(originalRequest.body)
-        const expectedOrigin = phase === 'approval' ? 'developer_proposal_review' : 'public_interview'
+        const expectedOrigin = phase === 'audit' ? 'local_first_party_audit'
+          : phase === 'approval' ? 'developer_proposal_review' : 'public_interview'
         if (event.origin !== expectedOrigin || event.resourceId !== claim.event.resourceId ||
           Object.keys(event).sort().join(',') !== 'id,occurredAt,origin,resourceId,storeId,type,version') {
           throw new Error()

@@ -330,25 +330,30 @@ test('the n8n verifier accepts only a current signature over the raw body', asyn
     json: { accepted: false },
   }])
 
-  const approval = { ...claim.event, type: 'action.approval_requested', origin: 'developer_proposal_review' }
-  const notify = {
-    authorize: () => true,
-    resolve: () => ({}),
-    post: async (_pin, raw, deliveryHeaders, _signal, { beforeSend }) => {
-      await beforeSend()
-      assert.deepEqual(JSON.parse(raw), approval)
-      assert.deepEqual(await check(raw, deliveryHeaders), [{
-        json: { accepted: true, eventId: approval.id, eventType: approval.type },
-      }])
-      return 204
-    },
+  for (const [type, origin, legacyOrigin] of [
+    ['action.approval_requested', 'developer_proposal_review', 'workspace_change_request'],
+    ['audit.completed', 'local_first_party_audit', 'manual_health_audit'],
+  ]) {
+    const event = { ...claim.event, type, origin }
+    const notify = {
+      authorize: () => true,
+      resolve: () => ({}),
+      post: async (_pin, raw, deliveryHeaders, _signal, { beforeSend }) => {
+        await beforeSend()
+        assert.deepEqual(JSON.parse(raw), event)
+        assert.deepEqual(await check(raw, deliveryHeaders), [{
+          json: { accepted: true, eventId: event.id, eventType: event.type },
+        }])
+        return 204
+      },
+    }
+    assert.deepEqual(await deliver({
+      ...freshClaim(), event: { ...event, privateContent: 'Synthetic content' },
+    }, master, notify), { outcome: 'http', status: 204 })
+    let resolved = false
+    assert.deepEqual(await deliver({
+      ...freshClaim(), event: { ...event, origin: legacyOrigin },
+    }, master, { ...notify, resolve: () => { resolved = true } }), { outcome: 'network_error', status: null })
+    assert.equal(resolved, false, 'legacy events never reach DNS or transport')
   }
-  assert.deepEqual(await deliver({
-    ...freshClaim(), event: { ...approval, proposalBody: 'Synthetic content' },
-  }, master, notify), { outcome: 'http', status: 204 })
-  let resolved = false
-  assert.deepEqual(await deliver({
-    ...freshClaim(), event: { ...approval, origin: 'workspace_change_request' },
-  }, master, { ...notify, resolve: () => { resolved = true } }), { outcome: 'network_error', status: null })
-  assert.equal(resolved, false, 'legacy approval events never reach DNS or transport')
 })
