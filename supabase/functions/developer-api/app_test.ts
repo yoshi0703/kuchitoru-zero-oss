@@ -114,51 +114,56 @@ Deno.test("locations use keyset pagination and validate cursor syntax", async ()
   }
 });
 
-Deno.test("drafts reject caller provenance and only return an unavailable error for evidence references", async () => {
+Deno.test("canonical drafts validate provenance, require a key, and verify exact visitor words in the repository", async () => {
   const calls: Parameters<DeveloperRpc>[0][] = [];
   const handler = createDeveloperHandler((params) => {
     calls.push(params);
     return Promise.resolve(
-      params.p_operation === "unavailable"
-        ? { error: "ENDPOINT_UNAVAILABLE" }
+      params.p_operation === "record_draft"
+        ? { data: { id: locationId, text: params.p_input.visitorText } }
         : {},
     );
   });
-  for (const type of ["review", "review_reply", "post"]) {
-    const request = (extra: Record<string, unknown>, idempotencyKey?: string) =>
-      new Request(`${base}/drafts`, {
-        method: "POST",
-        headers: {
-          ...headers,
-          "Content-Type": "application/json",
-          ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
-        },
-        body: JSON.stringify({
-          locationId,
-          type,
-          evidenceIds: [secondId],
-          ...extra,
-        }),
-      });
-    const forged = await handler(
-      request(
-        { firstParty: true, ownerApproved: true, source: "GBP" },
-        locationId,
-      ),
-    );
-    assertEquals(forged.status, 422);
-    assertEquals((await forged.json()).error.code, "INVALID_INPUT");
+  const words = "This is my original wording.  Keep the exact spacing.";
+  const request = (extra: Record<string, unknown>, key?: string) =>
+    new Request(`${base}/locations/${locationId}/drafts`, {
+      method: "POST",
+      headers: {
+        ...headers,
+        "Content-Type": "application/json",
+        ...(key ? { "Idempotency-Key": key } : {}),
+      },
+      body: JSON.stringify({
+        type: "review",
+        visitorParticipating: true,
+        visitorText: words,
+        evidence: [{ id: secondId, source: "first_party" }],
+        ...extra,
+      }),
+    });
+  for (
+    const extra of [
+      { ownerApproved: true },
+      { evidence: [{ id: secondId, source: "gbp" }] },
+      { visitorParticipating: false },
+      { type: "post" },
+    ]
+  ) {
+    const invalid = await handler(request(extra, "draft:123"));
+    assertEquals(invalid.status, 422);
     assertEquals(calls.at(-1)?.p_operation, "authenticate");
-    const missingKey = await handler(request({}));
-    assertEquals(
-      (await missingKey.json()).error.code,
-      "IDEMPOTENCY_KEY_REQUIRED",
-    );
-    const unavailable = await handler(request({}, locationId));
-    assertEquals(unavailable.status, 422);
-    assertEquals((await unavailable.json()).error.code, "ENDPOINT_UNAVAILABLE");
-    assertEquals(calls.at(-1)?.p_key_hash?.length, 64);
   }
+  const missing = await handler(request({}));
+  assertEquals((await missing.json()).error.code, "IDEMPOTENCY_KEY_REQUIRED");
+  const accepted = await handler(request({}, "draft:123"));
+  assertEquals(accepted.status, 201);
+  assertEquals((await accepted.json()).data.text, words);
+  assertEquals(calls.at(-1)?.p_input.visitorText, words);
+  assertEquals(
+    calls.at(-1)?.p_input.requestHash &&
+      String(calls.at(-1)?.p_input.requestHash).length,
+    64,
+  );
 });
 
 Deno.test("errors keep their public envelope and Retry-After", async () => {

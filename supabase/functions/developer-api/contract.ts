@@ -9,6 +9,11 @@ export const scopes = z.enum([
   "proposals:read",
   "proposals:write",
   "reports:write",
+  "feedback:read",
+  "rankings:read",
+  "audit:read",
+  "history:read",
+  "drafts:write",
 ]);
 
 export const tokenInput = z.strictObject({
@@ -34,13 +39,54 @@ export const reportInput = z.strictObject({
   kind: z.literal("location_status"),
 });
 
-export const draftInput = z.strictObject({
-  locationId: uuid,
-  type: z.enum(["review", "review_reply", "post"]),
-  evidenceIds: z.array(uuid).min(1).max(10).refine((values) =>
-    new Set(values).size === values.length
-  ),
+export const developerKey = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/);
+const namedText = (max: number) =>
+  z.string().min(1).max(max).regex(/\S/u).refine((value) =>
+    !value.includes(String.fromCharCode(0)) && !/\p{Cs}/u.test(value)
+  );
+const evidence = z.array(z.strictObject({
+  id: uuid,
+  source: z.literal("first_party"),
+})).min(1).max(50).refine((refs) =>
+  new Set(refs.map(({ id }) => id)).size === refs.length
+);
+
+export const draftInput = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("review"),
+    evidence,
+    visitorParticipating: z.literal(true),
+    visitorText: namedText(12000),
+  }),
+  z.strictObject({ type: z.literal("review_reply"), evidence }),
+  z.strictObject({ type: z.literal("post"), evidence }),
+]);
+
+export const recordInput = z.strictObject({
+  title: namedText(200),
+  summary: namedText(12000),
+  evidence,
 });
+
+export const operatorEvidenceInput = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("owned_profile") }),
+  z.strictObject({
+    kind: z.literal("owned_website"),
+    sourceUrl: z.string().max(1024),
+    observedAt: z.iso.datetime({ offset: true }),
+    metric: z.enum(["hours", "contact", "accessibility"]),
+    state: z.enum(["present", "missing"]),
+    firstParty: z.literal(true),
+  }),
+  z.strictObject({
+    kind: z.literal("manual_first_party"),
+    sourceUrl: z.string().max(1024),
+    observedAt: z.iso.datetime({ offset: true }),
+    keyword: z.string().trim().min(1).max(120).regex(/^[^\p{Cc}\p{Cs}]+$/u),
+    rank: z.number().int().min(1).max(1000).nullable(),
+    firstParty: z.literal(true),
+  }),
+]);
 
 export const errors = {
   UNAUTHORIZED: [401, "Valid authentication is required."],
@@ -62,11 +108,11 @@ export const errors = {
   INVALID_CURSOR: [422, "Use a cursor from a previous locations response."],
   IDEMPOTENCY_KEY_REQUIRED: [
     422,
-    "Supply a UUID in the Idempotency-Key header.",
+    "Supply a valid Idempotency-Key header.",
   ],
-  ENDPOINT_UNAVAILABLE: [
+  INVALID_EVIDENCE: [
     422,
-    "This operation has no verified first-party source available in v1.",
+    "The evidence is unavailable or cannot support this operation.",
   ],
   RATE_LIMITED: [429, "The token request limit has been reached."],
   INTERNAL_ERROR: [500, "The request could not be completed."],

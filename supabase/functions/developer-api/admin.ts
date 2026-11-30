@@ -2,6 +2,7 @@ import type { Context, Hono, MiddlewareHandler } from "hono";
 import {
   appError,
   readJsonObject,
+  requestHashes,
   requireMutationKey,
   sha256Hex,
   success,
@@ -11,17 +12,13 @@ import type { AppEnv, JsonObject } from "../_shared/types.ts";
 import {
   type ErrorCode,
   errors,
+  operatorEvidenceInput,
   tokenInput,
   trustedTransport,
   uuid,
 } from "./contract.ts";
 
-async function administer(
-  c: Context<AppEnv>,
-  operation: "list" | "create" | "revoke",
-  input: JsonObject = {},
-  secret?: string,
-) {
+function humanSession(c: Context<AppEnv>) {
   const { userClaims, jwtClaims, supabaseAdmin } = c.var.supabaseContext;
   const member = uuid.safeParse(userClaims?.id);
   const session = uuid.safeParse(jwtClaims?.session_id);
@@ -32,13 +29,34 @@ async function administer(
   ) {
     throw appError("UNAUTHORIZED", "Valid authentication is required.", 401);
   }
-  const result = await new SupabaseRepository(supabaseAdmin).rpc<{
+  return {
+    memberId: member.data,
+    sessionId: session.data,
+    repository: new SupabaseRepository(supabaseAdmin),
+  };
+}
+
+function assertResult(result: { error?: ErrorCode }) {
+  if (result.error) {
+    const [status, message] = errors[result.error];
+    throw appError(result.error, message, status);
+  }
+}
+
+async function administer(
+  c: Context<AppEnv>,
+  operation: "list" | "create" | "revoke",
+  input: JsonObject = {},
+  secret?: string,
+) {
+  const { memberId, sessionId, repository } = humanSession(c);
+  const result = await repository.rpc<{
     error?: ErrorCode;
     issued?: boolean;
     token?: JsonObject;
   }>("internal_developer_api_admin_v1", {
-    p_member_id: member.data,
-    p_session_id: session.data,
+    p_member_id: memberId,
+    p_session_id: sessionId,
     p_operation: operation,
     p_input: input,
     p_key_hash: operation === "list"
@@ -46,10 +64,7 @@ async function administer(
       : await sha256Hex(requireMutationKey(c)),
     p_token_hash: secret ? await sha256Hex(secret) : null,
   });
-  if (result.error) {
-    const [status, message] = errors[result.error];
-    throw appError(result.error, message, status);
-  }
+  assertResult(result);
   if (operation === "list") return success(c, result);
   return success(c, {
     token: result.token,
@@ -57,6 +72,57 @@ async function administer(
       ? { secret: result.issued ? secret : null }
       : {}),
   }, result.issued ? 201 : 200);
+}
+
+function ownedSource(value: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw appError("INVALID_EVIDENCE", errors.INVALID_EVIDENCE[1], 422);
+  }
+  const provider =
+    /(^|\.)(?:google\.|goo\.gl$|g\.page$|googleusercontent\.com$|googleapis\.com$|googleweblight\.com$|bing\.com$|yelp\.com$|tripadvisor\.|facebook\.com$|instagram\.com$|tiktok\.com$|apple\.com$)/i;
+  if (
+    url.protocol !== "https:" || url.username || url.password || url.search ||
+    url.hash || !/^(?:[a-z\d-]+\.)+[a-z]{2,}$/i.test(url.hostname) ||
+    provider.test(url.hostname)
+  ) {
+    throw appError("INVALID_EVIDENCE", errors.INVALID_EVIDENCE[1], 422);
+  }
+  return url;
+}
+
+async function operatorEvidence(
+  c: Context<AppEnv>,
+  operation: "list" | "create" | "retire",
+  input: JsonObject = {},
+) {
+  const location = uuid.safeParse(c.req.param("locationId"));
+  if (!location.success) {
+    throw appError("INVALID_INPUT", "Invalid location ID.", 422);
+  }
+  const { memberId, sessionId, repository } = humanSession(c);
+  const hashes = operation === "list" ? null : await requestHashes(
+    requireMutationKey(c),
+    c.req.method,
+    operation,
+    input,
+  );
+  const result = await repository.rpc<{ error?: ErrorCode; data?: unknown }>(
+    "internal_developer_api_operator_evidence_v1",
+    {
+      p_member_id: memberId,
+      p_session_id: sessionId,
+      p_location: location.data,
+      p_operation: operation,
+      p_input: input,
+      p_key_hash: hashes?.keyHash ?? null,
+      p_request_hash: hashes?.requestHash ?? null,
+    },
+  );
+  assertResult(result);
+  return success(c, result.data, operation === "create" ? 201 : 200);
 }
 
 export function registerDeveloperTokenAdmin(
@@ -95,5 +161,34 @@ export function registerDeveloperTokenAdmin(
     const id = uuid.safeParse(c.req.param("tokenId"));
     if (!id.success) throw appError("INVALID_INPUT", "Invalid token ID.", 422);
     return administer(c, "revoke", { tokenId: id.data });
+  });
+  const evidence = "/owner-api/v2/stores/:locationId/developer-evidence";
+  app.use(evidence, requireSecureTransport);
+  app.use(`${evidence}/:id`, requireSecureTransport);
+  app.get(evidence, (c) => operatorEvidence(c, "list"));
+  app.post(evidence, async (c) => {
+    const parsed = operatorEvidenceInput.safeParse(
+      await readJsonObject(c, 4096),
+    );
+    if (!parsed.success) {
+      throw appError("INVALID_INPUT", "Check the evidence fields.", 422);
+    }
+    const input = parsed.data;
+    if (input.kind === "owned_profile") {
+      return await operatorEvidence(c, "create", input);
+    }
+    const url = ownedSource(input.sourceUrl);
+    return await operatorEvidence(c, "create", {
+      ...input,
+      sourceOrigin: url.origin,
+      sourceUrl: url.href,
+    });
+  });
+  app.delete(`${evidence}/:id`, (c) => {
+    const id = uuid.safeParse(c.req.param("id"));
+    if (!id.success) {
+      throw appError("INVALID_INPUT", "Invalid evidence ID.", 422);
+    }
+    return operatorEvidence(c, "retire", { id: id.data });
   });
 }
