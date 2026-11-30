@@ -320,6 +320,24 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
         metric === "accessibility" && state === "unknown"
       ),
     );
+    const diagnosisPath = `${evidencePath}/diagnosis`;
+    await request(diagnosisPath, 401, { bearer: secret });
+    const readDiagnosis = () =>
+      request<{ data: { audit: RecordBody; feedbackAnalysis: RecordBody } }>(
+        diagnosisPath,
+        200,
+        { bearer: owner },
+      );
+    function withoutEvaluationTime(data: RecordBody): RecordBody {
+      const result = { ...data };
+      delete result.timestamp;
+      delete result.updatedAt;
+      return result;
+    }
+    assertEquals(
+      withoutEvaluationTime((await readDiagnosis()).data.audit),
+      withoutEvaluationTime(audit.data),
+    );
     const improvements = await request<{ data: { title: string }[] }>(
       `${locationPath}/improvements`,
       200,
@@ -476,6 +494,12 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
       );
     assertEquals((await analysis()).data.averageRating, 4);
     assertEquals((await analysis()).data.feedbackCount, 2);
+    const consentedDiagnosis = (await readDiagnosis()).data;
+    assertEquals(
+      withoutEvaluationTime(consentedDiagnosis.feedbackAnalysis),
+      withoutEvaluationTime((await analysis()).data),
+    );
+    assert(!JSON.stringify(consentedDiagnosis).includes(words));
 
     const ref = (id: string) => ({ id, source: "first_party" });
     const draft = (
@@ -564,6 +588,10 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
     });
     assertEquals((await listFeedback()).data.map(({ rating }) => rating), [3]);
     assertEquals((await analysis()).data.averageRating, 3);
+    assertEquals(
+      withoutEvaluationTime((await readDiagnosis()).data.feedbackAnalysis),
+      withoutEvaluationTime((await analysis()).data),
+    );
     await draft(locationPath, review, 422, reviewKey);
 
     const mutationKey = crypto.randomUUID();

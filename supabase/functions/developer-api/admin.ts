@@ -93,16 +93,20 @@ function ownedSource(value: string): URL {
   return url;
 }
 
+function humanStore(c: Context<AppEnv>) {
+  const location = uuid.safeParse(c.req.param("locationId"));
+  if (!location.success) {
+    throw appError("INVALID_INPUT", "Invalid location ID.", 422);
+  }
+  return { locationId: location.data, ...humanSession(c) };
+}
+
 async function operatorEvidence(
   c: Context<AppEnv>,
   operation: "list" | "create" | "retire",
   input: JsonObject = {},
 ) {
-  const location = uuid.safeParse(c.req.param("locationId"));
-  if (!location.success) {
-    throw appError("INVALID_INPUT", "Invalid location ID.", 422);
-  }
-  const { memberId, sessionId, repository } = humanSession(c);
+  const { locationId, memberId, sessionId, repository } = humanStore(c);
   const hashes = operation === "list" ? null : await requestHashes(
     requireMutationKey(c),
     c.req.method,
@@ -114,7 +118,7 @@ async function operatorEvidence(
     {
       p_member_id: memberId,
       p_session_id: sessionId,
-      p_location: location.data,
+      p_location: locationId,
       p_operation: operation,
       p_input: input,
       p_key_hash: hashes?.keyHash ?? null,
@@ -166,6 +170,19 @@ export function registerDeveloperTokenAdmin(
   app.use(evidence, requireSecureTransport);
   app.use(`${evidence}/:id`, requireSecureTransport);
   app.get(evidence, (c) => operatorEvidence(c, "list"));
+  app.get(`${evidence}/diagnosis`, async (c) => {
+    const { locationId, memberId, sessionId, repository } = humanStore(c);
+    const result = await repository.rpc<{ error?: ErrorCode; data?: unknown }>(
+      "internal_developer_api_diagnosis_v1",
+      {
+        p_member_id: memberId,
+        p_session_id: sessionId,
+        p_location: locationId,
+      },
+    );
+    assertResult(result);
+    return success(c, result.data);
+  });
   app.post(evidence, async (c) => {
     const parsed = operatorEvidenceInput.safeParse(
       await readJsonObject(c, 4096),
