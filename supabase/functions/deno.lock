@@ -3,11 +3,11 @@
   "specifiers": {
     "jsr:@panva/jose@6": "6.2.10",
     "npm:@google/genai@2.11.0": "2.11.0",
-    "npm:@supabase/server@1.3.0": "1.3.0_@supabase+supabase-js@2.110.2_hono@4.12.28",
+    "npm:@supabase/server@1.3.0": "1.3.0_@supabase+supabase-js@2.110.2_hono@4.13.16",
     "npm:@supabase/supabase-js@2.110.2": "2.110.2",
-    "npm:hono@4.12.28": "4.12.28",
-    "npm:openai@6.46.0": "6.46.0_zod@4.4.3",
-    "npm:zod@4.4.3": "4.4.3"
+    "npm:hono@4.13.16": "4.13.16",
+    "npm:openai@6.46.0": "6.46.0_zod@4.6.6",
+    "npm:zod@4.6.6": "4.6.6"
   },
   "jsr": {
     "@panva/jose@6.2.10": {
@@ -83,7 +83,7 @@
         "tslib"
       ]
     },
-    "@supabase/server@1.3.0_@supabase+supabase-js@2.110.2_hono@4.12.28": {
+    "@supabase/server@1.3.0_@supabase+supabase-js@2.110.2_hono@4.13.16": {
       "integrity": "sha512-p7KbRV8zpA/fX/eAw7z2x7hHIkGYeV8nzFLQLDCChVbSBNY5OcPK4lgHsry7LiEwM3H0t2ia5MtfVfuVMqT6yg==",
       "dependencies": [
         "@supabase/supabase-js",
@@ -193,8 +193,8 @@
     "google-logging-utils@1.1.3": {
       "integrity": "sha512-eAmLkjDjAFCVXg7A1unxHsLf961m6y17QFqXqAXGj/gVkKFrEICfStRfwUlGNfeCEjNRa32JEWOUTlYXPyyKvA=="
     },
-    "hono@4.12.28": {
-      "integrity": "sha512-YwUvVpSF7m1yOblFPrU3Hbo8XhPheBoiyfGuII6z19LnOr6JpDnyyp7LFNrfV56wS8tpvtBFGRISHN02pDdLOA=="
+    "hono@4.13.16": {
+      "integrity": "sha512-AOLOEhvrV+iH92xXCnFr/5+3KjPKcI3xP63XJtX5spAnkznPdHijlIsUTpi7/9EhWqrTCekw5c5zh1K+YsVw7A=="
     },
     "https-proxy-agent@7.0.6": {
       "integrity": "sha512-vK9P5/iUfdl95AI+JVyUuIcVtd4ofvtrOr3HNtM2yxC9bnMbEdp3x01OhQNnjb8IJYi38VlTE3mBXwcfvywuSw==",
@@ -248,7 +248,7 @@
         "formdata-polyfill"
       ]
     },
-    "openai@6.46.0_zod@4.4.3": {
+    "openai@6.46.0_zod@4.6.6": {
       "integrity": "sha512-DFg6jEPT2RO+oAyXtddeUJU8zkGy1OQ1AjGzNIJUMQG03TTqvCpy9tBpQ+2VVVnvrl3E56F8GEin2JYtWpITtA==",
       "dependencies": [
         "zod"
@@ -299,8 +299,8 @@
     "ws@8.21.0": {
       "integrity": "sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g=="
     },
-    "zod@4.4.3": {
-      "integrity": "sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ=="
+    "zod@4.6.6": {
+      "integrity": "sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA=="
     }
   },
   "workspace": {
@@ -309,9 +309,9 @@
       "npm:@google/genai@2.11.0",
       "npm:@supabase/server@1.3.0",
       "npm:@supabase/supabase-js@2.110.2",
-      "npm:hono@4.12.28",
+      "npm:hono@4.13.16",
       "npm:openai@6.46.0",
-      "npm:zod@4.4.3"
+      "npm:zod@4.6.6"
     ]
   }
 }
