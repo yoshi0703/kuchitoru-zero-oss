@@ -2,22 +2,24 @@
 
 [日本語](README.md)
 
-## Run MEO for free. Yep, you can.
+## Self-host QR surveys and local search tools
 
-Kuchitoru ZERO Community is open-source software for store operators and agencies that want to manage Google Maps-based customer acquisition, often called MEO in Japan, on their own. It is a good fit for stores that want to run the software themselves before signing up for a monthly subscription. The Community software fee is zero. Collect customer feedback through QR surveys, draft review text and posts, and track search rankings and day-to-day work in one place.
+Kuchitoru ZERO Community is open-source software for store operators and agencies. Collect customer feedback through QR surveys, review and export responses, and connect store-owned services for review drafting and local search tasks, often called MEO in Japan.
 
-We built it, so we figured we might as well publish a Community edition.
-
-**[Install it yourself](#production-installation)** · **[Try it locally](#development)** · **[Want to use it without self-hosting? Try Hosted](https://app.kuchitoru.com/)**
+**[Quick Start and key-free demo](docs/quick-start.en.md)** · **[Production installation](#production-installation)** · **[Hosted edition](https://app.kuchitoru.com/)**
 
 > **What “free” means:** The Community software fee is zero. You are responsible for self-hosting and operations, server costs, and third-party contracts and usage fees for services such as Google, Meta, DataForSEO, and AI providers.
+
+## Quick Start
+
+Open **Try the synthetic demo** from the landing page of a build that includes it, or serve the demo files locally using the [Quick Start](docs/quick-start.en.md). The demo uses a fictional café and preset text to show the survey, review draft, and response history. It requires no login or API keys. Resetting or reloading clears the latest sample response. The guide includes [an English screenshot](docs/images/synthetic-demo-en.png) and instructions for running the full Community application.
 
 ## What you can do
 
 - Collect customer feedback through store-specific QR surveys
 - Draft review text from collected responses
 - Connect Google Business Profile, Instagram, and DataForSEO per store
-- Prepare post and review reply drafts, then track search rankings, work history, and approval logs
+- Prepare post and review reply drafts or check search rankings after configuring the required integrations
 - Manage multiple stores with separate member permissions
 - Configure surveys, retain response history, and export CSV or JSON files
 - Use the app from a phone or desktop browser
@@ -57,7 +59,7 @@ Exact versions are recorded in [`.node-version`](.node-version), [`package.json`
 
 ## Development
 
-The local Supabase CLI stack is for development and testing only. Use the Docker or Supabase Cloud installation for production.
+For the full application, use the local Supabase CLI stack for development and testing. The [Quick Start](docs/quick-start.en.md) runs the demo independently. Use the Docker or Supabase Cloud installation for production.
 
 ```bash
 corepack enable
