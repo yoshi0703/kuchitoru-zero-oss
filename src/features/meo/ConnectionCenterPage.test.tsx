@@ -132,11 +132,13 @@ test('GBP connect and publishing stay unavailable while an owner can disconnect 
   confirmDisconnect.mockRestore()
   await waitFor(() => expect(mocks.disconnect).toHaveBeenCalledWith(STORE_ID, 'google_business'))
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Disconnect Google Business Profile' })).not.toBeInTheDocument())
-  fireEvent.click(screen.getByRole('button', { name: 'Erase saved Business Profile data' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Erase identified Business Profile data' }))
+  expect(screen.getByText(/First-party and unclassified records remain stored/u)).toBeVisible()
+  expect(screen.getByText(/content-free audit records are kept/u)).toBeVisible()
   expect(mocks.erase).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Confirm erasure' }))
   await waitFor(() => expect(mocks.erase).toHaveBeenCalledWith(STORE_ID))
-  expect(await screen.findByText('Saved Business Profile data erased.')).toBeVisible()
+  expect(await screen.findByText('Identified Business Profile data erased.')).toBeVisible()
 })
 
 test('公開対象に必要な接続だけを平易な文言で表示する', async () => {
@@ -347,7 +349,7 @@ test('a cached enabled write setting cannot produce an enablement control', asyn
 test('without write-management authority the page still leaves the GBP switch unavailable', async () => {
   mocks.externalWrites.mockResolvedValue({ enabled: true, canManage: false, canExecute: false })
   renderPage()
-  await screen.findByRole('button', { name: '保存されたビジネスプロフィールデータを削除' })
+  await screen.findByRole('button', { name: 'ビジネスプロフィール由来と確認できるデータを削除' })
   expect(screen.queryByRole('switch')).not.toBeInTheDocument()
   expect(mocks.externalWrites).not.toHaveBeenCalled()
 })
@@ -362,7 +364,16 @@ test('a connection status read failure leaves GBP erasure and disconnect control
 test('hidden rollout flags do not permit starting a new Google connection', async () => {
   renderPage()
   await waitFor(() => expect(mocks.connections).toHaveBeenCalledWith(STORE_ID))
-  await screen.findByRole('button', { name: '保存されたビジネスプロフィールデータを削除' })
+  await screen.findByRole('button', { name: 'ビジネスプロフィール由来と確認できるデータを削除' })
   expect(screen.queryByRole('button', { name: '接続する' })).not.toBeInTheDocument()
   expect(mocks.start).not.toHaveBeenCalled()
+})
+
+test('Japanese erasure consent explains deletion and retained quarantine', async () => {
+  renderPage()
+  fireEvent.click(await screen.findByRole('button', { name: 'ビジネスプロフィール由来と確認できるデータを削除' }))
+  expect(screen.getByText(/由来と確認できるデータを完全に削除/u)).toBeVisible()
+  expect(screen.getByText(/停止対象の記録は非表示のまま/u)).toBeVisible()
+  expect(screen.getByText(/監査記録も保持/u)).toBeVisible()
+  expect(mocks.erase).not.toHaveBeenCalled()
 })

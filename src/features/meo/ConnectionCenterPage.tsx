@@ -306,16 +306,16 @@ export function ConnectionCenterPage() {
             ) : null}
             {eraseStoreId === storeId ? (
               <>
-                <Notice tone="warning">{en ? 'This disconnects the profile and permanently deletes identifiable Business Profile data saved for this store.' : '接続を解除し、この店舗に保存された識別可能なビジネスプロフィールデータを完全に削除します。'}</Notice>
+                <Notice tone="warning">{en ? 'This disconnects the profile for this store and permanently removes data identified as Google Business Profile content. First-party and unclassified records remain stored. Paused records stay hidden. Manual insights, manual diagnoses, BYOK draft records, and content-free audit records are kept.' : 'この店舗の接続を解除し、Googleビジネスプロフィール由来と確認できるデータを完全に削除します。店舗自身のデータと出所を確認できないデータは保存され、停止対象の記録は非表示のままです。手入力のインサイト、手動診断、BYOKの返信案生成記録、内容を含まない監査記録も保持します。'}</Notice>
                 <Button type="button" variant="danger" disabled={pending !== null} onClick={() => void run(
                   'google_business:erase',
                   async () => { await eraseGoogleBusinessData(storeId); setEraseStoreId(null) },
-                  en ? 'Saved Business Profile data erased.' : '保存されたビジネスプロフィールデータを削除しました。',
+                  en ? 'Identified Business Profile data erased.' : 'Googleビジネスプロフィール由来と確認できるデータを削除しました。',
                 )}>{en ? 'Confirm erasure' : '削除を確定'}</Button>
                 <Button type="button" variant="quiet" disabled={pending !== null} onClick={() => setEraseStoreId(null)}>{en ? 'Cancel' : 'キャンセル'}</Button>
               </>
             ) : (
-              <Button type="button" variant="quiet" disabled={pending !== null} onClick={() => setEraseStoreId(storeId)}>{en ? 'Erase saved Business Profile data' : '保存されたビジネスプロフィールデータを削除'}</Button>
+              <Button type="button" variant="quiet" disabled={pending !== null} onClick={() => setEraseStoreId(storeId)}>{en ? 'Erase identified Business Profile data' : 'ビジネスプロフィール由来と確認できるデータを削除'}</Button>
             )}
           </div>
         ) : null}

@@ -59,7 +59,10 @@ beforeEach(() => {
     return Promise.resolve({ items: [], nextCursor: null })
   })
   api.mutate.mockResolvedValue({ data: { id: requestId }, approvalRequired: false, changeRequestId: null })
-  vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:test'), revokeObjectURL: vi.fn() })
+  vi.stubGlobal('URL', class extends URL {
+    static override createObjectURL = vi.fn(() => 'blob:test')
+    static override revokeObjectURL = vi.fn()
+  })
 })
 
 function renderPage(element: React.ReactNode, path: 'multistore' | 'aio') {
@@ -199,4 +202,63 @@ test('English AIO locale keeps Japanese business and source strings intact', asy
   expect(screen.queryByDisplayValue('クチトル食堂')).not.toBeInTheDocument()
   expect(screen.getAllByText('Apple Business Connect').length).toBeGreaterThan(0)
   expect(screen.queryByText('掲載先を手動記録')).not.toBeInTheDocument()
+})
+
+test('cached citations suppress exact Google review links while retaining search links', async () => {
+  api.list.mockResolvedValueOnce({ items: [
+    { id: 'review-fixture', source_name: 'Custom review fixture', url: 'https://search.google.com/local/writereview?placeid=abc123' },
+    { id: 'search-fixture', source_name: 'Independent search fixture', url: 'https://search.google.com/search?q=opening+hours' },
+  ], nextCursor: null })
+  renderPage(<AioWorkspacePage />, 'aio')
+  fireEvent.click(await screen.findByRole('tab', { name: /サイテーション台帳/ }))
+  expect(await screen.findByText('Independent search fixture')).toBeVisible()
+  expect(screen.queryByText('Custom review fixture')).not.toBeInTheDocument()
+})
+
+test('manual JSON-LD address and allowed links appear identically in preview and download', async () => {
+  i18n.locale = 'en'
+  const { container } = renderPage(<AioWorkspacePage />, 'aio')
+  fireEvent.change(await screen.findByLabelText('Official store name'), { target: { value: 'Fixture business' } })
+  fireEvent.change(screen.getByLabelText('Address', { exact: true }), { target: { value: 'Fallback address' } })
+  fireEvent.change(screen.getByLabelText('Canonical website'), { target: { value: 'https://user:password@example.test/path' } })
+  fireEvent.click(screen.getByRole('tab', { name: 'JSON-LD' }))
+  fireEvent.change(screen.getByLabelText('Schema type'), { target: { value: 'HealthAndBeautyBusiness' } })
+  fireEvent.change(screen.getByLabelText('Street address'), { target: { value: '123 Manual Street' } })
+  fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Sample City' } })
+  fireEvent.change(screen.getByLabelText('Prefecture'), { target: { value: 'Sample Region' } })
+  fireEvent.change(screen.getByLabelText('Postal code'), { target: { value: '12345' } })
+  fireEvent.change(screen.getByLabelText('Image URL'), { target: { value: 'https://example.test/photo.png' } })
+  fireEvent.change(screen.getByLabelText(/sameAs URLs/), { target: { value: [
+    'https://example.test/about, https://search.google.com/search?q=fixture',
+    'https://search.google.com/local/writereview?placeid=abc123',
+    'https://maps.app.goo.gl/example',
+    'https://user:password@example.test/other',
+    'javascript:alert(1)',
+  ].join('\n') } })
+  const preview = container.querySelector('pre')?.textContent ?? ''
+  expect(JSON.parse(preview)).toEqual({
+    '@context': 'https://schema.org',
+    '@type': 'HealthAndBeautyBusiness',
+    name: 'Fixture business',
+    address: { '@type': 'PostalAddress', streetAddress: '123 Manual Street',
+      addressLocality: 'Sample City', addressRegion: 'Sample Region', postalCode: '12345' },
+    image: 'https://example.test/photo.png',
+    sameAs: ['https://example.test/about', 'https://search.google.com/search?q=fixture'],
+  })
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Export JSON-LD' }))
+    const blob = vi.mocked(URL.createObjectURL).mock.calls[0]?.[0]
+    if (!(blob instanceof Blob)) throw new Error('Expected JSON-LD download as a Blob')
+    const text = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = () => reject(reader.error)
+      reader.readAsText(blob)
+    })
+    expect(text).toBe(preview)
+    expect(api.mutate).not.toHaveBeenCalled()
+  } finally {
+    click.mockRestore()
+  }
 })

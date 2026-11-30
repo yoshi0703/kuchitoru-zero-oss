@@ -1,3 +1,4 @@
+import { isGbpSourceUrl } from '../../../supabase/functions/_shared/google-review-link'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, FileJson, Upload } from 'lucide-react'
 import { useMemo, useState, type ChangeEvent } from 'react'
@@ -404,6 +405,12 @@ function sourceFromLabel(label: string): CitationSource {
   return 'other'
 }
 
+function citationWebsite(row: JsonObject): string {
+  const nap = object(row.nap_snapshot ?? row.napSnapshot)
+  const website = text(nap.website_url ?? nap.websiteUrl ?? row.websiteUrl)
+  return isGbpSourceUrl(website) ? '' : website
+}
+
 function citationFromRow(row: JsonObject, locale: Locale): ListingCitation {
   const nap = object(row.nap_snapshot ?? row.napSnapshot)
   const sourceLabel = text(row.source_name ?? row.sourceName ?? row.directory, copy(locale, 'その他', 'Other'))
@@ -419,7 +426,7 @@ function citationFromRow(row: JsonObject, locale: Locale): ListingCitation {
       name: text(nap.business_name ?? nap.businessName ?? row.businessName),
       address: text(nap.address ?? row.address),
       phone: text(nap.phone ?? row.phone),
-      url: text(nap.website_url ?? nap.websiteUrl ?? row.websiteUrl),
+      url: citationWebsite(row),
     }),
     evidenceIds: [],
     ...(note ? { note } : {}),
@@ -461,7 +468,7 @@ function AioContent({ storeId, role }: { storeId: string; role: Role }) {
     const label = text(row.source_name ?? row.sourceName ?? row.directory)
     const url = text(row.url ?? row.listing_url ?? row.listingUrl)
     return sourceFromLabel(label) !== 'google-business-profile'
-      && !/^https?:\/\/(?:(?:business\.google\.com|g\.page|maps\.app\.goo\.gl|maps\.google\.[^/?#]+)(?:[/?#]|$)|(?:www\.)?google\.[^/?#]+\/maps(?:[/?#]|$))/i.test(url)
+      && !isGbpSourceUrl(url)
   }), [citations.data?.items])
   const mappedCitations = useMemo(() => visibleCitations.map((row) => citationFromRow(row, locale)), [visibleCitations, locale])
   const canonical = useMemo(() => canonicalizeNap(base), [base])
@@ -472,6 +479,13 @@ function AioContent({ storeId, role }: { storeId: string; role: Role }) {
     description: jsonLdDraft.description,
     imageUrl: jsonLdDraft.image,
     priceRange: jsonLdDraft.priceRange,
+    address: {
+      streetAddress: jsonLdDraft.streetAddress,
+      addressLocality: jsonLdDraft.locality,
+      addressRegion: jsonLdDraft.region,
+      postalCode: jsonLdDraft.postalCode,
+    },
+    sameAs: jsonLdDraft.sameAs.split(/[,\n]/),
   }, nowIso()), [canonical, jsonLdDraft])
 
   const invalidate = async () => {
@@ -537,7 +551,7 @@ function AioContent({ storeId, role }: { storeId: string; role: Role }) {
     setDraft({
       id: idOf(row), source: sourceFromLabel(sourceLabel), label: sourceLabel,
       listingUrl: text(row.url), name: text(nap.business_name ?? nap.businessName), address: text(nap.address), phone: text(nap.phone),
-      websiteUrl: text(nap.website_url ?? nap.websiteUrl), checkedAt: text(row.last_checked_at).slice(0, 16), notes: text(row.notes),
+      websiteUrl: citationWebsite(row), checkedAt: text(row.last_checked_at).slice(0, 16), notes: text(row.notes),
       missing: text(row.consistency_status) === 'missing',
     })
   }
@@ -594,7 +608,7 @@ function AioContent({ storeId, role }: { storeId: string; role: Role }) {
         {deleteCitation.isError ? <Notice tone="error">{errorMessage(deleteCitation.error, locale)}</Notice> : null}{mutationNotice(deleteCitation.data, copy(locale, '掲載記録を削除しました。', 'Listing record deleted.'), locale)}
       </> : null}
       {tab === 'jsonld' ? <>
-        <MeoWorkspaceSection title={copy(locale, 'LocalBusiness JSON-LD', 'LocalBusiness JSON-LD')} description={copy(locale, '入力した店舗情報の構造化データをプレビューして出力します。', 'Preview and export structured data from the store details entered in this session.')} surface="outlined">
+        <MeoWorkspaceSection title={copy(locale, 'LocalBusiness JSON-LD', 'LocalBusiness JSON-LD')} description={copy(locale, '入力した店舗情報をプレビューして出力します。認証情報を含まない HTTP・HTTPS URL のみ含め、ビジネスプロフィールのリンクは除外します。', 'Preview and export your entered store details. The export includes HTTP and HTTPS links without credentials and excludes Business Profile links.')} surface="outlined">
           <MeoWorkspaceFormGrid columns={2}>
             <label>Schema type<select value={jsonLdDraft.type} onChange={(event) => setJsonLdDraft((current) => ({ ...current, type: event.target.value }))} disabled={!editable}><option value="LocalBusiness">LocalBusiness</option><option value="Restaurant">Restaurant</option><option value="Store">Store</option><option value="ProfessionalService">ProfessionalService</option><option value="HealthAndBeautyBusiness">HealthAndBeautyBusiness</option></select></label>
             <label>{copy(locale, '画像URL', 'Image URL')}<input type="url" value={jsonLdDraft.image} onChange={(event) => setJsonLdDraft((current) => ({ ...current, image: event.target.value }))} disabled={!editable} /></label>
@@ -603,7 +617,7 @@ function AioContent({ storeId, role }: { storeId: string; role: Role }) {
             <label>{copy(locale, '市区町村', 'City')}<input value={jsonLdDraft.locality} onChange={(event) => setJsonLdDraft((current) => ({ ...current, locality: event.target.value }))} disabled={!editable} /></label>
             <label>{copy(locale, '郵便番号', 'Postal code')}<input value={jsonLdDraft.postalCode} onChange={(event) => setJsonLdDraft((current) => ({ ...current, postalCode: event.target.value }))} disabled={!editable} /></label>
           </MeoWorkspaceFormGrid>
-          <label>{copy(locale, '住所', 'Address')}<input value={jsonLdDraft.streetAddress} onChange={(event) => setJsonLdDraft((current) => ({ ...current, streetAddress: event.target.value }))} disabled={!editable} /></label>
+          <label>{copy(locale, '番地・建物名', 'Street address')}<input value={jsonLdDraft.streetAddress} onChange={(event) => setJsonLdDraft((current) => ({ ...current, streetAddress: event.target.value }))} disabled={!editable} /></label>
           <label>{copy(locale, '説明', 'Description')}<textarea value={jsonLdDraft.description} onChange={(event) => setJsonLdDraft((current) => ({ ...current, description: event.target.value }))} disabled={!editable} /></label>
           <label>{copy(locale, 'sameAs URL（カンマまたは改行区切り）', 'sameAs URLs (comma or newline separated)')}<textarea value={jsonLdDraft.sameAs} onChange={(event) => setJsonLdDraft((current) => ({ ...current, sameAs: event.target.value }))} disabled={!editable} /></label>
           <pre>{JSON.stringify(jsonLdPreview.jsonLd, null, 2)}</pre>

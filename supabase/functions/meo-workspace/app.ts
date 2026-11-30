@@ -1,3 +1,4 @@
+import { isGbpSourceUrl } from "../_shared/google-review-link.ts";
 import {
   denyGbp,
   GBP_POLICY_DISABLED,
@@ -103,7 +104,10 @@ function requireWorkspacePolicy(
   if (
     GBP_WORKSPACE_RESOURCES.has(resource) ||
     (resource === "aio_citations" &&
-      isGbpCitation(payload?.directory, payload?.listingUrl)) ||
+      (isGbpCitation(payload?.directory, payload?.listingUrl) ||
+        isGbpSourceUrl(payload?.websiteUrl))) ||
+    (resource === "aio_observations" && Array.isArray(payload?.citedUrls) &&
+      payload.citedUrls.some(isGbpSourceUrl)) ||
     (resource === "posts" &&
       (action === "record_publish_confirmation" ||
         (Array.isArray(payload?.mediaAssetIds) &&
@@ -298,6 +302,74 @@ async function authorize(
   return { actorId: id, repository, authorization };
 }
 
+function withoutGbpObservationUrls(value: unknown): unknown {
+  if (
+    !value || typeof value !== "object" || !("cited_urls" in value) ||
+    !Array.isArray(value.cited_urls)
+  ) return value;
+  return {
+    ...value,
+    cited_urls: value.cited_urls.filter((url) => !isGbpSourceUrl(url)),
+  };
+}
+
+function safeWorkspaceReadback(
+  resource: WorkspaceResource,
+  value: unknown,
+): unknown {
+  if (!value || typeof value !== "object") return value;
+  if ("items" in value && Array.isArray(value.items)) {
+    if (
+      resource === "aio_citations" || resource === "aio_observations" ||
+      resource === "change_requests"
+    ) {
+      return {
+        ...value,
+        items: value.items.map((row) => safeWorkspaceReadback(resource, row))
+          .filter((row) => row !== null),
+      };
+    }
+  }
+  if ("change_request" in value) {
+    return {
+      ...value,
+      change_request: safeWorkspaceReadback(
+        "change_requests",
+        value.change_request,
+      ),
+    };
+  }
+  if (resource === "aio_citations") {
+    const row = value as Record<string, unknown>;
+    if (isGbpCitation(row.source_name, row.url)) return null;
+    const nap = row.nap_snapshot;
+    if (
+      nap && typeof nap === "object" && "website_url" in nap &&
+      isGbpSourceUrl(nap.website_url)
+    ) {
+      const { website_url: _site, ...safeNap } = nap;
+      return { ...row, nap_snapshot: safeNap };
+    }
+    return row;
+  }
+  if (resource === "aio_observations") return withoutGbpObservationUrls(value);
+  if (resource === "change_requests") {
+    if (
+      "resource" in value && "payload" in value &&
+      (value.resource === "aio_observations" ||
+        value.resource === "aio_citations")
+    ) {
+      const payload = safeWorkspaceReadback(value.resource, value.payload);
+      return payload === null ? null : { ...value, payload };
+    }
+    // A successful approval can return the target row directly.
+    return withoutGbpObservationUrls(
+      safeWorkspaceReadback("aio_citations", value),
+    );
+  }
+  return value;
+}
+
 async function listResource(
   c: Context<AppEnv>,
   dependencies: WorkspaceAppDependencies,
@@ -314,7 +386,7 @@ async function listResource(
     limit: limit(c),
     filters: filters(c, resource),
   });
-  return success(c, data);
+  return success(c, safeWorkspaceReadback(resource, data));
 }
 
 async function mutate(
@@ -377,7 +449,12 @@ async function mutate(
       access.authorization.role === "editor" && resource !== "change_requests"
     ? 202
     : (options.directStatus ?? 200);
-  return success(c, invitation ? { result: data, invitation } : data, status);
+  const readback = safeWorkspaceReadback(resource, data);
+  return success(
+    c,
+    invitation ? { result: readback, invitation } : readback,
+    status,
+  );
 }
 
 function randomToken(): string {

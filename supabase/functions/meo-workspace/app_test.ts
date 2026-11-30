@@ -1079,3 +1079,146 @@ Deno.test("workspace policy blocks dedicated and generic routes, including manua
   }
   assertEquals(calls, 0);
 });
+
+const googleReviewLink =
+  "https://SEARCH.GOOGLE.COM:443/local/writereview/?x=1&place%69d=abc%2B123#review";
+const unrelatedSearchLink = "https://search.google.com/search?q=opening+hours";
+
+Deno.test("specific Google review links are gated on citation, observation, and request writes", async () => {
+  const writes: WorkspaceMutationInput[] = [];
+  const server = app(repository({
+    mutate: (input) => {
+      writes.push(input);
+      return Promise.resolve({ saved: true });
+    },
+  }));
+  const base = `${origin}/meo-workspace/v1/stores/${storeId}`;
+  const citation = {
+    directory: "Custom listing",
+    listingUrl: googleReviewLink,
+    status: "consistent",
+  };
+  const observation = {
+    prompt: "Synthetic prompt",
+    engine: "other",
+    mentioned: true,
+    observedAt: "2026-08-13T13:00:00Z",
+    citedUrls: [unrelatedSearchLink, googleReviewLink],
+  };
+  const nested = {
+    resource: "aio_observations",
+    action: "create",
+    payload: observation,
+  };
+  for (
+    const [path, method, data] of [
+      ["/aio/citations", "POST", citation],
+      ["/aio/citations", "POST", {
+        ...citation,
+        listingUrl: unrelatedSearchLink,
+        websiteUrl: googleReviewLink,
+      }],
+      ["/resources/aio_citations/create", "POST", { payload: citation }],
+      ["/aio/observations", "POST", observation],
+      [`/aio/observations/${recordId}`, "PATCH", {
+        citedUrls: observation.citedUrls,
+      }],
+      ["/resources/aio_observations/create", "POST", { payload: observation }],
+      ["/change-requests", "POST", nested],
+      ["/resources/change_requests/create", "POST", { payload: nested }],
+    ] as const
+  ) {
+    const response = await server.request(base + path, json(method, data));
+    assertEquals(response.status, 403);
+    assertEquals((await response.json()).error.code, "GBP_POLICY_DISABLED");
+  }
+  assertEquals(writes, []);
+  assertEquals(
+    (await server.request(
+      base + "/aio/citations",
+      json("POST", { ...citation, listingUrl: unrelatedSearchLink }),
+    )).status,
+    201,
+  );
+  assertEquals(
+    (await server.request(
+      base + "/aio/observations",
+      json("POST", { ...observation, citedUrls: [unrelatedSearchLink] }),
+    )).status,
+    201,
+  );
+  assertEquals(writes[0].payload.url, unrelatedSearchLink);
+  assertEquals(writes[1].payload.cited_urls, [unrelatedSearchLink]);
+});
+
+Deno.test("workspace readback withholds review URLs and retains unrelated observation fields", async () => {
+  const observation = {
+    prompt: "Synthetic prompt",
+    notes: "Keep the note",
+    cited_urls: [
+      googleReviewLink,
+      unrelatedSearchLink,
+      "https://example.test/page",
+    ],
+  };
+  const filtered = {
+    ...observation,
+    cited_urls: observation.cited_urls.slice(1),
+  };
+  const changeRequest = {
+    resource: "aio_observations",
+    payload: observation,
+    id: recordId,
+  };
+  const citationChange = {
+    resource: "aio_citations",
+    payload: { source_name: "External", url: googleReviewLink },
+  };
+  const server = app(repository({
+    list: (input) =>
+      Promise.resolve({
+        items: input.resource === "aio_observations"
+          ? [observation]
+          : input.resource === "aio_citations"
+          ? [
+            { source_name: "External", url: googleReviewLink },
+            {
+              source_name: "Search",
+              url: unrelatedSearchLink,
+              nap_snapshot: {
+                business_name: "Independent business",
+                website_url: googleReviewLink,
+              },
+            },
+          ]
+          : [changeRequest, citationChange],
+        next_cursor: "2026-08-13T13:00:00Z",
+      }),
+    mutate: () => Promise.resolve(observation),
+  }));
+  const base = `${origin}/meo-workspace/v1/stores/${storeId}`;
+  for (
+    const [path, expected] of [
+      ["/aio/observations", [filtered]],
+      ["/resources/aio_observations", [filtered]],
+      ["/change-requests", [{ ...changeRequest, payload: filtered }]],
+      ["/aio/citations", [{
+        source_name: "Search",
+        url: unrelatedSearchLink,
+        nap_snapshot: { business_name: "Independent business" },
+      }]],
+    ] as const
+  ) {
+    const response = await server.request(base + path);
+    assertEquals(response.status, 200);
+    assertEquals((await response.json()).data, {
+      items: expected,
+      next_cursor: "2026-08-13T13:00:00Z",
+    });
+  }
+  const updated = await server.request(
+    base + `/aio/observations/${recordId}`,
+    json("PATCH", { notes: "Keep the note" }),
+  );
+  assertEquals((await updated.json()).data, filtered);
+});
