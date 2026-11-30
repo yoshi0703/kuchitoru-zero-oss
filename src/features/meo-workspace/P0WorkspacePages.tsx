@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Download, ExternalLink, FileJson, Upload } from 'lucide-react'
+import { Download, FileJson, Upload } from 'lucide-react'
 import { useState, type ChangeEvent, type FormEvent } from 'react'
 import { createCsv } from '../../shared/lib/csv'
 import { useI18n, type Locale } from '../../shared/i18n'
@@ -46,7 +46,6 @@ const statusLabel = (value: string, locale: Locale) => ({ unread: copy(locale, '
 const formatDateTime = (value: string, locale: Locale) => value
   ? new Intl.DateTimeFormat(locale === 'ja' ? 'ja-JP' : 'en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Tokyo' }).format(new Date(value))
   : '—'
-const formatDate = (value: string, locale: Locale) => value ? new Intl.DateTimeFormat(locale === 'ja' ? 'ja-JP' : 'en-US', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(`${value}T00:00:00Z`)) : '—'
 const formatNumber = (value: number, locale: Locale, options?: Intl.NumberFormatOptions) => new Intl.NumberFormat(locale === 'ja' ? 'ja-JP' : 'en-US', options).format(value)
 
 function errorMessage(error: unknown, locale: Locale) {
@@ -351,6 +350,7 @@ function ReviewWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSnapshot
   const queryClient = useQueryClient()
   const role = snapshot.authorization.role
   const disabled = readOnly(role)
+  const reviewInboxEnabled = false
   const [filters, setFilters] = useState<ReviewFilters>({ search: '', rating: '', language: '', status: '' })
   const [selected, setSelected] = useState<JsonObject | null>(null)
   const [reply, setReply] = useState('')
@@ -362,6 +362,7 @@ function ReviewWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSnapshot
 
   const reviews = useQuery({
     queryKey: ['meo-workspace', storeId, 'reviews', filters],
+    enabled: reviewInboxEnabled,
     queryFn: ({ signal }) => listMeoWorkspaceResource<JsonObject>(storeId, 'reviews', {
       limit: 100,
       signal,
@@ -420,7 +421,7 @@ function ReviewWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSnapshot
     })),
     onSuccess: async (rows) => { setImportMessage(copy(locale, `${rows.length}件の返信案を「要返信」として取り込みました。公開はしていません。`, `${rows.length} reply drafts were imported as needs reply. Nothing was published.`)); await invalidate() },
   })
-  const rows = reviews.data?.items ?? []
+  const rows = reviewInboxEnabled ? reviews.data?.items ?? [] : []
   const ratings = rows.map((row) => number(row.rating)).filter((rating) => rating >= 1 && rating <= 5)
   const replied = rows.filter((row) => text(row.reply_text ?? row.replyText) || text(row.status) === 'replied').length
   const average = ratings.length ? ratings.reduce((sum, value) => sum + value, 0) / ratings.length : 0
@@ -448,12 +449,13 @@ function ReviewWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSnapshot
     event.target.value = ''
   }
   return (
-    <MeoWorkspacePage title={copy(locale, '口コミ受信箱', 'Review inbox')} description={copy(locale, '口コミの取り込み、絞り込み、返信案と履歴をZero内で管理します。外部GPTは任意で、月額費用なしのJSON連携です。', 'Import and filter reviews and manage reply drafts and history in Zero. External GPT use is optional through free JSON exchange.')} busy={saveReply.isPending || createReview.isPending || importReplies.isPending} actions={<>
+    <MeoWorkspacePage title={copy(locale, '口コミ受信箱', 'Review inbox')} description={copy(locale, '返信テンプレートを管理します。', 'Manage reply templates.')} busy={saveReply.isPending || createReview.isPending || importReplies.isPending} actions={reviewInboxEnabled ? <>
       <Button type="button" variant="secondary" onClick={exportForGpt}><FileJson aria-hidden="true" />{copy(locale, 'GPT用JSON', 'JSON for GPT')}</Button>
       <label className="button button--secondary" aria-disabled={disabled}><Upload aria-hidden="true" />{copy(locale, '返信案JSONを取込', 'Import reply JSON')}<input className="sr-only" type="file" accept="application/json,.json" onChange={(event) => void loadImport(event)} disabled={disabled} /></label>
-    </>}>
+    </> : null}>
       <MeoWorkspaceNavigation />
       <MeoWorkspacePermissionNotice role={role} />
+      {reviewInboxEnabled ? <>
       <MeoWorkspaceSection title={copy(locale, 'ネイティブ集計', 'Local summary')} description={copy(locale, '表示中の口コミだけをブラウザ内で集計し、外部AIへは送信しません。', 'Summarizes only the displayed reviews in your browser without sending them to an external AI service.')} surface="muted">
         <MeoWorkspaceFormGrid columns={3}>
           <MeoWorkspaceStatus label={copy(locale, `${rows.length}件`, `${rows.length} reviews`)} detail={copy(locale, '表示件数', 'Displayed')} />
@@ -501,6 +503,7 @@ function ReviewWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSnapshot
         <MeoWorkspaceActions><Button type="button" busy={createReview.isPending} disabled={disabled} onClick={() => createReview.mutate()}>{copy(locale, '口コミを保存', 'Save review')}</Button></MeoWorkspaceActions>
         {createReview.isError ? <Notice tone="error">{errorMessage(createReview.error, locale)}</Notice> : null}{mutationNotice(createReview.data, copy(locale, '口コミを受信箱に保存しました。', 'The review was saved to the inbox.'), locale)}
       </MeoWorkspaceSection>
+      </> : <Notice tone="info">{copy(locale, '口コミの表示・取り込み・出力は現在停止しています。', 'Review viewing, import, and export are currently paused.')}</Notice>}
       <MeoWorkspaceSection title={copy(locale, '返信テンプレート', 'Reply templates')} description={copy(locale, '言語や評価帯ごとの定型文をDBに保存します。', 'Save reusable replies by language and rating range in the database.')} surface="outlined">
         <MeoWorkspaceFormGrid columns={2}>
           <label>{copy(locale, '名前', 'Name')}<input value={template.name} onChange={(event) => setTemplate((current) => ({ ...current, name: event.target.value }))} disabled={disabled} /></label>
@@ -524,15 +527,15 @@ function ReviewWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSnapshot
 export function ReviewInboxWorkspacePage() {
   const { locale } = useI18n()
   const workspace = useWorkspace()
-  return <WorkspaceGate title={copy(locale, '口コミ受信箱', 'Review inbox')} description={copy(locale, '口コミと返信を一か所で管理します。', 'Manage reviews and replies in one place.')} workspace={workspace}>{(snapshot) => <ReviewWorkspace snapshot={snapshot} storeId={workspace.storeId} />}</WorkspaceGate>
+  return <WorkspaceGate title={copy(locale, '口コミ受信箱', 'Review inbox')} description={copy(locale, '返信テンプレートを管理します。', 'Manage reply templates.')} workspace={workspace}>{(snapshot) => <ReviewWorkspace snapshot={snapshot} storeId={workspace.storeId} />}</WorkspaceGate>
 }
 
 type PostDraft = {
   id: string; topicType: 'update' | 'event' | 'offer'; title: string; summary: string; languageCode: string;
-  ctaType: string; ctaUrl: string; mediaAssetIds: string; event: string; offer: string; status: 'draft' | 'ready_for_manual_publish'
+  ctaType: string; ctaUrl: string; event: string; offer: string; status: 'draft' | 'ready_for_manual_publish'
 }
 
-const emptyPost: PostDraft = { id: '', topicType: 'update', title: '', summary: '', languageCode: 'ja', ctaType: '', ctaUrl: '', mediaAssetIds: '', event: '{}', offer: '{}', status: 'draft' }
+const emptyPost: PostDraft = { id: '', topicType: 'update', title: '', summary: '', languageCode: 'ja', ctaType: '', ctaUrl: '', event: '{}', offer: '{}', status: 'draft' }
 
 function PostWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSnapshot; storeId: string }) {
   const { locale } = useI18n()
@@ -540,17 +543,10 @@ function PostWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSnapshot; 
   const role = snapshot.authorization.role
   const disabled = readOnly(role)
   const [draft, setDraft] = useState<PostDraft>(emptyPost)
-  const [media, setMedia] = useState({ url: '', altText: '', source: 'external_url' })
-  const [confirmed, setConfirmed] = useState(false)
-  const [providerUrl, setProviderUrl] = useState('')
-  const [providerResourceName, setProviderResourceName] = useState('')
-  const [publishRevision, setPublishRevision] = useState<{ revision: number; fingerprint: string } | null>(null)
   const [formError, setFormError] = useState('')
   const posts = useQuery({ queryKey: ['meo-workspace', storeId, 'posts'], queryFn: ({ signal }) => listMeoWorkspaceResource<JsonObject>(storeId, 'posts', { limit: 100, signal }), retry: false })
-  const mediaList = useQuery({ queryKey: ['meo-workspace', storeId, 'media'], queryFn: ({ signal }) => listMeoWorkspaceResource<JsonObject>(storeId, 'media', { limit: 100, signal }), retry: false })
   const invalidate = async () => { await Promise.all([
     queryClient.invalidateQueries({ queryKey: ['meo-workspace', storeId, 'posts'] }),
-    queryClient.invalidateQueries({ queryKey: ['meo-workspace', storeId, 'media'] }),
     queryClient.invalidateQueries({ queryKey: ['meo-workspace', storeId, 'snapshot'] }),
   ]) }
   const savePost = useMutation({
@@ -558,32 +554,14 @@ function PostWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSnapshot; 
     onSuccess: async (result) => {
       const saved = object(result.data)
       const savedId = idOf(saved)
-      const revision = number(saved.revision)
-      const fingerprint = text(saved.revision_fingerprint ?? saved.revisionFingerprint)
       if (savedId) setDraft((current) => ({ ...current, id: current.id || savedId }))
-      setPublishRevision(revision >= 1 && fingerprint ? { revision, fingerprint } : null)
-      setConfirmed(false)
       await invalidate()
     },
   })
   const deletePost = useMutation({ mutationFn: (postId: string) => mutateMeoWorkspaceResource(storeId, 'posts', 'delete', {}, postId), onSuccess: invalidate })
-  const addMedia = useMutation({
-    mutationFn: () => mutateMeoWorkspaceResource(storeId, 'media', 'create', { kind: 'image', source: media.source, url: media.url.trim(), thumbnailUrl: null, altText: media.altText.trim() || null }),
-    onSuccess: async (result) => { setMedia({ url: '', altText: '', source: 'external_url' }); const createdId = idOf(object(result.data)); if (createdId) setDraft((current) => ({ ...current, mediaAssetIds: [...splitLines(current.mediaAssetIds), createdId].join(', ') })); await invalidate() },
-  })
-  const confirmPublish = useMutation({
-    mutationFn: () => mutateMeoWorkspaceResource(storeId, 'posts', 'record_publish_confirmation', {
-      confirmedAt: nowIso(), provider: 'google_business', providerResourceName: providerResourceName.trim() || null,
-      providerUrl: providerUrl.trim() || null, readback: { manuallyConfirmed: true }, notes: copy(locale, '店舗運用者がGoogleでの手動投稿を確認', 'Store operator confirmed the manual Google post'),
-      revision: publishRevision?.revision,
-      revisionFingerprint: publishRevision?.fingerprint,
-    }, draft.id),
-    onSuccess: async () => { setConfirmed(false); await invalidate() },
-  })
   const postPayload = () => ({
     topicType: draft.topicType, title: draft.title.trim() || null, summary: draft.summary.trim(), languageCode: draft.languageCode,
     callToAction: draft.ctaType ? { actionType: draft.ctaType, url: draft.ctaUrl.trim() || null } : null,
-    mediaAssetIds: splitLines(draft.mediaAssetIds),
     event: draft.topicType === 'event' ? parseObjectJson(draft.event, copy(locale, 'イベント詳細', 'Event details'), locale) : null,
     offer: draft.topicType === 'offer' ? parseObjectJson(draft.offer, copy(locale, '特典詳細', 'Offer details'), locale) : null,
     status: draft.status,
@@ -592,25 +570,19 @@ function PostWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSnapshot; 
   const edit = (row: JsonObject) => {
     const data = payloadOf(row)
     const details = object(data.details)
-    const latestRevision = object(data.latest_revision ?? data.latestRevision)
     setDraft({
       id: idOf(row), topicType: (['update', 'event', 'offer'].includes(text(data.topic_type ?? data.topicType)) ? text(data.topic_type ?? data.topicType) : 'update') as PostDraft['topicType'],
       title: text(data.title), summary: text(data.summary), languageCode: text(details.language ?? data.language_code ?? data.languageCode, 'ja'),
       ctaType: text(data.call_to_action ?? object(data.callToAction).actionType ?? object(data.callToAction).action_type),
-      ctaUrl: text(data.call_to_action_url ?? object(data.callToAction).url), mediaAssetIds: array(data.media_asset_ids ?? data.mediaAssetIds).map(String).join(', '),
+      ctaUrl: text(data.call_to_action_url ?? object(data.callToAction).url),
       event: pretty(details.event ?? data.event ?? {}), offer: pretty(details.offer ?? data.offer ?? {}), status: ['ready', 'ready_for_manual_publish'].includes(text(data.status)) ? 'ready_for_manual_publish' : 'draft',
     })
-    const revision = number(latestRevision.revision)
-    const fingerprint = text(latestRevision.fingerprint)
-    setPublishRevision(revision >= 1 && fingerprint ? { revision, fingerprint } : null)
-    setConfirmed(false)
   }
   return (
-    <MeoWorkspacePage title={copy(locale, 'GBP投稿', 'GBP posts')} description={copy(locale, '更新・イベント・特典を下書きし、プレビュー後にGoogleへ手動投稿します。予約実行や自動投稿は行いません。', 'Draft updates, events, and offers, then post them to Google manually after previewing. Zero does not schedule or publish automatically.')} busy={savePost.isPending || confirmPublish.isPending}>
+    <MeoWorkspacePage title={copy(locale, 'GBP投稿', 'GBP posts')} description={copy(locale, '更新・イベント・特典の下書きを管理します。', 'Manage drafts for updates, events, and offers.')} busy={savePost.isPending}>
       <MeoWorkspaceNavigation />
       <MeoWorkspacePermissionNotice role={role} />
-      <Notice tone="info">{copy(locale, 'Zero内の下書きです。Instagramは素材の任意取込元にすぎず、投稿はGBPネイティブの内容として編集します。', 'Drafts stay in Zero. Instagram is only an optional media source; edit each post as native GBP content.')}</Notice>
-      <MeoWorkspaceSection title={draft.id ? copy(locale, '投稿を編集', 'Edit post') : copy(locale, '新しい投稿', 'New post')} description={copy(locale, '58文字までのタイトル、1,500文字までの本文、CTA、画像を保存できます。', 'Save a title up to 58 characters, body up to 1,500 characters, CTA, and images.')} surface="outlined">
+      <MeoWorkspaceSection title={draft.id ? copy(locale, '投稿を編集', 'Edit post') : copy(locale, '新しい投稿', 'New post')} description={copy(locale, '58文字までのタイトル、1,500文字までの本文、CTAを保存できます。', 'Save a title up to 58 characters, body up to 1,500 characters, and a call to action.')} surface="outlined">
         <MeoWorkspaceFormGrid columns={2}>
           <label>{copy(locale, '投稿種別', 'Post type')}<select value={draft.topicType} onChange={(event) => setDraft((current) => ({ ...current, topicType: event.target.value as PostDraft['topicType'] }))} disabled={disabled}><option value="update">{copy(locale, '最新情報', 'Update')}</option><option value="event">{copy(locale, 'イベント', 'Event')}</option><option value="offer">{copy(locale, '特典', 'Offer')}</option></select></label>
           <label>{copy(locale, '状態', 'Status')}<select value={draft.status} onChange={(event) => setDraft((current) => ({ ...current, status: event.target.value as PostDraft['status'] }))} disabled={disabled}><option value="draft">{copy(locale, '下書き', 'Draft')}</option><option value="ready_for_manual_publish">{copy(locale, '手動公開の準備完了', 'Ready for manual publishing')}</option></select></label>
@@ -622,25 +594,11 @@ function PostWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSnapshot; 
         <label>{copy(locale, '本文（必須）', 'Body (required)')}<textarea rows={7} required maxLength={1500} value={draft.summary} onChange={(event) => setDraft((current) => ({ ...current, summary: event.target.value }))} disabled={disabled} /></label>
         {draft.topicType === 'event' ? <label>{copy(locale, 'イベント詳細（JSON）', 'Event details (JSON)')}<textarea rows={5} spellCheck={false} value={draft.event} onChange={(event) => setDraft((current) => ({ ...current, event: event.target.value }))} disabled={disabled} /></label> : null}
         {draft.topicType === 'offer' ? <label>{copy(locale, '特典詳細（JSON）', 'Offer details (JSON)')}<textarea rows={5} spellCheck={false} value={draft.offer} onChange={(event) => setDraft((current) => ({ ...current, offer: event.target.value }))} disabled={disabled} /></label> : null}
-        <label>{copy(locale, 'メディアID（カンマ区切り、最大10件）', 'Media IDs (comma-separated, up to 10)')}<input value={draft.mediaAssetIds} onChange={(event) => setDraft((current) => ({ ...current, mediaAssetIds: event.target.value }))} disabled={disabled} /></label>
         <MeoWorkspaceActions><Button type="button" busy={savePost.isPending} disabled={disabled || !draft.summary.trim()} onClick={submit}>{draft.id ? copy(locale, '改訂を保存', 'Save revision') : copy(locale, '下書きを保存', 'Save draft')}</Button>{draft.id ? <Button type="button" variant="quiet" onClick={() => setDraft(emptyPost)}>{copy(locale, '新規下書き', 'New draft')}</Button> : null}</MeoWorkspaceActions>
         {formError || savePost.isError ? <Notice tone="error">{formError || errorMessage(savePost.error, locale)}</Notice> : null}{mutationNotice(savePost.data, draft.id ? copy(locale, '改訂を保存しました。', 'Revision saved.') : copy(locale, '下書きを保存しました。', 'Draft saved.'), locale)}
       </MeoWorkspaceSection>
-      <MeoWorkspaceSection title={copy(locale, 'プレビュー', 'Preview')} description={copy(locale, 'Googleへ手動で転記する前の最終確認です。', 'Final review before manually copying the post to Google.')} surface="muted">
+      <MeoWorkspaceSection title={copy(locale, 'プレビュー', 'Preview')} surface="muted">
         <article><p><small>{draft.topicType === 'update' ? copy(locale, '最新情報', 'Update') : draft.topicType === 'event' ? copy(locale, 'イベント', 'Event') : copy(locale, '特典', 'Offer')} ／ {draft.languageCode}</small></p>{draft.title ? <h3>{draft.title}</h3> : null}<p>{draft.summary || copy(locale, '本文を入力するとここに表示されます。', 'Enter the body to preview it here.')}</p>{draft.ctaType ? <p><strong>CTA:</strong> {draft.ctaType} {draft.ctaUrl}</p> : null}</article>
-      </MeoWorkspaceSection>
-      <MeoWorkspaceSection title={copy(locale, 'メディア管理', 'Media management')} description={copy(locale, '画像URLをZeroへ登録します。Instagramは任意の素材取込元として選べます。', 'Register image URLs in Zero. Instagram can be selected as an optional media source.')} surface="outlined">
-        <MeoWorkspaceFormGrid columns={2}>
-          <label>{copy(locale, '取得元', 'Source')}<select value={media.source} onChange={(event) => setMedia((current) => ({ ...current, source: event.target.value }))} disabled={disabled}><option value="external_url">{copy(locale, '外部URL', 'External URL')}</option><option value="instagram">{copy(locale, 'Instagram（任意）', 'Instagram (optional)')}</option><option value="manual">{copy(locale, '手動', 'Manual')}</option><option value="google_business">Google Business</option></select></label>
-          <label>{copy(locale, '画像URL', 'Image URL')}<input type="url" value={media.url} onChange={(event) => setMedia((current) => ({ ...current, url: event.target.value }))} disabled={disabled} /></label>
-          <label>{copy(locale, '代替テキスト', 'Alt text')}<input value={media.altText} onChange={(event) => setMedia((current) => ({ ...current, altText: event.target.value }))} disabled={disabled} /></label>
-        </MeoWorkspaceFormGrid>
-        <MeoWorkspaceActions><Button type="button" busy={addMedia.isPending} disabled={disabled || !media.url.trim()} onClick={() => addMedia.mutate()}>{copy(locale, 'メディアを登録', 'Add media')}</Button></MeoWorkspaceActions>
-        {addMedia.isError ? <Notice tone="error">{errorMessage(addMedia.error, locale)}</Notice> : null}
-        {mediaList.data ? <MeoWorkspaceDataTable label={copy(locale, 'メディア一覧', 'Media list')} rows={mediaList.data.items} getRowKey={(row, index) => idOf(row) || String(index)} columns={[
-          { id: 'id', header: 'ID', cell: (row) => idOf(row) }, { id: 'source', header: copy(locale, '取得元', 'Source'), cell: (row) => text(object(row.safe_metadata).source, copy(locale, '手動', 'Manual')) }, { id: 'alt', header: copy(locale, '説明', 'Description'), cell: (row) => text(row.alt_text ?? row.altText, '—') },
-          { id: 'url', header: 'URL', cell: (row) => <a href={text(row.storage_path ?? row.url)} target="_blank" rel="noreferrer">{copy(locale, '開く', 'Open')}<ExternalLink aria-hidden="true" /></a> },
-        ]} emptyState={<MeoWorkspaceEmptyState title={copy(locale, 'メディアはまだありません', 'No media yet')} />} /> : null}
       </MeoWorkspaceSection>
       <MeoWorkspaceSection title={copy(locale, '下書き・改訂履歴', 'Draft and revision history')} surface="outlined">
         {posts.isPending ? <MeoWorkspaceLoadingState /> : null}{posts.isError ? <MeoWorkspaceErrorState title={copy(locale, '投稿を読み込めませんでした', 'Posts could not be loaded')} description={errorMessage(posts.error, locale)} onRetry={() => void posts.refetch()} /> : null}
@@ -649,15 +607,6 @@ function PostWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSnapshot; 
           { id: 'action', header: copy(locale, '操作', 'Actions'), cell: (row) => <MeoWorkspaceActions><Button type="button" variant="secondary" onClick={() => edit(row)}>{copy(locale, '編集', 'Edit')}</Button><Button type="button" variant="danger" disabled={disabled} onClick={() => deletePost.mutate(idOf(row))}>{copy(locale, '削除', 'Delete')}</Button></MeoWorkspaceActions> },
         ]} emptyState={<MeoWorkspaceEmptyState title={copy(locale, '下書きはまだありません', 'No drafts yet')} />} /> : null}
       </MeoWorkspaceSection>
-      <MeoWorkspaceSection title={copy(locale, '手動公開の確認記録', 'Manual publishing confirmation')} description={copy(locale, '実際にGoogleで投稿した後、対象の下書きを選び、公開先を読み返して記録します。Zeroから自動公開はしません。', 'After posting on Google, select the draft, verify the published destination, and record confirmation. Zero never publishes automatically.')} surface="outlined">
-        <label>{copy(locale, 'Googleの投稿URL', 'Google post URL')}<input type="url" value={providerUrl} onChange={(event) => setProviderUrl(event.target.value)} disabled={disabled} /></label>
-        <label>{copy(locale, 'Googleリソース名（任意）', 'Google resource name (optional)')}<input value={providerResourceName} onChange={(event) => setProviderResourceName(event.target.value)} disabled={disabled} /></label>
-        <label><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} disabled={disabled} /> {copy(locale, 'Googleで手動投稿し、公開内容を確認しました', 'I posted manually on Google and verified the published content')}</label>
-        <MeoWorkspaceActions><Button type="button" busy={confirmPublish.isPending} disabled={disabled || !draft.id || !publishRevision || !confirmed || !providerUrl.trim()} onClick={() => confirmPublish.mutate()}>{copy(locale, '公開確認を記録', 'Record publishing confirmation')}</Button></MeoWorkspaceActions>
-        {!draft.id ? <Notice tone="warning">{copy(locale, '履歴から対象の下書きを開いてください。', 'Open the relevant draft from history.')}</Notice> : null}
-        {draft.id && !publishRevision ? <Notice tone="warning">{copy(locale, '最新の改訂証跡を読み込めません。再読み込みして対象の下書きを開いてください。', 'The latest revision evidence could not be loaded. Reload and open the relevant draft again.')}</Notice> : null}
-        {confirmPublish.isError ? <Notice tone="error">{errorMessage(confirmPublish.error, locale)}</Notice> : null}{mutationNotice(confirmPublish.data, copy(locale, '手動公開と読み返しの確認記録を保存しました。', 'The manual publishing and verification record was saved.'), locale)}
-      </MeoWorkspaceSection>
     </MeoWorkspacePage>
   )
 }
@@ -665,16 +614,10 @@ function PostWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSnapshot; 
 export function PostWorkspacePage() {
   const { locale } = useI18n()
   const workspace = useWorkspace()
-  return <WorkspaceGate title={copy(locale, 'GBP投稿', 'GBP posts')} description={copy(locale, '下書き・素材・手動公開確認を管理します。', 'Manage drafts, media, and manual publishing confirmations.')} workspace={workspace}>{(snapshot) => <PostWorkspace snapshot={snapshot} storeId={workspace.storeId} />}</WorkspaceGate>
+  return <WorkspaceGate title={copy(locale, 'GBP投稿', 'GBP posts')} description={copy(locale, '投稿の下書きを管理します。', 'Manage post drafts.')} workspace={workspace}>{(snapshot) => <PostWorkspace snapshot={snapshot} storeId={workspace.storeId} />}</WorkspaceGate>
 }
 
 type RankDraft = { keyword: string; rank: string; targetPlaceId: string; matchedUrl: string; locationLabel: string; latitude: string; longitude: string; observedAt: string; source: 'manual' | 'csv' }
-type InsightDraft = { periodStart: string; periodEnd: string; websiteClicks: string; calls: string; directions: string; views: string; searches: string; source: 'manual' | 'csv' }
-
-function insightMetrics(row: JsonObject): Record<string, number> {
-  const metrics = object(row.metrics)
-  return Object.fromEntries(Object.entries(metrics).filter((entry): entry is [string, number] => typeof entry[1] === 'number'))
-}
 
 function parseCsv(content: string, locale: Locale) {
   const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.trim())
@@ -689,7 +632,6 @@ function PerformanceWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSna
   const queryClient = useQueryClient()
   const role = snapshot.authorization.role
   const disabled = readOnly(role)
-  const [tab, setTab] = useState<'rank' | 'insights' | 'compare'>('rank')
   const [rank, setRank] = useState<RankDraft>({
     keyword: '',
     rank: '',
@@ -701,14 +643,11 @@ function PerformanceWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSna
     observedAt: nowIso().slice(0, 16),
     source: 'manual',
   })
-  const [insight, setInsight] = useState<InsightDraft>({ periodStart: today(), periodEnd: today(), websiteClicks: '', calls: '', directions: '', views: '', searches: '', source: 'manual' })
   const [csvError, setCsvError] = useState('')
   const [csvMessage, setCsvMessage] = useState('')
   const ranks = useQuery({ queryKey: ['meo-workspace', storeId, 'rank_observations'], queryFn: ({ signal }) => listMeoWorkspaceResource<JsonObject>(storeId, 'rank_observations', { limit: 100, signal }), retry: false })
-  const insights = useQuery({ queryKey: ['meo-workspace', storeId, 'insights'], queryFn: ({ signal }) => listMeoWorkspaceResource<JsonObject>(storeId, 'insights', { limit: 100, signal }), retry: false })
   const invalidate = async () => { await Promise.all([
     queryClient.invalidateQueries({ queryKey: ['meo-workspace', storeId, 'rank_observations'] }),
-    queryClient.invalidateQueries({ queryKey: ['meo-workspace', storeId, 'insights'] }),
     queryClient.invalidateQueries({ queryKey: ['meo-workspace', storeId, 'snapshot'] }),
   ]) }
   const saveRank = useMutation({ mutationFn: (value: RankDraft) => mutateMeoWorkspaceResource(storeId, 'rank_observations', 'create', {
@@ -716,12 +655,7 @@ function PerformanceWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSna
     locationLabel: value.locationLabel.trim(), latitude: value.latitude ? Number(value.latitude) : null,
     longitude: value.longitude ? Number(value.longitude) : null, observedAt: new Date(value.observedAt).toISOString(), source: value.source,
   }), onSuccess: invalidate })
-  const saveInsight = useMutation({ mutationFn: (value: InsightDraft) => mutateMeoWorkspaceResource(storeId, 'insights', 'create', {
-    periodStart: value.periodStart, periodEnd: value.periodEnd, source: value.source,
-    metrics: { websiteClicks: Number(value.websiteClicks || 0), calls: Number(value.calls || 0), directionRequests: Number(value.directions || 0), views: Number(value.views || 0), searches: Number(value.searches || 0) },
-  }), onSuccess: invalidate })
   const rankRows = ranks.data?.items ?? []
-  const insightRows = insights.data?.items ?? []
   const importRankCsv = async (event: ChangeEvent<HTMLInputElement>) => {
     setCsvError(''); setCsvMessage('')
     const file = event.target.files?.[0]
@@ -738,26 +672,15 @@ function PerformanceWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSna
     } catch (error) { setCsvError(errorMessage(error, locale)) }
     event.target.value = ''
   }
-  const exportJson = () => downloadText(pretty({ ranks: rankRows, insights: insightRows }), `kuchitoru-zero-performance-${today()}.json`)
+  const exportJson = () => downloadText(pretty({ ranks: rankRows }), `kuchitoru-zero-performance-${today()}.json`)
   const exportCsv = () => downloadText(createCsv([
     [copy(locale, '種別', 'type'), copy(locale, '日付', 'date'), copy(locale, 'キー', 'key'), copy(locale, '値', 'value'), copy(locale, '地点または期間', 'location_or_period')],
     ...rankRows.map((row) => ['rank', text(row.observed_at ?? row.observedAt), text(row.keyword), row.own_position ?? row.rank ?? '', text(row.location_label ?? row.locationLabel)]),
-    ...insightRows.flatMap((row) => Object.entries(insightMetrics(row)).map(([key, value]) => ['insight', text(row.period_start ?? row.periodStart), key, value, `${text(row.period_start ?? row.periodStart)}${copy(locale, '〜', ' – ')}${text(row.period_end ?? row.periodEnd)}`])),
   ]), `kuchitoru-zero-performance-${today()}.csv`, 'text/csv;charset=utf-8')
-  const current = insightRows[0]
-  const previous = insightRows[1]
-  const metricKeys = [...new Set([...Object.keys(insightMetrics(current ?? {})), ...Object.keys(insightMetrics(previous ?? {}))])]
-  const comparisons = metricKeys.map((key) => {
-    const currentValue = insightMetrics(current ?? {})[key] ?? 0
-    const previousValue = insightMetrics(previous ?? {})[key] ?? 0
-    return { key, current: currentValue, previous: previousValue, change: currentValue - previousValue }
-  })
   return (
-    <MeoWorkspacePage title={copy(locale, '順位・インサイト', 'Rankings & insights')} description={copy(locale, '手入力とCSVで履歴を残し、期間比較とCSV/JSON出力を行います。スクレイピングや自動計測は含みません。', 'Keep a history through manual entry and CSV, compare periods, and export CSV/JSON. Scraping and automatic measurement are not included.')} busy={saveRank.isPending || saveInsight.isPending} actions={<><Button type="button" variant="secondary" onClick={exportCsv}><Download aria-hidden="true" />{copy(locale, 'CSV出力', 'Export CSV')}</Button><Button type="button" variant="secondary" onClick={exportJson}><FileJson aria-hidden="true" />{copy(locale, 'JSON出力', 'Export JSON')}</Button></>}>
+    <MeoWorkspacePage title={copy(locale, '検索順位', 'Search rankings')} description={copy(locale, '検索順位を記録して出力します。', 'Record and export search rankings.')} busy={saveRank.isPending} actions={<><Button type="button" variant="secondary" onClick={exportCsv}><Download aria-hidden="true" />{copy(locale, 'CSV出力', 'Export CSV')}</Button><Button type="button" variant="secondary" onClick={exportJson}><FileJson aria-hidden="true" />{copy(locale, 'JSON出力', 'Export JSON')}</Button></>}>
       <MeoWorkspaceNavigation />
       <MeoWorkspacePermissionNotice role={role} />
-      <MeoWorkspaceTabs value={tab} onValueChange={setTab} items={[{ value: 'rank', label: copy(locale, '検索順位', 'Search rankings'), count: rankRows.length }, { value: 'insights', label: copy(locale, 'GBPインサイト', 'GBP insights'), count: insightRows.length }, { value: 'compare', label: copy(locale, '期間比較', 'Period comparison') }]} />
-      {tab === 'rank' ? <>
         <MeoWorkspaceSection title={copy(locale, '順位を記録', 'Record ranking')} description={copy(locale, '検索地点と日時を添えて、確認した順位を保存します。圏外は順位を空欄にします。', 'Save an observed ranking with its search location and time. Leave rank blank when not ranked.')} surface="outlined">
           <MeoWorkspaceFormGrid columns={2}>
             <label>{copy(locale, 'キーワード', 'Keyword')}<input value={rank.keyword} onChange={(event) => setRank((current) => ({ ...current, keyword: event.target.value }))} disabled={disabled} /></label>
@@ -778,33 +701,6 @@ function PerformanceWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSna
           { id: 'date', header: copy(locale, '確認日時', 'Observed at'), cell: (row) => formatDateTime(text(row.observed_at ?? row.observedAt), locale) }, { id: 'keyword', header: copy(locale, 'キーワード', 'Keyword'), cell: (row) => text(row.keyword) },
           { id: 'rank', header: copy(locale, '順位', 'Rank'), cell: (row) => row.own_position === null || row.own_position === undefined ? copy(locale, '圏外', 'Not ranked') : copy(locale, `${number(row.own_position)}位`, `#${number(row.own_position)}`) }, { id: 'location', header: copy(locale, '地点', 'Location'), cell: (row) => text(row.location_label ?? row.locationLabel) }, { id: 'source', header: copy(locale, '入力元', 'Source'), cell: (row) => text(row.input_method ?? row.source) },
         ]} emptyState={<MeoWorkspaceEmptyState title={copy(locale, '順位記録はまだありません', 'No ranking records yet')} />} /> : null}
-      </> : null}
-      {tab === 'insights' ? <>
-        <MeoWorkspaceSection title={copy(locale, 'GBPインサイトを記録', 'Record GBP insights')} description={copy(locale, 'Google Business Profileで確認した期間集計を入力します。', 'Enter period totals observed in Google Business Profile.')} surface="outlined">
-          <MeoWorkspaceFormGrid columns={3}>
-            <label>{copy(locale, '開始日', 'Start date')}<input type="date" value={insight.periodStart} onChange={(event) => setInsight((current) => ({ ...current, periodStart: event.target.value }))} disabled={disabled} /></label>
-            <label>{copy(locale, '終了日', 'End date')}<input type="date" value={insight.periodEnd} onChange={(event) => setInsight((current) => ({ ...current, periodEnd: event.target.value }))} disabled={disabled} /></label>
-            <label>{copy(locale, 'Webサイトクリック', 'Website clicks')}<input type="number" min="0" value={insight.websiteClicks} onChange={(event) => setInsight((current) => ({ ...current, websiteClicks: event.target.value }))} disabled={disabled} /></label>
-            <label>{copy(locale, '通話', 'Calls')}<input type="number" min="0" value={insight.calls} onChange={(event) => setInsight((current) => ({ ...current, calls: event.target.value }))} disabled={disabled} /></label>
-            <label>{copy(locale, 'ルート検索', 'Direction requests')}<input type="number" min="0" value={insight.directions} onChange={(event) => setInsight((current) => ({ ...current, directions: event.target.value }))} disabled={disabled} /></label>
-            <label>{copy(locale, '閲覧', 'Views')}<input type="number" min="0" value={insight.views} onChange={(event) => setInsight((current) => ({ ...current, views: event.target.value }))} disabled={disabled} /></label>
-            <label>{copy(locale, '検索', 'Search')}<input type="number" min="0" value={insight.searches} onChange={(event) => setInsight((current) => ({ ...current, searches: event.target.value }))} disabled={disabled} /></label>
-          </MeoWorkspaceFormGrid>
-          <MeoWorkspaceActions><Button type="button" busy={saveInsight.isPending} disabled={disabled || !insight.periodStart || !insight.periodEnd} onClick={() => saveInsight.mutate(insight)}>{copy(locale, 'インサイトを保存', 'Save insights')}</Button></MeoWorkspaceActions>
-          {saveInsight.isError ? <Notice tone="error">{errorMessage(saveInsight.error, locale)}</Notice> : null}{mutationNotice(saveInsight.data, copy(locale, 'インサイトを保存しました。', 'Insights saved.'), locale)}
-        </MeoWorkspaceSection>
-        {insights.isPending ? <MeoWorkspaceLoadingState /> : null}{insights.isError ? <MeoWorkspaceErrorState title={copy(locale, 'インサイトを読み込めませんでした', 'Insights could not be loaded')} description={errorMessage(insights.error, locale)} onRetry={() => void insights.refetch()} /> : null}
-        {insights.data ? <MeoWorkspaceDataTable label={copy(locale, 'インサイト履歴', 'Insights history')} rows={insightRows} getRowKey={(row, index) => idOf(row) || String(index)} columns={[
-          { id: 'period', header: copy(locale, '期間', 'Period'), cell: (row) => `${formatDate(text(row.period_start ?? row.periodStart), locale)}${copy(locale, '〜', ' – ')}${formatDate(text(row.period_end ?? row.periodEnd), locale)}` },
-          { id: 'metrics', header: copy(locale, '指標', 'Metrics'), cell: (row) => Object.entries(insightMetrics(row)).map(([key, value]) => `${key}: ${value}`).join(copy(locale, ' ／ ', ' / ')) }, { id: 'source', header: copy(locale, '入力元', 'Source'), cell: (row) => text(row.source) },
-        ]} emptyState={<MeoWorkspaceEmptyState title={copy(locale, 'インサイト記録はまだありません', 'No insight records yet')} />} /> : null}
-      </> : null}
-      {tab === 'compare' ? <MeoWorkspaceSection title={copy(locale, '直近2期間の比較', 'Compare the latest two periods')} description={copy(locale, '保存日時順の直近2件を同じ指標で比較します。', 'Compare the same metrics in the two most recently saved periods.')} surface="outlined">
-        <MeoWorkspaceDataTable label={copy(locale, '期間比較', 'Period comparison')} rows={comparisons} getRowKey={(row) => row.key} columns={[
-          { id: 'metric', header: copy(locale, '指標', 'Metrics'), cell: (row) => row.key }, { id: 'current', header: copy(locale, '最新', 'Latest'), cell: (row) => row.current }, { id: 'previous', header: copy(locale, '前期間', 'Previous period'), cell: (row) => row.previous },
-          { id: 'change', header: copy(locale, '差分', 'Change'), cell: (row) => <MeoWorkspaceStatus label={`${row.change >= 0 ? '+' : ''}${row.change}`} tone={row.change > 0 ? 'success' : row.change < 0 ? 'warning' : 'neutral'} /> },
-        ]} emptyState={<MeoWorkspaceEmptyState title={copy(locale, '比較には2期間のデータが必要です', 'Two periods are required for comparison')} />} />
-      </MeoWorkspaceSection> : null}
     </MeoWorkspacePage>
   )
 }
@@ -812,5 +708,5 @@ function PerformanceWorkspace({ snapshot, storeId }: { snapshot: MeoWorkspaceSna
 export function PerformanceWorkspacePage() {
   const { locale } = useI18n()
   const workspace = useWorkspace()
-  return <WorkspaceGate title={copy(locale, '順位・インサイト', 'Rankings & insights')} description={copy(locale, '手入力・比較・出力を行います。', 'Enter, compare, and export data.')} workspace={workspace}>{(snapshot) => <PerformanceWorkspace snapshot={snapshot} storeId={workspace.storeId} />}</WorkspaceGate>
+  return <WorkspaceGate title={copy(locale, '検索順位', 'Search rankings')} description={copy(locale, '検索順位を記録して出力します。', 'Record and export search rankings.')} workspace={workspace}>{(snapshot) => <PerformanceWorkspace snapshot={snapshot} storeId={workspace.storeId} />}</WorkspaceGate>
 }
