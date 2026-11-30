@@ -56,15 +56,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: build
+        name: Build and push image by digest
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
-          push: true
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           provenance: mode=max
           sbom: true
-          tags: |
-            ${{ env.IMAGE }}:${{ github.ref_name }}
-            ${{ env.IMAGE }}:latest
           build-args: |
             GITHUB_SHA=${{ github.sha }}
             VITE_APP_ORIGIN=https://community.example.invalid
@@ -89,6 +87,7 @@ jobs:
           image: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
           format: spdx-json
           output-file: sbom.spdx.json
+          upload-release-assets: false
       - name: Prepare release files
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -96,7 +95,13 @@ jobs:
           archive="kuchitoru-zero-community-${GITHUB_REF_NAME}.tar.gz"
           git archive --format=tar.gz --prefix="kuchitoru-zero-community-${GITHUB_REF_NAME}/" --output "$archive" "$GITHUB_SHA"
           printf '%s@%s\n' "$IMAGE" "$DIGEST" > image-digest.txt
+          test -s sbom.spdx.json
+          test -s cosign.bundle.json
           sha256sum "$archive" sbom.spdx.json image-digest.txt cosign.bundle.json > SHA256SUMS
+      - name: Promote the verified image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: bash .github/scripts/promote-release-image.sh "$IMAGE" "$DIGEST" "$GITHUB_REF_NAME"
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           generate_release_notes: true
