@@ -70,6 +70,8 @@ type MeoRepositoryPort = Pick<
   | "deleteConnection"
   | "externalWriteSettings"
   | "setExternalWrites"
+  | "claimInstagramRefresh"
+  | "finishInstagramRefresh"
   | "updateCredential"
   | "claimExternalAction"
   | "completeExternalAction"
@@ -900,33 +902,62 @@ async function instagramSession(input: {
       409,
     );
   }
-  let token = await decryptExternalCredential<InstagramToken>(
-    input.dependencies.credentialCipher,
+  const cipher = input.dependencies.credentialCipher;
+  const token = await decryptExternalCredential<InstagramToken>(
+    cipher,
     input.storeId,
     row,
   );
-  if (expiresSoon(token.expiresAt, (input.dependencies.now ?? Date.now)())) {
-    token = await integration.client.refresh(token).catch(() => {
+  const now = input.dependencies.now ?? Date.now;
+  if (!expiresSoon(token.expiresAt, now())) return token;
+
+  const identity = { actorId: input.actorId, storeId: input.storeId };
+  const claimId = await input.repository.claimInstagramRefresh({
+    ...identity,
+    expected: row,
+  });
+  if (claimId) {
+    const refreshed = await integration.client.refresh(token).catch(() => {
+      // Keep the lease until it expires if the provider outcome is uncertain.
       throw appError(
         "INSTAGRAM_RECONNECT_REQUIRED",
         "Instagramとの接続をやり直してください。",
         409,
       );
     });
-    await input.repository.updateCredential({
-      actorId: input.actorId,
-      storeId: input.storeId,
-      provider: "instagram",
+    const saved = await input.repository.finishInstagramRefresh({
+      ...identity,
+      claimId,
       encrypted: await encryptExternalCredential(
-        input.dependencies.credentialCipher,
+        cipher,
         input.storeId,
         "instagram",
-        token,
+        refreshed,
       ),
-      expiresAt: token.expiresAt,
+      expiresAt: refreshed.expiresAt,
     });
+    if (saved) return refreshed;
   }
-  return token;
+
+  const current = await input.repository.connection(
+    input.actorId,
+    input.storeId,
+    "instagram",
+  );
+  if (current?.status === "active") {
+    const currentToken = await decryptExternalCredential<InstagramToken>(
+      cipher,
+      input.storeId,
+      current,
+    );
+    if (!expiresSoon(currentToken.expiresAt, now())) return currentToken;
+  }
+  throw appError(
+    "INSTAGRAM_REFRESH_RETRY",
+    "少し待ってからもう一度お試しください。",
+    409,
+    true,
+  );
 }
 
 async function externalAction<T extends JsonObject>(input: {
