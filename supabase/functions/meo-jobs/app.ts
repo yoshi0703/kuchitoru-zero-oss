@@ -1,3 +1,4 @@
+import { GBP_POLICY_DISABLED } from "../_shared/gbp-policy.ts";
 import { type Context, Hono } from "hono";
 import type { CredentialCipher } from "../_shared/ai-credentials.ts";
 import { AppError, readRequestTextWithinLimit } from "../_shared/http.ts";
@@ -588,7 +589,7 @@ export async function processIntegrationJob(
   const now = (dependencies.now ?? Date.now)();
   try {
     if (!JOB_TYPES.includes(job.jobType)) {
-      throw new WorkerFailure("GBP_POLICY_DISABLED", false);
+      throw new WorkerFailure(GBP_POLICY_DISABLED, false);
     }
     const prepared = await repository.prepareJob(job.jobId, job.claimToken);
     if (!prepared.runnable) {

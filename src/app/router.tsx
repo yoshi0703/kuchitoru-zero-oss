@@ -1,6 +1,8 @@
 import { createBrowserRouter, Navigate } from 'react-router'
 import { AuthCallbackPage, ForgotPasswordPage, LoginPage, RegisterPage, UpdatePasswordPage } from '../features/auth/AuthPages'
 import { ContactPage, LandingPage, NotFoundPage } from '../features/landing/PublicPages'
+import { DeveloperEvidencePage } from '../features/developer-api/DeveloperEvidencePage'
+import { DeveloperTokensPage } from '../features/developer-api/DeveloperTokensPage'
 import { MeoFeatureRoute } from '../features/meo/MeoFeatureRoute'
 import { ConnectionCenterPage } from '../features/meo/ConnectionCenterPage'
 import {
@@ -34,10 +36,10 @@ import {
   StorePage,
   SummaryPage,
 } from '../features/owner/OwnerPages'
+import { SurveySharingPage } from '../features/public-interview/SurveySharing'
 import { PublicInterviewPage } from '../features/public-interview/PublicInterviewPage'
 import { RequireAuth } from './RequireAuth'
 import { InvitationAcceptancePage } from '../features/meo-workspace/InvitationAcceptancePage'
-import { isMeoWorkspaceEnabled } from '../features/meo-workspace/meo-workspace-availability'
 
 export const router = createBrowserRouter([
   { path: '/', element: <LandingPage /> },
@@ -47,6 +49,7 @@ export const router = createBrowserRouter([
   { path: '/forgot-password', element: <ForgotPasswordPage /> },
   { path: '/auth/callback', element: <AuthCallbackPage /> },
   { path: '/auth/update-password', element: <UpdatePasswordPage /> },
+  { path: '/survey-sharing', element: <SurveySharingPage /> },
   { path: '/s/:publicSlug', element: <PublicInterviewPage /> },
   {
     element: <RequireAuth />,
@@ -68,7 +71,10 @@ export const router = createBrowserRouter([
       {
         path: '/account',
         element: <OwnerLayout />,
-        children: [{ index: true, element: <AccountPage /> }],
+        children: [
+          { index: true, element: <AccountPage /> },
+          { path: 'developer-tokens', element: <DeveloperTokensPage /> },
+        ],
       },
       {
         path: '/dashboard/stores/:storeId',
@@ -78,6 +84,7 @@ export const router = createBrowserRouter([
           { path: 'collect', element: <CollectHubPage /> },
           { path: 'analyze', element: <AnalyzeHubPage /> },
           { path: 'settings', element: <SettingsHubPage /> },
+          { path: 'developer-evidence', element: <DeveloperEvidencePage /> },
           { path: 'qr', element: <QrPage /> },
           { path: 'survey', element: <SurveySettingsPage /> },
           { path: 'interviews', element: <InterviewsPage /> },
@@ -88,13 +95,13 @@ export const router = createBrowserRouter([
           { path: 'ai', element: <AiConnectionPage /> },
           { path: 'meo', element: <MeoHubPage /> },
           { path: 'meo/local-audit', element: <LazyLocalAuditPage /> },
-          { path: 'meo/workspace', element: isMeoWorkspaceEnabled ? <Navigate to="profile" replace /> : <NotFoundPage /> },
-          { path: 'meo/workspace/profile', element: isMeoWorkspaceEnabled ? <LazyGbpProfileWorkspacePage /> : <NotFoundPage /> },
-          { path: 'meo/workspace/reviews', element: isMeoWorkspaceEnabled ? <LazyReviewInboxWorkspacePage /> : <NotFoundPage /> },
-          { path: 'meo/workspace/posts', element: isMeoWorkspaceEnabled ? <LazyPostWorkspacePage /> : <NotFoundPage /> },
-          { path: 'meo/workspace/performance', element: isMeoWorkspaceEnabled ? <LazyPerformanceWorkspacePage /> : <NotFoundPage /> },
-          { path: 'meo/workspace/aio', element: isMeoWorkspaceEnabled ? <LazyAioWorkspacePage /> : <NotFoundPage /> },
-          { path: 'meo/workspace/multistore', element: isMeoWorkspaceEnabled ? <LazyMultiStoreWorkspacePage /> : <NotFoundPage /> },
+          { path: 'meo/workspace', element: import.meta.env.DEV ? <Navigate to="profile" replace /> : <NotFoundPage /> },
+          { path: 'meo/workspace/profile', element: import.meta.env.DEV ? <LazyGbpProfileWorkspacePage /> : <NotFoundPage /> },
+          { path: 'meo/workspace/reviews', element: import.meta.env.DEV ? <LazyReviewInboxWorkspacePage /> : <NotFoundPage /> },
+          { path: 'meo/workspace/posts', element: import.meta.env.DEV ? <LazyPostWorkspacePage /> : <NotFoundPage /> },
+          { path: 'meo/workspace/performance', element: import.meta.env.DEV ? <LazyPerformanceWorkspacePage /> : <NotFoundPage /> },
+          { path: 'meo/workspace/aio', element: import.meta.env.DEV ? <LazyAioWorkspacePage /> : <NotFoundPage /> },
+          { path: 'meo/workspace/multistore', element: import.meta.env.DEV ? <LazyMultiStoreWorkspacePage /> : <NotFoundPage /> },
           { path: 'meo/review-reply', element: <MeoFeatureRoute featureKey="review_reply"><LazyReviewReplyPage /></MeoFeatureRoute> },
           { path: 'meo/rank', element: <MeoFeatureRoute featureKey="meo_rank"><LazyMeoRankPage /></MeoFeatureRoute> },
           { path: 'meo/insights', element: <MeoFeatureRoute featureKey="gbp_insights"><LazyGbpInsightsPage /></MeoFeatureRoute> },
