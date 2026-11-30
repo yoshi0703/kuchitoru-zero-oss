@@ -84,6 +84,10 @@ I work on Kuchitoru ZERO, a self-hosted project for store operators. It collects
 
 Collect feedback by location with a survey QR code. Give an agent a scoped token to read consented feedback, audit owned data and prepare an internal report. Try the demo in Japanese or English, then use the self-hosting guide to run Community on your infrastructure.
 
+## Proposed release cadence
+
+Review changes for a Community release once a month. An urgent security fix can be released sooner. Publish a version only after its CI, migration rehearsal, image signature and signed-off changelog are ready. The maintainer chooses and announces the release date.
+
 ## Verification links
 
 - Store QR and history/export: [owner pages](../../src/features/owner/OwnerPages.tsx).

@@ -38,13 +38,7 @@ The Compose override maps `SITE_URL` to `ALLOWED_ORIGINS` and `MEO_APP_ORIGIN`. 
 
 ## 3. Optional external connections
 
-Set all three values together when enabling Google Business Profile:
-
-```dotenv
-GOOGLE_BUSINESS_CLIENT_ID=
-GOOGLE_BUSINESS_CLIENT_SECRET=
-GOOGLE_BUSINESS_REDIRECT_URI=https://community.example.invalid/functions/v1/meo-api/oauth/google/callback
-```
+Google Business Profile access is suspended in this version of Community. Leave the Google OAuth variables unset. The [Business Profile policy](gbp-policy.md) describes the affected features and the requirements for restoring access.
 
 Set all three required values together when enabling Instagram:
 

@@ -82,7 +82,9 @@ pnpm exec supabase secrets set \
 
 Use the project's Function-provided values for `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, and `SUPABASE_JWKS`; confirm that they are available in the Dashboard. Store-scoped AI and DataForSEO credentials are saved through the application, not as project secrets.
 
-Only when Google Business Profile is enabled, add `GOOGLE_BUSINESS_CLIENT_ID`, `GOOGLE_BUSINESS_CLIENT_SECRET`, and `GOOGLE_BUSINESS_REDIRECT_URI`. For Instagram, add `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, and `INSTAGRAM_REDIRECT_URI`, plus `INSTAGRAM_API_VERSION` when needed. Do not configure only part of either required three-value set.
+Google Business Profile access is suspended in this version of Community. Leave the Google OAuth variables unset. The [Business Profile policy](gbp-policy.md) describes the affected features and the requirements for restoring access.
+
+Set `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, and `INSTAGRAM_REDIRECT_URI` together when enabling Instagram. Set `INSTAGRAM_API_VERSION` if required.
 
 Only when background jobs are used, add `MEO_JOBS_ENABLED=true` and a `MEO_JOBS_TOKEN` of at least 32 characters.
 

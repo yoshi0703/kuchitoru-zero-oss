@@ -99,7 +99,7 @@ The server reads and writes one JSON-RPC message per line. The host sends `initi
 
 For MCP versions from `2025-06-18`, `tools/list` advertises an `outputSchema` for each tool. Successful calls return a `structuredContent` object validated against that schema and carry the same JSON in a text content block. Older versions receive the text block. Developer API failures use `isError: true` with an error envelope in text. Malformed RPC messages, unknown tools, and invalid tool arguments receive JSON-RPC errors.
 
-## Operations and Stream C integration
+## Commands, tools and API routes
 
 Paths are relative to `/functions/v1/developer-api/v1`. Each store operation takes a `locationId` argument and uses it in `/locations/{locationId}`. For writes, the client removes `locationId` and `idempotencyKey` from the JSON payload because the path and header carry them. Proposal lookup takes both `locationId` and `proposalId`.
 
@@ -124,9 +124,9 @@ Draft, proposal, and report inputs require a nonempty `evidence` array of `{id, 
 
 The client projects responses to the fields in [the operation registry](../packages/agent-client/src/operations.mjs). Location results require `id`, `status`, and structured `provenance`. Other operations carry `provenance: "first_party"`, a recognized source, an observation timestamp, and an explicit `unknown` flag. Audit checks can report unknown coverage, and a null ranking indicates an observation without a measured rank. Feedback contains only consented QR responses. Review participation is a separate choice, and a withdrawal removes the response from subsequent reads and invalidates dependent replays. The registry contains the 12 canonical operations in the table.
 
-Stream D targets the canonical routes in Stream C `a8027a13fa3c5e730f42ec05d4f5d65ff6671037`. Scope or evidence restrictions can still prevent an operation for a particular location. The client surfaces the API error and requires valid first-party results.
+The CLI and MCP tools call the versioned REST API. A request must satisfy the token's permissions and location grants, and its evidence must still be eligible. The client returns the API error when these checks fail.
 
-The local Playwright case in `e2e/agent-platform.integration.ts` uses explicitly confirmed synthetic users. It checks the required OpenAPI routes, store isolation, token revocation, QR submissions with and without consent, draft replay and withdrawal, and CLI and MCP response shapes. On a combined C+D checkout, the existing `test:e2e:integration` CI step runs this case alongside the owner and developer API suites. Signed event metadata and delivery verification require the aligned Stream E commit.
+Run `pnpm test:e2e:integration` against the isolated local Supabase stack. The Playwright case in `e2e/agent-platform.integration.ts` uses synthetic users to verify store isolation, token revocation, QR consent, draft replay and withdrawal, and CLI and MCP responses. The [outbox rehearsal](first-party-outbox.md#local-n8n-rehearsal-and-ci) verifies signed notifications and redelivery against a local n8n instance.
 
 ## Agent Skills
 

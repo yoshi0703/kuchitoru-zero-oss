@@ -82,7 +82,9 @@ pnpm exec supabase secrets set \
 
 `SUPABASE_URL`、`SUPABASE_PUBLISHABLE_KEY`、`SUPABASE_SECRET_KEY`、`SUPABASE_JWKS` はProjectがFunctionsへ供給する値を使います。Dashboardでこれらが利用できることを確認してください。店舗ごとのAIキーとDataForSEO認証情報はアプリから保存し、Project Secretへ置きません。
 
-Google Business Profileを使う場合だけ、`GOOGLE_BUSINESS_CLIENT_ID`、`GOOGLE_BUSINESS_CLIENT_SECRET`、`GOOGLE_BUSINESS_REDIRECT_URI` を追加します。Instagramを使う場合は `INSTAGRAM_APP_ID`、`INSTAGRAM_APP_SECRET`、`INSTAGRAM_REDIRECT_URI` を追加し、必要に応じて `INSTAGRAM_API_VERSION` も設定します。各接続の必須3値は一部だけ設定しないでください。
+このバージョンのCommunityでは、Google ビジネス プロフィールとの接続を停止しています。Google OAuthの環境変数は空欄のままにしてください。対象機能と再開の条件は[Google ビジネス プロフィールの利用方針](gbp-policy.md)で確認できます。
+
+Instagramを使う場合は、`INSTAGRAM_APP_ID`、`INSTAGRAM_APP_SECRET`、`INSTAGRAM_REDIRECT_URI` をまとめて設定します。必要に応じて `INSTAGRAM_API_VERSION` も設定してください。
 
 バックグラウンドジョブを使う場合だけ、`MEO_JOBS_ENABLED=true` と32文字以上の `MEO_JOBS_TOKEN` を追加します。
 
