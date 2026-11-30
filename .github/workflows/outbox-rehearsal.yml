@@ -1,6 +1,13 @@
 name: First-party outbox rehearsal
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/outbox-rehearsal.yml'
+      - 'docs/examples/n8n-first-party-outbox.json'
+      - 'scripts/outbox/**'
+      - 'supabase/migrations/*outbox*.sql'
+      - 'supabase/functions/developer-api/**'
   workflow_dispatch:
   workflow_call:
 
