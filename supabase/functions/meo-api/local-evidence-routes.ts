@@ -36,6 +36,15 @@ export type LocalEvidenceDependencies = {
   now?: () => number;
 };
 
+function ownerSessionId(c: Context<AppEnv>) {
+  const claims = c.var.supabaseContext.jwtClaims;
+  const sessionId = claims?.session_id;
+  return claims?.role === "authenticated" && claims.is_anonymous !== true &&
+      typeof sessionId === "string" && UUID.test(sessionId)
+    ? sessionId
+    : null;
+}
+
 type GridBudget = {
   dailyUsdMicros: number | null;
   reservedUsdMicros: number;
@@ -91,6 +100,16 @@ const databaseErrors: Record<string, [number, string]> = {
     409,
     "料金または店舗情報が変わりました。プレビューを更新してください。",
   ],
+  AUDIT_SESSION_REQUIRED: [
+    401,
+    "有効な所有者セッションで再ログインしてください。",
+  ],
+  AUDIT_EXECUTOR_REQUIRED: [403, "監査は店舗の所有者が実行できます。"],
+  AUDIT_SOURCE_CHANGED: [
+    409,
+    "監査の証跡が更新されました。再読み込みしてください。",
+  ],
+  INVALID_AUDIT_COMPLETION: [400, "監査の実行内容を確認してください。"],
   AUDIT_SETTINGS_CHANGED: [409, "店舗設定が変わりました。再確認してください。"],
   AUDIT_OWNER_REQUIRED: [403, "監査の入力は店舗の所有者が保存できます。"],
   AUDIT_REVISION_CONFLICT: [
@@ -363,14 +382,81 @@ export function registerLocalEvidenceRoutes(
       await run(c, "internal_meo_geo_grid_detail", { p_run_id: runId }),
     );
   });
-  app.get(`${BASE}/local-audit`, async (c) =>
-    success(
+  app.get(`${BASE}/local-audit`, async (c) => {
+    c.header("Cache-Control", "no-store");
+    const input = await run<JsonObject>(
       c,
-      auditLocalEvidence(
-        await run<JsonObject>(c, "internal_meo_local_audit_faq_inputs", {}),
-        new Date((deps.now ?? Date.now)()).toISOString(),
-      ),
-    ));
+      "internal_meo_local_audit_faq_inputs",
+      {},
+    );
+    const audit = auditLocalEvidence(
+      input,
+      new Date((deps.now ?? Date.now)()).toISOString(),
+    );
+    const sessionId = ownerSessionId(c);
+    const completion = audit.editor?.revision && sessionId
+      ? await run(c, "internal_meo_local_audit_completion", {
+        p_session_id: sessionId,
+        p_record: input.record,
+      })
+      : null;
+    return success(c, { ...audit, completion });
+  });
+
+  app.post(`${BASE}/local-audit/completion`, async (c) => {
+    c.header("Cache-Control", "no-store");
+    requireMutationKey(c);
+    const sessionId = ownerSessionId(c);
+    if (!sessionId) {
+      throw appError(
+        "AUDIT_SESSION_REQUIRED",
+        databaseErrors.AUDIT_SESSION_REQUIRED![1],
+        401,
+      );
+    }
+    const body = await readJsonObject(c, 512);
+    if (
+      body.confirmed !== true || typeof body.sourceVersion !== "string" ||
+      !/^[a-f0-9]{64}$/.test(body.sourceVersion) ||
+      Object.keys(body).some((key) =>
+        key !== "confirmed" && key !== "sourceVersion"
+      )
+    ) {
+      throw appError(
+        "INVALID_AUDIT_COMPLETION",
+        databaseErrors.INVALID_AUDIT_COMPLETION![1],
+        400,
+      );
+    }
+
+    const input = await run<JsonObject>(
+      c,
+      "internal_meo_local_audit_faq_inputs",
+      {},
+    );
+    const audit = auditLocalEvidence(
+      input,
+      new Date((deps.now ?? Date.now)()).toISOString(),
+    );
+    const unassessable = [
+      ...audit.checks.filter(({ status }) => status === "unknown").map((
+        { field },
+      ) => field),
+      ...(audit.faqComparison.status === "unknown" ? ["faq"] : []),
+      ...audit.externalChecks.map(({ check }) => check),
+    ];
+    return success(
+      c,
+      await run(c, "internal_meo_local_audit_completion", {
+        p_session_id: sessionId,
+        p_record: input.record ?? null,
+        p_confirmed: true,
+        p_source_version: body.sourceVersion,
+        p_unassessable: unassessable,
+      }),
+    );
+  });
+
   app.put(`${BASE}/local-audit`, async (c) => {
     const key = requireMutationKey(c);
     const input = parseAuditInputs(await readJsonObject(c, 62_000));

@@ -765,3 +765,102 @@ Deno.test("a grid claim that runs out of time after prepare does not dispatch or
     }, () => false), "WORKER_DEADLINE");
   assertEquals(calls, ["internal_meo_geo_grid_prepare"]);
 });
+
+Deno.test("audit completion requires a live-session claim and explicit confirmation and records evaluator unknowns", async () => {
+  const app = new Hono<AppEnv>();
+  configureHttp(app, new Set());
+  const sessionId = "11111111-1111-4111-8111-111111111111";
+  const sourceVersion = "a".repeat(64);
+  const record = {
+    revision: actorId,
+    nap: { name: "Synthetic" },
+    jsonLd: { name: "Synthetic" },
+    provenance: {
+      basis: "owner_attestation",
+      source: "owner_attested_audit",
+      timestamp: new Date(now).toISOString(),
+      unknown: false,
+    },
+  };
+  app.use("*", async (c, next) => {
+    c.set("supabaseContext", {
+      userClaims: { id: actorId },
+      jwtClaims: c.req.header("X-Test-Session")
+        ? { role: "authenticated", session_id: sessionId }
+        : null,
+    } as SupabaseRequestContext);
+    await next();
+  });
+
+  const calls: Array<{ name: string; params: JsonObject }> = [];
+  registerLocalEvidenceRoutes(app, {
+    tariff: null,
+    jobsEnabled: false,
+    repository: () => ({
+      rpc: <T>(name: string, params: JsonObject) => {
+        calls.push({ name, params });
+        return Promise.resolve(
+          (name === "internal_meo_local_audit_faq_inputs"
+            ? { canEdit: true, record }
+            : { sourceVersion, receipt: null }) as T,
+        );
+      },
+    }),
+  });
+  const path = `/meo-api/v1/stores/${storeId}/local-audit`;
+  const post = (confirmed: boolean, session: boolean) =>
+    app.request(`${path}/completion`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": actorId,
+        ...(session ? { "X-Test-Session": "present" } : {}),
+      },
+      body: JSON.stringify({ confirmed, sourceVersion }),
+    });
+
+  assertEquals((await post(true, false)).status, 401);
+  assertEquals((await post(false, true)).status, 400);
+  assertEquals(calls, []);
+
+  const read = await app.request(path, {
+    headers: { "X-Test-Session": "present" },
+  });
+  assertEquals(read.headers.get("Cache-Control"), "no-store");
+  assertEquals((await read.json()).data.completion, {
+    sourceVersion,
+    receipt: null,
+  });
+  assertEquals(calls[1], {
+    name: "internal_meo_local_audit_completion",
+    params: {
+      p_actor_id: actorId,
+      p_store_id: storeId,
+      p_session_id: sessionId,
+      p_record: record,
+    },
+  });
+
+  assertEquals((await post(true, true)).status, 200);
+  assertEquals(calls[3], {
+    name: "internal_meo_local_audit_completion",
+    params: {
+      p_actor_id: actorId,
+      p_store_id: storeId,
+      p_session_id: sessionId,
+      p_record: record,
+      p_confirmed: true,
+      p_source_version: sourceVersion,
+      p_unassessable: [
+        "address",
+        "phone",
+        "website",
+        "faq",
+        "live_website_jsonld",
+        "search_indexing",
+        "external_citations",
+        "ai_visibility",
+      ],
+    },
+  });
+});

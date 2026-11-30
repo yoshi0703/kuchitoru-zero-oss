@@ -105,7 +105,19 @@ export type AuditInput = {
   faq?: FaqEvidence | null
   verifySettings: boolean
 }
+export type AuditReceipt = {
+  id: string
+  completedAt: string
+  storeId: string
+  evidenceRevision: string
+  provenance: { basis: 'owner_attestation'; source: 'owner_attested_audit'; timestamp: string }
+  unassessable: Array<AuditField | 'faq' | LocalAudit['externalChecks'][number]['check']>
+}
+
+type AuditCompletion = { sourceVersion: string; receipt: AuditReceipt | null }
+
 export type LocalAudit = {
+  completion?: AuditCompletion | null
   evaluatedAt: string
   canEdit: boolean
   editor: (AuditInput & {
@@ -168,6 +180,11 @@ export const getLocalAudit = (storeId: string, signal: AbortSignal) =>
 
 export const saveLocalAudit = (storeId: string, input: AuditInput & { expectedRevision: string | null; attested: boolean; expectedSettingsVersion: string | null }) =>
   apiRequest<LocalAudit>(`${meo(storeId)}/local-audit`, { method: 'PUT', body: input, ownerAuth: true })
+
+export const completeLocalAudit = (storeId: string, sourceVersion: string) =>
+  apiRequest<{ sourceVersion: string; receipt: AuditReceipt }>(`${meo(storeId)}/local-audit/completion`, {
+    method: 'POST', body: { sourceVersion, confirmed: true }, ownerAuth: true,
+  })
 
 function csvCell(value: string | number | null) {
   const raw = String(value ?? '')

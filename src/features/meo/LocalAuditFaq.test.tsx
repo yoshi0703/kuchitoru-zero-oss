@@ -41,14 +41,18 @@ const initial: LocalAudit = {
 
 test('owner can attest a visible FAQ pair and view a dated comparison while AI visibility stays unknown', async () => {
   localStorage.setItem('kuchitoru.locale', 'en')
-  vi.mocked(getLocalAudit).mockResolvedValue(initial)
-  vi.mocked(saveLocalAudit).mockResolvedValue({
+  const saved: LocalAudit = {
     ...initial,
     editor: null,
     faqComparison: {
       status: 'match',
       provenance: { basis: 'owner_attestation', source: faq.sourceUrl, timestamp: evaluatedAt, unknown: false },
     },
+  }
+  vi.mocked(getLocalAudit).mockResolvedValue(initial)
+  vi.mocked(saveLocalAudit).mockImplementation(() => {
+    vi.mocked(getLocalAudit).mockResolvedValue(saved)
+    return Promise.resolve(saved)
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<I18nProvider><QueryClientProvider client={client}><MemoryRouter>

@@ -5,7 +5,7 @@ import { ApiError } from '../../shared/api/http'
 import { useI18n } from '../../shared/i18n'
 import { Button, Notice, PageTitle, Panel } from '../../shared/ui/ui'
 import { ownerStorePath, useActiveStoreId } from '../owner/store-scope'
-import { getLocalAudit, saveLocalAudit, type AuditInput, type FaqEvidence, type LocalAudit } from './local-evidence-api'
+import { completeLocalAudit, getLocalAudit, saveLocalAudit, type AuditInput, type FaqEvidence, type LocalAudit } from './local-evidence-api'
 import { FaqAuditFields, FaqAuditFinding } from './LocalAuditFaq'
 import './local-evidence.css'
 
@@ -61,7 +61,10 @@ function LocalAuditEditor({ storeId, initial }: { storeId: string; initial: NonN
       ...input, expectedRevision: initial.revision, attested,
       expectedSettingsVersion: input.verifySettings ? initial.settingsVersion : null,
     }),
-    onSuccess: (data) => client.setQueryData(['local-seo-audit', storeId], data),
+    onSuccess: async (data) => {
+      client.setQueryData(['local-seo-audit', storeId], data)
+      await client.invalidateQueries({ queryKey: ['local-seo-audit', storeId] })
+    },
   })
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -143,6 +146,65 @@ function LocalAuditEditor({ storeId, initial }: { storeId: string; initial: NonN
   )
 }
 
+const unassessableLabels = {
+  ...fields,
+  ...checks,
+  faq: ['FAQ の比較', 'FAQ comparison'],
+} as const
+
+function LocalAuditCompletion({ storeId, completion }: {
+  storeId: string
+  completion: NonNullable<LocalAudit['completion']>
+}) {
+  const { locale } = useI18n()
+  const t = (ja: string, en: string) => locale === 'ja' ? ja : en
+  const client = useQueryClient()
+  const [confirmed, setConfirmed] = useState(false)
+  const execute = useMutation({
+    mutationFn: () => completeLocalAudit(storeId, completion.sourceVersion),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['local-seo-audit', storeId] }),
+    onError: () => {
+      setConfirmed(false)
+      void client.invalidateQueries({ queryKey: ['local-seo-audit', storeId] })
+    },
+  })
+  const receipt = completion.receipt
+
+  return (
+    <section>
+      <h3>{t('監査完了記録', 'Audit completion receipt')}</h3>
+      {receipt ? <>
+        <dl>
+          <div><dt>{t('記録 ID', 'Receipt ID')}</dt><dd>{receipt.id}</dd></div>
+          <div><dt>{t('完了日時', 'Completed at')}</dt><dd>
+            <time dateTime={receipt.completedAt}>{new Date(receipt.completedAt).toLocaleString(locale)}</time>
+          </dd></div>
+          <div><dt>{t('店舗 ID', 'Store ID')}</dt><dd>{receipt.storeId}</dd></div>
+          <div><dt>{t('証跡の版', 'Evidence revision')}</dt><dd>{receipt.evidenceRevision}</dd></div>
+          <div><dt>{t('証跡の出所', 'Evidence provenance')}</dt><dd>
+            {t('所有者が申告した自社証跡', 'Owner-attested first-party evidence')} · <time dateTime={receipt.provenance.timestamp}>
+              {new Date(receipt.provenance.timestamp).toLocaleString(locale)}
+            </time>
+          </dd></div>
+        </dl>
+        <h4>{t('評価できなかった項目', 'Unassessable items')}</h4>
+        <ul>{receipt.unassessable.map((item) => <li key={item}>{t(unassessableLabels[item][0], unassessableLabels[item][1])}</li>)}</ul>
+      </> : <form onSubmit={(event) => {
+        event.preventDefault()
+        if (confirmed && !execute.isPending) execute.mutate()
+      }}>
+        <label className="local-evidence-check">
+          <input type="checkbox" required checked={confirmed} disabled={execute.isPending}
+            onChange={(event) => setConfirmed(event.target.checked)} />
+          {t('保存済みの自社証跡を使って監査を実行します。', 'I confirm that I want to run the audit on saved first-party evidence.')}
+        </label>
+        <Button type="submit" busy={execute.isPending} disabled={!confirmed}>{t('監査を実行', 'Run audit')}</Button>
+        {execute.isError ? <Notice tone="error">{t('監査を実行できませんでした。証跡と権限を確認してください。', 'Could not run the audit. Check the evidence and your access.')}</Notice> : null}
+      </form>}
+    </section>
+  )
+}
+
 export function LocalAuditPanel({ storeId }: { storeId: string }) {
   const { locale } = useI18n()
   const t = (ja: string, en: string) => locale === 'ja' ? ja : en
@@ -151,6 +213,8 @@ export function LocalAuditPanel({ storeId }: { storeId: string }) {
     queryKey: ['local-seo-audit', storeId],
     queryFn: ({ signal }) => getLocalAudit(storeId, signal),
     retry: false,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
   })
   const stamp = (value: string) => new Date(value).toLocaleString(locale)
 
@@ -163,7 +227,7 @@ export function LocalAuditPanel({ storeId }: { storeId: string }) {
       </Notice> : null}
       {audit.data ? <>
         {audit.data.editor ? <LocalAuditEditor key={`${storeId}-${audit.data.editor.revision ?? 'new'}`} storeId={storeId} initial={audit.data.editor} /> : null}
-        <h2>{t('監査結果', 'Audit findings')}</h2>
+        <h2>{t('監査プレビュー', 'Audit preview')}</h2>
         <p>{t('比較は所有者の申告値に基づきます。公開情報の確認には別途証跡が必要です。', 'Comparisons use owner-attested values. Public information requires separate evidence.')}</p>
         <p>{t('確認時刻', 'Evaluated at')} {stamp(audit.data.evaluatedAt)}</p>
         {audit.data.snapshot ? (
@@ -181,6 +245,9 @@ export function LocalAuditPanel({ storeId }: { storeId: string }) {
           ))}
         </dl>
         <FaqAuditFinding comparison={audit.data.faqComparison} />
+        {!audit.isError && audit.data.completion && (!audit.isFetching || !audit.data.completion.receipt)
+          ? <LocalAuditCompletion key={`${storeId}-${audit.data.completion.sourceVersion}`} storeId={storeId} completion={audit.data.completion} />
+          : null}
         <h3>{t('公開情報の確認', 'External checks')}</h3>
         <ul>{audit.data.externalChecks.map(({ check, status }) => (
           <li key={check}>
