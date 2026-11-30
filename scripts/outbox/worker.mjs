@@ -11,6 +11,7 @@ const eventOrigins = new Map([
   ['report.generated', 'developer_report'],
   ['proposal.created', 'developer_proposal'],
   ['action.approval_requested', 'developer_proposal_review'],
+  ['audit.completed', 'local_first_party_audit'],
 ])
 
 class DeliveryAuthorizationDenied extends Error {}

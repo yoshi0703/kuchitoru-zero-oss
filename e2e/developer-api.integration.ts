@@ -5,6 +5,8 @@ import {
 import { test } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 
+import { verifyLocalAuditRecord } from "./verify-local-audit-record";
+
 type RecordBody = Record<string, unknown>;
 type ErrorBody = { error: { code: string } };
 type Location = { id: string; status: string; provenance: { source: string } };
@@ -133,6 +135,7 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
     const ungranted = stores[2]?.id;
     const firstStore = stores.find(({ id }) => id === first);
     assert(first && second && ungranted && firstStore);
+    await verifyLocalAuditRecord(request, owner, ungranted);
     const firstSlug = firstStore.public_slug;
     const createKey = crypto.randomUUID();
     const issue = {

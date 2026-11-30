@@ -6,6 +6,7 @@ The outbox is opt-in for self-hosted Community installations. An eligible operat
 
 | Event | Origin | Eligible source |
 | --- | --- | --- |
+| `audit.completed` | `local_first_party_audit` | An owner of a published store ran the audit on the current owner-attested inputs, selected one recipient with `audit:read`, and confirmed delivery. |
 | `feedback.received` | `public_interview` | A newly submitted QR survey with explicit notification consent for the store's published disclosure. |
 | `report.generated` | `developer_report` | A newly created location-status report, or a nested report based entirely on active survey-publication state recorded by the server. |
 | `proposal.created` | `developer_proposal` | A location-status proposal, or a nested proposal based entirely on the same server-recorded state. |
@@ -109,7 +110,7 @@ Flat and nested operations enqueue from new entries in the Developer API idempot
 
 ### Other event producers
 
-The event table above lists every active producer. Ranking measurements and audits have no destination-specific sharing record. The worker does not forward manual ranks, older diagnoses, GBP-derived data, or records of unknown origin.
+The event table above lists every active producer. Ranking measurements and legacy audits have no destination-specific sharing record. The worker does not forward manual ranks, older diagnoses, GBP-derived data, or records of unknown origin.
 
 In the store's proposal review screen, choose **Request approval**, select the exact destination and confirm the metadata to send. The recipient needs an active store-bound `proposals:read` token. On every attempt, the worker rechecks the requester's store role, the selected recipient, eligibility of the proposal's evidence, and its pending status. Creating, approving or rejecting a proposal alone sends no approval-request notification. Historical decisions are not replayed. There is no producer for terminal action execution results.
 
@@ -136,3 +137,9 @@ pnpm test:db
 ```
 
 Run the database suite against a disposable local Supabase database with all migrations applied. It uses synthetic records and never contacts the receiver URLs. The Node suite uses stub DNS and an isolated loopback TLS server with an ephemeral certificate. The test harness supplies that address directly to the pinned transport. The production destination policy rejects loopback.
+
+## Record a Local SEO audit
+
+In **Local SEO and AIO audit**, save your store’s own evidence. Choose **View or record this audit** to see the record for the current inputs. **Run and record audit** evaluates those inputs on the server. The receipt keeps the four NAP and website comparison outcomes, the FAQ outcome and four external checks marked unknown. It stores no raw NAP, FAQ answers or provider output. A store can record up to 50 distinct snapshots per rolling 24 hours. Reopening the same snapshot retrieves its existing receipt.
+
+A notification is optional. The owner of a published store can select one registered recipient, confirm the notice and record the audit. The seven-field envelope contains the record ID. The worker rechecks the owner, evidence revision, store settings and recipient scope before delivery. A private receipt cannot later be attached to a recipient.

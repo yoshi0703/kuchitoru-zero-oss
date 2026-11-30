@@ -6,6 +6,9 @@ import { router } from '../../app/router'
 import { I18nProvider } from '../../shared/i18n'
 import { getLocalAudit, saveLocalAudit, type LocalAudit } from './local-evidence-api'
 
+const actor = vi.hoisted(() => ({ id: 'synthetic-audit-owner' }))
+vi.mock('../auth/auth-context', () => ({ useAuth: () => ({ user: { id: actor.id } }) }))
+
 vi.mock('../../app/RequireAuth', () => ({ RequireAuth: Outlet }))
 vi.mock('../owner/OwnerLayout', () => ({ OwnerLayout: Outlet }))
 vi.mock('../meo-workspace/meo-workspace-availability', () => ({ isMeoWorkspaceEnabled: false }))
@@ -31,6 +34,7 @@ const saved: LocalAudit = {
 }
 
 beforeEach(() => {
+  actor.id = 'synthetic-audit-owner'
   localStorage.setItem('kuchitoru.locale', 'en')
   vi.resetAllMocks()
 })
@@ -115,7 +119,7 @@ test('newly loaded settings require renewed attestation', async () => {
   fireEvent.click(confirm)
   expect(confirm).toBeChecked()
   await act(async () => {
-    client.setQueryData(['local-seo-audit', storeId], {
+    client.setQueryData(['local-seo-audit', storeId, actor.id], {
       ...unknown, editor: {
         ...editor, settingsVersion: '2026-08-01T02:00:00Z',
         settingsToConfirm: { ...editor.settingsToConfirm, name: 'Changed synthetic setting' },
@@ -124,4 +128,18 @@ test('newly loaded settings require renewed attestation', async () => {
   })
   expect(await screen.findByText('Changed synthetic setting')).toBeVisible()
   expect(screen.getByRole('checkbox', { name: /controls the values shown above/ })).not.toBeChecked()
+})
+
+test('a second account cannot reuse the first owner’s scoped evidence or audit controls', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.mocked(getLocalAudit).mockResolvedValue(saved)
+  const first = openRoute(`${hub}/local-audit`, client)
+  expect(await screen.findByRole('textbox', { name: 'Business name' })).toHaveValue('Synthetic owner name')
+  first.unmount()
+  actor.id = 'synthetic-other-reader'
+  vi.mocked(getLocalAudit).mockResolvedValue({ ...unknown, canEdit: false, editor: null })
+  openRoute(`${hub}/local-audit`, client)
+  expect(screen.queryByDisplayValue('Synthetic owner name')).toBeNull()
+  expect(await screen.findByText('Business name · Unknown')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'View or record this audit' })).toBeNull()
 })

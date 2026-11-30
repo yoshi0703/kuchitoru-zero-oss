@@ -390,12 +390,22 @@ sql_is "select count(*) from public.outbox_example_events receiver join private.
   where event.event_type = 'action.approval_requested' and event.origin = 'developer_proposal_review'" 1
 printf '%s\n' 'n8n accepted one signed human approval request without proposal content.'
 
+stage='explicit completed first-party audit notification'
+pg --single-transaction --file - <"$script_dir/local-audit.sql" >/dev/null
+serve_attempt audit
+settle 204
+sql_is "select count(*) from public.outbox_example_events receiver join private.outbox_events event
+  on receiver.event_id = event.id and receiver.event_type = event.event_type
+  join private.meo_local_audit_runs run on run.id = event.resource_id and run.store_id = event.store_id
+  where event.event_type = 'audit.completed' and event.origin = 'local_first_party_audit'" 1
+printf '%s\n' 'n8n accepted one signed completed audit notice without evidence or findings.'
+
 stage='recipient and destination changes before dispatch'
 pg --single-transaction --file - <"$script_dir/dispatch-fixture.sql" >/dev/null
 pg --command 'set role service_role; select api.internal_outbox_claim_v2()' >"$temp/claim.json"
 pg --single-transaction --file - <"$script_dir/dispatch-revoke.sql" >/dev/null
 docker exec -i "$n8n" node /tmp/outbox-rehearsal/rehearsal/probe.mjs revoked <"$temp/claim.json"
-sql_is 'select count(*) from public.outbox_example_events' 6
+sql_is 'select count(*) from public.outbox_example_events' 7
 sql_is "select count(*) from private.outbox_attempts where outcome = 'authorization_denied'" 3
 sql_is "select count(*) from private.outbox_deliveries where state = 'cancelled'" 5
 printf '%s\n' 'Wrong-store registration, changed destination, and post-claim recipient revocation sent no webhook.'
