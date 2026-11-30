@@ -1157,7 +1157,7 @@ Deno.test("provider 429 insufficient quota is classified as billing instead of c
   }
 });
 
-Deno.test("provider 5xx is retried once and raw errors are not surfaced", async () => {
+Deno.test("provider 5xx stays ambiguous and raw errors are not surfaced", async () => {
   let calls = 0;
   const client = {
     responses: {
@@ -1184,7 +1184,7 @@ Deno.test("provider 5xx is retried once and raw errors are not surfaced", async 
       }),
     "AIによる処理を完了できません",
   );
-  assertEquals(calls, 2);
+  assertEquals(calls, 1);
 });
 
 Deno.test("provider authentication and billing failures are safely classified without retry", async () => {
@@ -1227,7 +1227,7 @@ Deno.test("provider authentication and billing failures are safely classified wi
   }
 });
 
-Deno.test("provider connection timeout is retried once then classified as timeout", async () => {
+Deno.test("provider timeout stays ambiguous with one dispatch", async () => {
   let calls = 0;
   const client = {
     responses: {
@@ -1256,7 +1256,7 @@ Deno.test("provider connection timeout is retried once then classified as timeou
     caught = error;
   }
   assertEquals((caught as { code?: string }).code, "AI_PROVIDER_TIMEOUT");
-  assertEquals(calls, 2);
+  assertEquals(calls, 1);
   assert(!String((caught as Error).message).includes("raw-timeout"));
 });
 

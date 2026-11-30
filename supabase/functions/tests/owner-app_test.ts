@@ -48,6 +48,7 @@ const cipher = {
 function authMiddleware(
   claims: Record<string, unknown>,
   calls: { signOut: number; delete: number },
+  rpc: (name: string, input?: Record<string, unknown>) => unknown = () => null,
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     c.set("supabaseContext", {
@@ -56,7 +57,8 @@ function authMiddleware(
       supabase: {} as never,
       supabaseAdmin: {
         schema: () => ({
-          rpc: () => Promise.resolve({ data: null, error: null }),
+          rpc: (name, input) =>
+            Promise.resolve({ data: rpc(name, input), error: null }),
           from: () => undefined,
         }),
         auth: {
@@ -1216,4 +1218,98 @@ Deno.test("same idempotency key replays the exact server-assigned survey ids", a
       group.variants[0]?.id !== config.questions[index]!.id
     ),
   );
+});
+
+Deno.test("owner BYOK controls use the verified session and fence both key checks", async () => {
+  const calls = { signOut: 0, delete: 0 };
+  const loginId = crypto.randomUUID();
+  const reserved: string[] = [];
+  let settings: Record<string, unknown> | undefined;
+  let dispatches = 0;
+  const app = createOwnerApp({
+    allowedOrigins: new Set([origin]),
+    authMiddleware: authMiddleware(
+      { role: "authenticated", session_id: loginId },
+      calls,
+      (name, input) => {
+        assertEquals(input?.p_owner_id, ownerId);
+        assertEquals(input?.p_login_id, loginId);
+        assertEquals(input?.p_store_id, storeId);
+        if (name === "internal_reserve_byok_call_v1") {
+          reserved.push(String(input?.p_scope));
+          return "limit";
+        }
+        assertEquals(name, "internal_owner_byok_daily_calls_v1");
+        settings = input;
+        return { data: { utcDay: "2026-08-08", limit: 0 } };
+      },
+    ),
+    repository: () =>
+      ownerRepository({
+        ownerStore: () => Promise.resolve({ id: storeId }),
+        getConnection: () =>
+          Promise.resolve({
+            storeId,
+            provider: "openai",
+            model: "openai-test-model",
+            ciphertext: "fixture",
+            iv: "fixture",
+            keyVersion: 1,
+            keyLast4: "test",
+          }),
+      }) as never,
+    credentialCipher: {
+      ...cipher,
+      decrypt: () => Promise.resolve("synthetic fixture"),
+    },
+    models,
+    providerFactory: () =>
+      ({
+        validateCredential: () => {
+          dispatches++;
+          return Promise.reject(new Error("the provider must never be called"));
+        },
+      }) as never,
+  });
+  const send = (path: string, method: string, body: Record<string, unknown>) =>
+    app.request(`/owner-api/v2/stores/${storeId}/${path}`, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": crypto.randomUUID(),
+      },
+      body: JSON.stringify(body),
+    });
+  assertEquals(
+    (await send("ai-daily-calls", "PUT", { limit: 0, expectedLimit: null }))
+      .status,
+    200,
+  );
+  assertEquals(settings?.p_update, true);
+  assertEquals(settings?.p_limit, 0);
+  assertEquals(
+    (await send("ai-daily-calls", "PUT", {
+      limit: 0,
+      expectedLimit: null,
+      ownerId,
+    })).status,
+    422,
+  );
+  assertEquals(
+    (await send("ai-connection/validate-and-save", "POST", {
+      provider: "openai",
+      apiKey: "synthetic-fixture-key",
+    })).status,
+    429,
+  );
+  assertEquals(
+    (await send("ai-connection/revalidate", "POST", { provider: "openai" }))
+      .status,
+    429,
+  );
+  assertEquals(reserved, [
+    "owner_connection_save",
+    "owner_connection_revalidate",
+  ]);
+  assertEquals(dispatches, 0);
 });

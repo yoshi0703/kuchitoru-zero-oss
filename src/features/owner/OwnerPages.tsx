@@ -50,6 +50,7 @@ import { GridSchedulePanel } from '../meo/GridSchedulePanel'
 import { feedbackComplaintsTitle } from '../feedback-complaints/copy'
 import { MEO_FEATURES, meoFeatureDefinition } from '../meo/feature-registry'
 import { meoFeatureCapabilitiesQueryOptions } from '../meo/meo-api'
+import { AiDailyCalls } from './AiDailyCalls'
 import { DashboardActions } from './DashboardActions'
 import { loadDashboardData, type DashboardSetupState } from './dashboard-data'
 import { MonthlySummaryPanel } from './MonthlySummaryPanel'
@@ -548,6 +549,9 @@ function AiConnectionPageForStore({ storeId }: { storeId: string }) {
   const statusLabel=(status:AiConnectionPresentationStatus)=>({active:copy.active,connected:copy.connected,disconnected:copy.disconnected})[status]
   const providerSettingLabel=(provider:AiProviderName)=>text({ja:`${aiProviderLabel(provider, locale)}の設定を開く`,en:`Open ${aiProviderLabel(provider, locale)} settings`})
   const localizedError=(caught:unknown,fallback:string)=>{
+    if(caught instanceof ApiError && caught.code === 'AI_BYOK_DAILY_LIMIT_REACHED') {
+      return text({ja:'この店舗のAI利用は1日の上限に達しました。',en:'This store has reached its daily AI call limit.'})
+    }
     if(!(caught instanceof Error)||!caught.message)return fallback
     const known:Record<string,string>={
       '処理できませんでした。':copy.genericFailure,
@@ -577,8 +581,8 @@ function AiConnectionPageForStore({ storeId }: { storeId: string }) {
   const hasActiveConnection=activeProvider!==undefined
   useEffect(()=>{connections.forEach((connection)=>form.setValue(`models.${connection.provider}`,aiModelFor(connection.provider,connection.model,locale).id));if(!initializedProvider.current&&query.data!==undefined&&activeQuery.isSuccess){setEditingProvider(activeQuery.data?.provider??connections[0]?.provider??'openai');initializedProvider.current=true}},[activeQuery.data?.provider,activeQuery.isSuccess,connections,form,locale,query.data])
   const refresh=()=>{void queryClient.invalidateQueries({queryKey:['ai-connections',storeId]});void queryClient.invalidateQueries({queryKey:['ai-connection',storeId]})}
-  const runAction=async(action:()=>Promise<unknown>,success:string,actionId:string)=>{if(pendingAction)return;setError('');setMessage('');setPendingAction(actionId);try{await action();setMessage(success);refresh()}catch(caught){setError(localizedError(caught,copy.genericFailure))}finally{setPendingAction(null)}}
-  const saveProvider=async(provider:AiProviderName)=>{if(pendingAction)return;setError('');setMessage('');const apiKey=form.getValues(`apiKeys.${provider}`).trim();if(apiKey.length<12){setError(copy.invalidKey);return}const model=aiModelFor(provider,form.getValues(`models.${provider}`),locale);const activate=!hasActiveConnection;setPendingAction(`${provider}:save`);try{await validateAndSaveAiConnection(storeId,{provider,model:model.id,apiKey,activate});form.setValue(`apiKeys.${provider}`,'',{shouldDirty:false,shouldValidate:false});setVisibleProviders((current)=>({...current,[provider]:false}));setMessage(text({ja:`${aiProviderLabel(provider, locale)}のAPIキーを保存${activate?'し、使用中に設定':''}しました。`,en:`Saved the ${aiProviderLabel(provider, locale)} API key${activate?' and made it active':''}.`}));refresh()}catch(caught){setError(localizedError(caught,copy.saveFailed))}finally{setPendingAction(null)}}
+  const runAction=async(action:()=>Promise<unknown>,success:string,actionId:string)=>{if(pendingAction)return;setError('');setMessage('');setPendingAction(actionId);try{await action();setMessage(success);refresh()}catch(caught){setError(localizedError(caught,copy.genericFailure))}finally{setPendingAction(null);void queryClient.invalidateQueries({queryKey:['owner-ai-daily-calls']})}}
+  const saveProvider=async(provider:AiProviderName)=>{if(pendingAction)return;setError('');setMessage('');const apiKey=form.getValues(`apiKeys.${provider}`).trim();if(apiKey.length<12){setError(copy.invalidKey);return}const model=aiModelFor(provider,form.getValues(`models.${provider}`),locale);const activate=!hasActiveConnection;setPendingAction(`${provider}:save`);try{await validateAndSaveAiConnection(storeId,{provider,model:model.id,apiKey,activate});form.setValue(`apiKeys.${provider}`,'',{shouldDirty:false,shouldValidate:false});setVisibleProviders((current)=>({...current,[provider]:false}));setMessage(text({ja:`${aiProviderLabel(provider, locale)}のAPIキーを保存${activate?'し、使用中に設定':''}しました。`,en:`Saved the ${aiProviderLabel(provider, locale)} API key${activate?' and made it active':''}.`}));refresh()}catch(caught){setError(localizedError(caught,copy.saveFailed))}finally{setPendingAction(null);void queryClient.invalidateQueries({queryKey:['owner-ai-daily-calls']})}}
   const editingConnection=connectionsByProvider.get(editingProvider)
   const editingDisclosure=providerCatalog[editingProvider]
   const editingVisible=visibleProviders[editingProvider]===true
@@ -611,7 +615,7 @@ function AiConnectionPageForStore({ storeId }: { storeId: string }) {
       </div>
     </form></Fade>
   </>
-  return <div className="owner-page ai-settings-page"><h1 className="sr-only">{copy.title}</h1>{providerSettings}</div>
+  return <div className="owner-page ai-settings-page"><h1 className="sr-only">{copy.title}</h1>{providerSettings}<AiDailyCalls storeId={storeId} /></div>
 }
 
 export function AccountPage() {

@@ -16,7 +16,7 @@ export type GenerationUnavailableReason =
 
 export type RuntimeCredential = {
   apiKey: string;
-  value: { provider: ProviderName; model: string };
+  value: StoredCredential;
 };
 
 export type ResolvedGeneration =

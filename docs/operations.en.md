@@ -37,6 +37,12 @@ Do not log request bodies, Authorization headers, or API keys. Set retention per
 
 `supabase/seed.sql` is for evaluation with fictional data. Never run it in production, staging, or recovery environments, and never add it to normal startup, updates, migrations, or database resets.
 
+## Daily AI call limits
+
+In a store’s **AI connections**, the owner can set a single daily limit for review drafts, rewrites, and API key checks across all providers. Leave the field empty for unlimited calls or enter zero to pause new calls. The day starts at 00:00 UTC. An attempt uses a slot once the database accepts it, including attempts that fail or return an unconfirmed result. The page shows accepted, failed, and unconfirmed calls and the token counts received from providers.
+
+Providers can charge for a request even when its result is lost. The app makes one send per accepted operation and keeps the slot when a timeout, connection loss, or provider server error leaves the outcome unconfirmed. This behavior also applies without a daily limit. If a provider reports congestion, wait for the indicated interval before making a new request, which uses a separate slot. The limit counts calls. Check the provider’s billing console for actual charges.
+
 ## Incident response
 
 1. If external writes are affected, disable external writes for the affected store.
