@@ -1,0 +1,294 @@
+.owner-store-list-header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.owner-store-list-header__inner {
+  width: min(100%, var(--owner-content-max));
+  min-height: 60px;
+  margin-inline: auto;
+  padding-inline: var(--owner-content-gutter);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.owner-store-list-page .page-title {
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+
+.owner-store-list-page .page-title h1,
+.dashboard-store-title {
+  font-size: clamp(1.5rem, 3vw, 2rem);
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.owner-store-list-page .page-title p {
+  margin-top: 8px;
+  color: color-mix(in srgb, var(--muted) 80%, var(--text));
+}
+
+.owner-store-list-page .owner-create-store {
+  max-width: 440px;
+  margin-block: 16px;
+}
+
+.owner-store-list-page .owner-create-store .button-row {
+  justify-content: flex-start;
+}
+
+.owner-store-list-page .owner-card-grid > .panel {
+  min-height: 0;
+  height: 100%;
+  grid-template-rows: auto 1fr auto;
+  align-content: stretch;
+  align-items: start;
+  padding: 18px;
+}
+
+.owner-store-list-page .owner-card-grid h2 {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.owner-store-card__details {
+  grid-area: status;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: color-mix(in srgb, var(--muted) 80%, var(--text));
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+}
+
+.owner-store-card__status {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.owner-store-card__status[data-status='published'] {
+  background: var(--primary-soft);
+  color: color-mix(in srgb, var(--primary) 75%, var(--text));
+}
+
+.owner-store-list-page .owner-card-grid .button {
+  min-height: 44px;
+  padding-inline: 10px;
+  text-align: start;
+}
+
+.owner-store-list-page .owner-card-grid .button svg {
+  width: 16px;
+  flex: none;
+}
+
+.owner-store-list-page > .notice:last-child {
+  margin-top: 16px;
+}
+
+.owner-sidebar .owner-store-list-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+}
+
+.owner-store-list-link svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+.owner-topbar__stores {
+  display: none;
+}
+
+.owner-content {
+  scroll-margin-top: 64px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .owner-content > .owner-content__route {
+    animation: owner-route-enter 160ms ease-out;
+  }
+
+  @keyframes owner-route-enter {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}
+
+.dashboard-store-title {
+  margin: 0 0 18px;
+}
+
+.dashboard-actions {
+  margin-bottom: var(--owner-section-gap);
+}
+
+.dashboard-actions h2 {
+  margin: 0 0 10px;
+  font-weight: 650;
+}
+
+.dashboard-actions__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 194px), 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dashboard-actions__list > li {
+  min-width: 0;
+}
+
+.owner-shell a.dashboard-action {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 16px;
+  align-items: center;
+  min-height: 60px;
+  height: 100%;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.owner-shell a.dashboard-action:hover {
+  background: var(--surface-hover);
+}
+
+.dashboard-action__icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.dashboard-action__icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.dashboard-action__copy {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-action__copy strong {
+  font-weight: 650;
+}
+
+.dashboard-action__copy small,
+.dashboard-action__chevron,
+.dashboard-setup-gate .dashboard-setup-gate__copy small {
+  color: color-mix(in srgb, var(--muted) 80%, var(--text));
+}
+
+.dashboard-setup-gate .dashboard-setup-gate__eyebrow,
+.dashboard-setup-gate .dashboard-setup-gate__status {
+  color: color-mix(in srgb, var(--primary) 75%, var(--text));
+}
+
+.dashboard-setup-gate .dashboard-setup-gate__item[data-complete='true'] .dashboard-setup-gate__status {
+  color: var(--text);
+}
+
+.dashboard-action__chevron {
+  width: 16px;
+  height: 16px;
+}
+
+.dashboard-actions--optional {
+  width: min(100%, 720px);
+  margin: 20px 0 0;
+}
+
+@media (max-width: 800px) {
+  .owner-store-list-header__inner {
+    padding-inline: 14px;
+  }
+
+  .owner-store-list-header .button,
+  .owner-store-list-page .button {
+    min-height: 44px;
+  }
+
+  .owner-topbar .owner-topbar__stores {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-width: 44px;
+    min-height: 44px;
+    flex: none;
+    border-radius: 8px;
+    color: color-mix(in srgb, var(--primary) 75%, var(--text));
+    padding-inline: 5px;
+    font-weight: 650;
+    font-size: .8rem;
+    white-space: nowrap;
+    text-decoration: none;
+  }
+
+  .owner-topbar__stores svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .owner-topbar .owner-topbar__title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .owner-topbar--detail .owner-topbar__actions {
+    width: auto;
+    justify-self: end;
+  }
+}
+
+@media (max-width: 600px) {
+  .owner-shell .owner-topbar--detail {
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+  }
+
+  .owner-shell .owner-topbar--detail .owner-topbar__back {
+    width: 44px;
+    justify-content: center;
+    margin-left: 0;
+    padding: 0;
+  }
+
+  .owner-shell .owner-topbar--detail .owner-topbar__back span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .owner-store-list-page .owner-card-grid,
+  .dashboard-actions__list {
+    grid-template-columns: 1fr;
+  }
+}

@@ -48,6 +48,7 @@ import { useAuth } from '../auth/auth-context'
 import { passwordMeetsRequirements } from '../auth/password-policy'
 import { MEO_FEATURES, meoFeatureDefinition } from '../meo/feature-registry'
 import { meoFeatureCapabilitiesQueryOptions } from '../meo/meo-api'
+import { DashboardActions } from './DashboardActions'
 import { loadDashboardData, type DashboardSetupState } from './dashboard-data'
 import { MonthlySummaryPanel } from './MonthlySummaryPanel'
 import {
@@ -150,6 +151,8 @@ export function DashboardPage() {
   const query = useQuery({
     queryKey: ['owner-dashboard', storeId],
     queryFn: () => loadDashboardData(storeId),
+    // Setup and status can change on other owner pages before Home remounts.
+    refetchOnMount: 'always',
   })
   if (query.isLoading) return <LoadingState label={text({ ja:'ホームを読み込んでいます', en:'Loading dashboard' })} />
   if (query.isError || !query.data) return <Notice tone="error">{text({ ja:'ホームを読み込めませんでした。', en:'Could not load the dashboard.' })}</Notice>
@@ -162,7 +165,8 @@ export function DashboardPage() {
 
   return (
     <div className="owner-page">
-      <PageTitle title={text({ ja:'ホーム', en:'Dashboard' })} />
+      <h1 className="dashboard-store-title">{store.name}</h1>
+      <DashboardActions storeId={storeId} />
       <MobileMeoRoadmap storeId={storeId} />
       <Fade asChild inView inViewOnce>
       <section className="metrics-section">
@@ -199,7 +203,7 @@ export function DashboardPage() {
 }
 
 function StoreSetupGate({ storeId, setup }: { storeId: string; setup: DashboardSetupState }) {
-  const { text } = useI18n()
+  const { text, formatNumber } = useI18n()
   const items = [
     {
       key: 'store',
@@ -211,7 +215,7 @@ function StoreSetupGate({ storeId, setup }: { storeId: string; setup: DashboardS
     },
     {
       key: 'survey',
-      title: text({ ja:'アンケート編集', en:'Survey editing' }),
+      title: text({ ja:'アンケート編集', en:'Edit survey' }),
       description: text({ ja:'内容を確認して、一度保存してください', en:'Review the survey and save it once' }),
       complete: setup.surveyEditingComplete,
       to: ownerStorePath(storeId, '/survey'),
@@ -219,11 +223,17 @@ function StoreSetupGate({ storeId, setup }: { storeId: string; setup: DashboardS
     },
   ]
 
+  const completedCount = items.filter((item) => item.complete).length
+  const nextItem = items.find((item) => !item.complete)
+
   return (
     <div className="owner-page owner-page--setup-gate">
       <section className="dashboard-setup-gate" aria-labelledby="dashboard-setup-gate-title">
         <header className="dashboard-setup-gate__header">
-          <span className="dashboard-setup-gate__eyebrow">{text({ ja:'はじめに', en:'Get started' })}</span>
+          <span className="dashboard-setup-gate__eyebrow">{text({
+            ja: `${formatNumber(items.length)}項目中${formatNumber(completedCount)}項目が完了`,
+            en: `${formatNumber(completedCount)} of ${formatNumber(items.length)} complete`,
+          })}</span>
           <h1 id="dashboard-setup-gate-title">{text({ ja:'初期設定を完了してください', en:'Complete your initial setup' })}</h1>
           <p>{text({ ja:'この店舗のホームを表示するには、次の2つの設定が必要です。', en:'Complete these two settings to view this store dashboard.' })}</p>
         </header>
@@ -234,13 +244,20 @@ function StoreSetupGate({ storeId, setup }: { storeId: string; setup: DashboardS
               <Link className="dashboard-setup-gate__item" data-complete={item.complete} key={item.key} to={item.to}>
                 <span className="dashboard-setup-gate__icon"><Icon aria-hidden="true" /></span>
                 <span className="dashboard-setup-gate__copy"><strong>{item.title}</strong><small>{item.description}</small></span>
-                <span className="dashboard-setup-gate__status">{item.complete ? <><CheckCircle2 aria-hidden="true" />{text({ ja:'完了', en:'Complete' })}</> : text({ ja:'設定する', en:'Set up' })}</span>
+                <span className="dashboard-setup-gate__status">
+                  {item.complete
+                    ? <><CheckCircle2 aria-hidden="true" />{text({ ja:'完了', en:'Complete' })}</>
+                    : item === nextItem
+                      ? text({ ja:'次に設定', en:'Next step' })
+                      : text({ ja:'未完了', en:'To do' })}
+                </span>
                 <ChevronRight className="dashboard-setup-gate__chevron" aria-hidden="true" />
               </Link>
             )
           })}
         </nav>
       </section>
+      <DashboardActions storeId={storeId} setup />
     </div>
   )
 }
