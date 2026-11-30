@@ -1,0 +1,22 @@
+.agency-comparison-navigation {
+  padding: 1rem var(--owner-content-gutter);
+}
+
+.agency-comparison-panel {
+  display: grid;
+  gap: 1rem;
+}
+
+.agency-comparison-panel > label {
+  display: grid;
+  gap: .35rem;
+  justify-self: start;
+}
+
+.agency-comparison-proposals {
+  padding-inline-start: 1rem;
+}
+
+.agency-comparison-proposals small {
+  display: block;
+}

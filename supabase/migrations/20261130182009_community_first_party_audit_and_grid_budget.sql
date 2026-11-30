@@ -199,7 +199,7 @@ create trigger meo_geo_grid_check_new_run before insert on private.meo_geo_grid_
   for each row execute function private.meo_geo_grid_check_new_run();
 
 alter table private.meo_geo_grid_points add column competitor_position integer
-  check (competitor_position is null or (competitor_position between 1 and 100 and observed_at is not null and organic_results > 0));
+  check (competitor_position is null or (competitor_position >= 1 and competitor_position <= 100 and observed_at is not null and organic_results > 0));
 
 create function api.internal_meo_geo_grid_complete(
   p_job_id uuid, p_claim_token uuid, p_position integer, p_competitor_position integer, p_organic_results integer

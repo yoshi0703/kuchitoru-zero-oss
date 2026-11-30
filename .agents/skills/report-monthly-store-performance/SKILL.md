@@ -11,3 +11,13 @@ description: Build a calendar-month performance report for a Kuchitoru Zero stor
 4. When the operator asks to save the report, call `create_report` with the store ID, title, summary, first-party evidence references, and a new idempotency key. Report the ID and available status. Retain the same key and payload for a retry of the same save.
 
 Use local MCP or equivalent CLI commands. Keep visitor identities and raw provider material out of the report.
+
+## Example
+
+**Request**
+
+> Preview the September 2026 performance report for River Road using Asia/Tokyo. Compare with August where the records support it.
+
+**Sample output**
+
+> September 1–30, 2026, Asia/Tokyo. The store had 12 consented feedback responses, with an average rating of 4.4 across 10 rated responses. The month-over-month change is unknown because August coverage could not be verified. This report preview is read-only.
