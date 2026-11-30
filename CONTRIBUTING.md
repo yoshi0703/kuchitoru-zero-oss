@@ -47,4 +47,11 @@ Changes authored by Ranchu Japan may be synchronized between Community and Hoste
 - Verify tenant isolation and that secrets never appear in responses or logs.
 - Check both Japanese and English UI at a representative mobile width.
 
+## Main branch checks
+
+Changes to `main` go through pull requests. The GitHub Actions checks listed in
+[`main.json`](.github/rulesets/main.json) must pass against an up-to-date branch.
+Repository administrators can compare the effective configuration with this file
+using `gh api repos/yoshi0703/kuchitoru-zero-oss/rules/branches/main`.
+
 By participating, you agree to follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
