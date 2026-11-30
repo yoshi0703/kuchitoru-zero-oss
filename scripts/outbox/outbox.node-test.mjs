@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:https'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { DestinationDenied, postToPinnedDestination, resolveDestination } from './destination.mjs'
 import { destinationKey, signDelivery, verifyDelivery } from './signature.mjs'
 import { deliver, registerDestination, runBatch } from './worker.mjs'
@@ -30,6 +31,104 @@ const claim = {
   },
 }
 const freshClaim = () => ({ ...claim, leaseUntil: Date.now() + 60_000 })
+
+test('systemd upgrade preparation stops the timer before verifying worker exit', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'outbox-systemd-test-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  await writeFile(join(directory, 'systemctl'), `#!/bin/sh
+case "$1:$2" in
+  show:--property=LoadState) printf 'loaded\\n' ;;
+  show:--property=Unit) printf '%s\\n' "$TEST_TIMER_TARGET" ;;
+  show:--property=KillMode) printf '%s\\n' "$TEST_KILL_MODE" ;;
+  show:--property=ActiveState) printf 'inactive\\n' ;;
+  show:--property=ControlGroup) printf '\\n' ;;
+  show:--property=MainPID) printf '%s\\n' "$TEST_WORKER_PID" ;;
+  show:--property=ControlPID) printf '0\\n' ;;
+  stop:--) printf '%s\\n' "$3" >> "$TEST_STOP_LOG" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 })
+
+  const script = fileURLToPath(new URL('./quiesce-systemd.sh', import.meta.url))
+  const timer = 'kuchitoru-outbox.timer'
+  const worker = 'kuchitoru-outbox.service'
+  for (const scenario of [
+    { target: worker, pid: '0', stopped: [timer, worker], error: null },
+    { target: worker, pid: '1234', stopped: [timer, worker], error: /worker process still present/ },
+    { target: 'different.service', pid: '0', stopped: [], error: /timer target mismatch/ },
+    { target: worker, mode: 'process', pid: '0', stopped: [], error: /KillMode must be control-group/ },
+  ]) {
+    const log = join(directory, 'stopped-units')
+    await writeFile(log, '')
+    const result = spawnSync('sh', [script, timer, worker], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${directory}:${process.env.PATH}`,
+        TEST_STOP_LOG: log,
+        TEST_TIMER_TARGET: scenario.target,
+        TEST_WORKER_PID: scenario.pid,
+        TEST_KILL_MODE: scenario.mode ?? 'control-group',
+      },
+    })
+    assert.equal(result.status, scenario.error ? 1 : 0)
+    assert.deepEqual((await readFile(log, 'utf8')).split('\n').filter(Boolean), scenario.stopped)
+    if (scenario.error) assert.match(result.stderr, scenario.error)
+    else assert.match(result.stdout, /verified worker exit/)
+  }
+})
+
+test('the distribution migrate command only runs the migration service for an existing installation', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'outbox-distribution-test-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const bin = join(root, 'scripts')
+  const bundle = join(root, 'deploy/self-hosted/supabase')
+  await mkdir(bin)
+  const script = join(bin, 'self-host.sh')
+  await copyFile(new URL('../self-host.sh', import.meta.url), script)
+  await writeFile(join(bin, 'git'), "#!/bin/sh\nprintf 'synthetic-sha\\n'\n", { mode: 0o700 })
+  await writeFile(join(bin, 'docker'), [
+    '#!/bin/sh',
+    'if [ "$1" = version ]; then echo "$TEST_ENGINE"; exit 0; fi',
+    'printf \'%s\\n\' "$@"',
+    'exit "$TEST_COMPOSE_EXIT"',
+  ].join('\n'), { mode: 0o700 })
+
+  const migrate = (exit = '0', engine = '28.0.0') => spawnSync('sh', [script, 'migrate'], {
+    encoding: 'utf8',
+    env: { PATH: `${bin}:${process.env.PATH}`, TEST_COMPOSE_EXIT: exit, TEST_ENGINE: engine },
+  })
+  const missing = migrate()
+  assert.equal(missing.status, 1)
+  assert.equal(missing.stdout, '')
+  assert.match(missing.stderr, /existing Community installation/)
+
+  await mkdir(bundle, { recursive: true })
+  await writeFile(join(bundle, '.env'), '')
+  await writeFile(join(bundle, 'docker-compose.yml'), '')
+  const envoy = join(bundle, 'volumes/api/envoy')
+  await mkdir(envoy, { recursive: true })
+  await writeFile(join(envoy, 'lds.template.yaml'), [
+    'resources:',
+    '  - resource:',
+    '    name: supabase',
+    '      inline_string: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% %REQ(REFERER)%"',
+    '',
+  ].join('\n'))
+  await copyFile(new URL('../../deploy/self-hosted/envoy-ingress.awk', import.meta.url), join(root, 'deploy/self-hosted/envoy-ingress.awk'))
+  const oldEngine = migrate('0', '27.0.0')
+  assert.equal(oldEngine.status, 1)
+  assert.match(oldEngine.stderr, /Docker Engine 28/)
+  assert.equal(oldEngine.stdout, '')
+  const ready = migrate()
+  assert.equal(ready.status, 0)
+  assert.deepEqual(ready.stdout.trim().split('\n'), [
+    'compose', '--env-file', '.env', '-f', 'docker-compose.yml',
+    '-f', join(root, 'deploy/self-hosted/community.compose.yml'),
+    '-f', join(root, 'deploy/self-hosted/community.dev.compose.yml'),
+    'run', '--rm', '--no-deps', 'community-migrate',
+  ])
+  assert.equal(migrate('17').status, 17)
+})
 
 test('authenticates exact bytes and rejects tampering, stale and future requests', () => {
   const key = destinationKey(master, claim.destinationId)
