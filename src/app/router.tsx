@@ -1,4 +1,5 @@
 import { createBrowserRouter, Navigate } from 'react-router'
+import { AgencyComparisonLink, AgencyComparisonPage, agencyComparisonPath } from '../features/agency-comparison/AgencyComparisonPage'
 import { AuthCallbackPage, ForgotPasswordPage, LoginPage, RegisterPage, UpdatePasswordPage } from '../features/auth/AuthPages'
 import { ContactPage, LandingPage, NotFoundPage } from '../features/landing/PublicPages'
 import { DeveloperEvidencePage } from '../features/developer-api/DeveloperEvidencePage'
@@ -55,7 +56,8 @@ export const router = createBrowserRouter([
     element: <RequireAuth />,
     children: [
       { path: '/onboarding', element: <Navigate to="/dashboard" replace /> },
-      { path: '/dashboard', element: <StoreListPage /> },
+      { path: '/dashboard', element: <><AgencyComparisonLink /><StoreListPage /></> },
+      { path: agencyComparisonPath, element: <AgencyComparisonPage /> },
       { path: '/dashboard/invitations/accept', element: <InvitationAcceptancePage /> },
       { path: '/dashboard/collect', element: <LegacyOwnerRouteRedirect suffix="/collect" /> },
       { path: '/dashboard/analyze', element: <LegacyOwnerRouteRedirect suffix="/analyze" /> },
