@@ -5,6 +5,8 @@ CREATE ROLE service_role LOGIN BYPASSRLS;
 CREATE SCHEMA auth;
 CREATE TABLE auth.users (
     id uuid PRIMARY KEY,
+    email_confirmed_at timestamptz,
+    banned_until timestamptz,
     is_anonymous boolean NOT NULL DEFAULT false
 );
 CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$
