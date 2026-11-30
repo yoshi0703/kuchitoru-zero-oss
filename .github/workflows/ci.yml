@@ -136,9 +136,11 @@ jobs:
           tags: kuchitoru-zero-community:ci
           build-args: |
             GITHUB_SHA=${{ github.sha }}
-            VITE_APP_ORIGIN=http://127.0.0.1:3000
-            VITE_SUPABASE_URL=http://127.0.0.1:8000
-            VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_ci_fixture
+            VITE_APP_ORIGIN=https://community.example.invalid
+            VITE_SUPABASE_URL=https://project.example.invalid
+            VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_runtime_configuration_required
+      - name: Verify container security headers
+        run: node scripts/test-container-security-headers.mjs kuchitoru-zero-community:ci
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: kuchitoru-zero-community:ci

@@ -24,7 +24,7 @@ git checkout v1.0.0
 
 Open `deploy/self-hosted/supabase/.env` and first configure these official bundle values for production:
 
-- `SUPABASE_PUBLIC_URL`: browser-accessible Supabase URL
+- `SUPABASE_PUBLIC_URL`: browser-accessible Supabase URL. For a cross-origin API, use a DNS hostname or `127.0.0.1`. For any other IP address, route Supabase through a reverse proxy on the same public origin as the web app.
 - `API_EXTERNAL_URL`: normally `${SUPABASE_PUBLIC_URL}/auth/v1`
 - `SITE_URL`: public Community web URL
 - `ADDITIONAL_REDIRECT_URLS`: allowed authentication callback URLs

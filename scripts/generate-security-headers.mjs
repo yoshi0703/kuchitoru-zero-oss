@@ -46,14 +46,41 @@ export function parseExactPublicOrigin(value, variableName) {
 }
 
 export function createInlineScriptSourceList(document) {
-  const hashes = [...document.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]
-    .map((match) => `'sha256-${createHash('sha256').update(match[1]).digest('base64')}'`)
+  const hashes = [...document.matchAll(/<script(?=\s|>)([^>]*)>([\s\S]*?)<\/script\s*>/gi)]
+    .filter(([, attributes]) => !/\ssrc\s*=/i.test(attributes))
+    .map(([, , body]) => {
+      const source = body.replace(/\r\n?/g, '\n')
+      return `'sha256-${createHash('sha256').update(source).digest('base64')}'`
+    })
 
   if (hashes.length === 0) {
     throw new Error('index.html must contain at least one inline script to hash')
   }
 
   return hashes.join(' ')
+}
+
+function verifyPlaceholders(template) {
+  for (const placeholder of Object.values(placeholders)) {
+    if (!template.includes(placeholder)) {
+      throw new Error(`Security header template is missing ${placeholder}`)
+    }
+  }
+}
+
+export function renderNginxSecurityHeaders(template, document) {
+  const [globalBlock] = template.trim().split(/\r?\n\r?\n/)
+  const [route, ...headers] = globalBlock.split(/\r?\n/)
+  if (route !== '/*') throw new Error('Security header template must start with a global block')
+  verifyPlaceholders(globalBlock)
+  const hashes = createInlineScriptSourceList(document)
+
+  return headers.map((header) => {
+    const match = /^ +([a-zA-Z][a-zA-Z0-9-]*): ([^"\\$]+)$/.exec(header)
+    if (!match) throw new Error('Security header template contains an invalid global header')
+    const [, name, value] = match
+    return `add_header ${name} "${value.replaceAll(placeholders.inlineScriptHashes, hashes)}" always;`
+  }).join('\n') + '\n'
 }
 
 export function renderSecurityHeaders(template, environment, inlineScriptSourceList) {
@@ -69,11 +96,7 @@ export function renderSecurityHeaders(template, environment, inlineScriptSourceL
     'VITE_SUPABASE_URL',
   )
 
-  for (const placeholder of Object.values(placeholders)) {
-    if (!template.includes(placeholder)) {
-      throw new Error(`Security header template is missing ${placeholder}`)
-    }
-  }
+  verifyPlaceholders(template)
 
   const rendered = template
     .replaceAll(placeholders.appOrigin, appOrigin)
@@ -110,6 +133,15 @@ export async function generateSecurityHeaders({
 }
 
 async function main() {
+  if (process.argv[2] === '--nginx') {
+    const [template, document] = await Promise.all([
+      readFile(defaultTemplatePath, 'utf8'),
+      readFile(process.argv[3], 'utf8'),
+    ])
+    process.stdout.write(renderNginxSecurityHeaders(template, document))
+    return
+  }
+
   const outputPath = await generateSecurityHeaders()
   console.log(`Generated ${path.relative(repositoryRoot, outputPath)}`)
 }
