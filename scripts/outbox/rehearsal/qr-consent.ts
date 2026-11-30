@@ -110,7 +110,7 @@ type Question = {
   options?: { value: string }[];
 };
 
-async function submit(allow: boolean) {
+async function submit(allow?: boolean) {
   const session = await request<{
     sessionId: string;
     sessionToken: string;
@@ -154,12 +154,14 @@ async function submit(allow: boolean) {
       kind: "survey",
       surveyRevision: session.surveyRevision,
       answers,
-      developerConsent: {
-        allow,
-        version: 1,
-        questionId: written.id,
-        reviewParticipation: false,
-      },
+      ...(allow === undefined ? {} : {
+        developerConsent: {
+          allow,
+          version: 1,
+          questionId: written.id,
+          reviewParticipation: false,
+        },
+      }),
     }),
   };
   const turn = () =>
@@ -169,7 +171,10 @@ async function submit(allow: boolean) {
       mutation,
     );
   const result = await turn();
-  if (!result.answerSaved || Boolean(result.withdrawalReceipt) !== allow) {
+  if (
+    !result.answerSaved ||
+    Boolean(result.withdrawalReceipt) !== (allow === true)
+  ) {
     throw new Error("Public QR consent behavior changed");
   }
   const replay = await turn();
@@ -182,6 +187,7 @@ async function submit(allow: boolean) {
 
 try {
   await request(`/stores/${slug}`, 200);
+  await submit();
   await submit(false);
   await submit(true);
 } finally {

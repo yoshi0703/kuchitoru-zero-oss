@@ -80,85 +80,7 @@ grant select, insert, update on private.outbox_destinations,
   private.outbox_deliveries, private.outbox_attempts to service_role;
 grant select, insert on private.outbox_events to service_role;
 
--- No exposed enqueue RPC. The source row and its trigger identify the event.
-create function private.outbox_capture_event() returns trigger
-language plpgsql set search_path = ''
-as $$
-declare
-  v_event_type text;
-  v_origin text;
-  v_event_id uuid;
-begin
-  case tg_relid
-    when 'api.interview_sessions'::regclass then
-      v_event_type := 'feedback.received';
-      v_origin := 'public_interview';
-    when 'private.meo_rank_observations'::regclass then
-      v_event_type := 'ranking.updated';
-      v_origin := 'manual_rank';
-    when 'private.meo_manual_health_diagnoses'::regclass then
-      v_event_type := 'audit.completed';
-      v_origin := 'manual_health_audit';
-    when 'private.meo_export_requests'::regclass then
-      if new.status = 'ready' then
-        v_event_type := 'report.generated';
-        v_origin := 'report_export';
-      end if;
-    when 'private.zero_meo_change_requests'::regclass then
-      v_event_type := case new.status
-        when 'pending' then 'action.approval_requested'
-        when 'applied' then 'action.completed'
-        when 'failed' then 'action.failed'
-      end;
-      v_origin := 'workspace_change_request';
-    when 'private.meo_post_publication_events'::regclass then
-      v_event_type := case new.outcome
-        when 'confirmed' then 'action.completed'
-        when 'failed' then 'action.failed'
-        when 'readback_mismatch' then 'action.failed'
-      end;
-      v_origin := 'workspace_publication_record';
-    else
-      raise exception 'Unknown outbox event producer';
-  end case;
-
-  if v_event_type is null then return new; end if;
-
-  insert into private.outbox_events (store_id, event_type, origin, resource_id)
-    values (new.store_id, v_event_type, v_origin, new.id)
-    on conflict (store_id, event_type, origin, resource_id) do nothing
-    returning id into v_event_id;
-
-  if v_event_id is not null then
-    insert into private.outbox_deliveries (event_id, destination_id)
-      select v_event_id, id from private.outbox_destinations
-      where store_id = new.store_id and disabled_at is null;
-  end if;
-  return new;
-end;
-$$;
-
-revoke all on function private.outbox_capture_event() from public, anon, authenticated;
-grant execute on function private.outbox_capture_event() to service_role;
-
-create trigger outbox_feedback_received after update of interview_complete on api.interview_sessions
-  for each row when (new.interview_complete and not old.interview_complete)
-  execute function private.outbox_capture_event();
-
-create trigger outbox_ranking_updated after insert on private.meo_rank_observations
-  for each row when (new.source = 'manual') execute function private.outbox_capture_event();
-
-create trigger outbox_audit_completed after insert on private.meo_manual_health_diagnoses
-  for each row execute function private.outbox_capture_event();
-
-create trigger outbox_report_generated after insert or update of status on private.meo_export_requests
-  for each row execute function private.outbox_capture_event();
-
-create trigger outbox_workspace_action after insert or update of status on private.zero_meo_change_requests
-  for each row execute function private.outbox_capture_event();
-
-create trigger outbox_publication_record after insert on private.meo_post_publication_events
-  for each row execute function private.outbox_capture_event();
+-- Producers are installed only after source and recipient authorization exists.
 
 -- The trusted worker calls this after validating DNS and completing a pinned TLS handshake.
 create function api.internal_outbox_register_destination(p_store_id uuid, p_url text) returns uuid
@@ -218,56 +140,9 @@ begin
 end;
 $$;
 
+-- Keep the original worker disabled until the authorization-aware RPC is installed.
 create function api.internal_outbox_claim() returns jsonb
-language plpgsql set search_path = ''
-as $$
-declare
-  v_delivery private.outbox_deliveries;
-  v_destination private.outbox_destinations;
-  v_event private.outbox_events;
-  v_now timestamptz := clock_timestamp();
-begin
-  select d.* into v_delivery from private.outbox_deliveries d
-    where (d.state = 'pending' and d.next_attempt_at <= v_now)
-      or (d.state = 'in_progress' and d.lease_until <= v_now)
-    order by case when d.state = 'pending' then d.next_attempt_at else d.lease_until end, d.id
-    limit 1 for update skip locked;
-  if not found then return null; end if;
-
-  if v_delivery.state = 'in_progress' then
-    perform private.outbox_finish_attempt(v_delivery, 'lease_expired', null);
-    return jsonb_build_object('skipped', true);
-  end if;
-
-  select * into strict v_destination from private.outbox_destinations
-    where id = v_delivery.destination_id;
-  if v_destination.disabled_at is not null then
-    update private.outbox_deliveries set state = 'cancelled' where id = v_delivery.id;
-    return jsonb_build_object('skipped', true);
-  end if;
-
-  update private.outbox_deliveries
-    set state = 'in_progress', attempt_count = attempt_count + 1,
-      lease_token = gen_random_uuid(), lease_until = v_now + interval '60 seconds'
-    where id = v_delivery.id returning * into v_delivery;
-  insert into private.outbox_attempts (delivery_id, attempt_number, started_at)
-    values (v_delivery.id, v_delivery.attempt_count, v_now);
-
-  select * into strict v_event from private.outbox_events where id = v_delivery.event_id;
-  return jsonb_build_object(
-    'deliveryId', v_delivery.id, 'attempt', v_delivery.attempt_count,
-    'leaseToken', v_delivery.lease_token,
-    'leaseUntil', floor(extract(epoch from v_delivery.lease_until) * 1000)::bigint,
-    'destinationId', v_destination.id,
-    'url', v_destination.url,
-    'event', jsonb_build_object(
-      'version', 1, 'id', v_event.id, 'type', v_event.event_type, 'origin', v_event.origin,
-      'storeId', v_event.store_id, 'resourceId', v_event.resource_id,
-      'occurredAt', to_char(v_event.occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
-    )
-  );
-end;
-$$;
+language sql stable set search_path = '' as $$ select null::jsonb $$;
 
 create function api.internal_outbox_settle(
   p_delivery_id uuid, p_lease_token uuid, p_outcome text, p_http_status integer

@@ -1,3 +1,18 @@
+-- Remove hooks from checkouts that had already applied the earlier candidate.
+drop trigger if exists outbox_feedback_received on api.interview_sessions;
+drop trigger if exists outbox_ranking_updated on private.meo_rank_observations;
+drop trigger if exists outbox_audit_completed on private.meo_manual_health_diagnoses;
+drop trigger if exists outbox_report_generated on private.meo_export_requests;
+drop trigger if exists outbox_workspace_action on private.zero_meo_change_requests;
+drop trigger if exists outbox_workspace_action_transition on private.zero_meo_change_requests;
+drop trigger if exists outbox_publication_record on private.meo_post_publication_events;
+drop trigger if exists outbox_consented_feedback_received on private.developer_api_survey_consent;
+drop trigger if exists outbox_developer_artifact_created on private.developer_api_artifacts;
+drop trigger if exists outbox_developer_proposal_created on private.developer_api_proposals;
+drop trigger if exists outbox_developer_report_generated on private.developer_api_operations;
+create or replace function api.internal_outbox_claim() returns jsonb
+language sql stable set search_path = '' as $$ select null::jsonb $$;
+
 -- The Developer API stores new report snapshots in its idempotency ledger.
 -- Give each new report an opaque resource UUID without changing its API response.
 alter table private.developer_api_operations
@@ -24,56 +39,4 @@ alter table private.outbox_events
     )
   );
 
-create function private.outbox_capture_developer_event() returns trigger
-language plpgsql set search_path = ''
-as $$
-declare
-  v_store_id uuid;
-  v_resource_id uuid;
-  v_event_type text;
-  v_origin text;
-begin
-  if tg_relid = 'private.developer_api_proposals'::regclass then
-    v_store_id := new.location_id;
-    v_resource_id := new.id;
-    v_event_type := 'proposal.created';
-    v_origin := 'developer_proposal';
-  else
-    -- This is the snapshot produced by the authorized RPC, not the client request.
-    if new.response #>> '{data,kind}' is distinct from 'location_status'
-      or new.response #>> '{data,provenance,source}' is distinct from 'developer_report'
-    then
-      raise exception 'Invalid developer report snapshot';
-    end if;
-    v_store_id := (new.response #>> '{data,location,id}')::uuid;
-    new.report_id := gen_random_uuid();
-    v_resource_id := new.report_id;
-    v_event_type := 'report.generated';
-    v_origin := 'developer_report';
-  end if;
-
-  with event as (
-    insert into private.outbox_events (store_id, event_type, origin, resource_id)
-      values (v_store_id, v_event_type, v_origin, v_resource_id)
-      returning id
-  )
-  insert into private.outbox_deliveries (event_id, destination_id)
-    select event.id, destination.id from event
-    join private.outbox_destinations destination
-      on destination.store_id = v_store_id and destination.disabled_at is null;
-
-  return new;
-end;
-$$;
-
-revoke all on function private.outbox_capture_developer_event()
-  from public, anon, authenticated, service_role;
-
-create trigger outbox_developer_report_generated
-  before insert on private.developer_api_operations
-  for each row when (new.operation = 'create_report')
-  execute function private.outbox_capture_developer_event();
-
-create trigger outbox_developer_proposal_created
-  after insert on private.developer_api_proposals
-  for each row execute function private.outbox_capture_developer_event();
+-- The producer is installed with the recipient and source authorization checks.

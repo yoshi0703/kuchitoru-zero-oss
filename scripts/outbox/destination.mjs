@@ -118,9 +118,14 @@ export async function verifyDestination(value, { signal = AbortSignal.timeout(10
 // an HTTP request exists. A per-request agent cannot reuse a socket or resolve DNS.
 export async function postToPinnedDestination(pin, body, headers, signal, tlsOptions) {
   const socket = await connectPinned(pin, signal, tlsOptions)
+  // A peer may close while the database checks the lease and recipient.
+  socket.on('error', () => {})
   const agent = new Agent({ keepAlive: false, maxCachedSessions: 0 })
   agent.createConnection = () => socket
   try {
+    await tlsOptions?.beforeSend?.()
+    signal.throwIfAborted()
+    if (socket.destroyed) throw new Error('OUTBOX_TLS_CONNECTION_CLOSED')
     return await new Promise((resolve, reject) => {
       const outgoing = request(pin.url, {
         agent,

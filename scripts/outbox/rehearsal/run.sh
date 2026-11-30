@@ -64,7 +64,7 @@ mv "$temp/master.key" "$temp/payload/rehearsal/master.key"
 cp "$temp/workflow.json" "$temp/credentials.json" "$temp/payload/"
 cp "$root/scripts/outbox/destination.mjs" "$root/scripts/outbox/signature.mjs" \
   "$root/scripts/outbox/worker.mjs" "$temp/payload/"
-cp "$script_dir/probe.mjs" "$script_dir/qr-rpc.mjs" "$temp/payload/rehearsal/"
+cp "$script_dir/probe.mjs" "$script_dir/qr-rpc.mjs" "$temp/qr.jwt" "$temp/payload/rehearsal/"
 
 stage='local Docker socket'
 case ${DOCKER_HOST:-unix://} in unix://*) ;; *) exit 1 ;; esac
@@ -92,13 +92,29 @@ wait_until quiet docker exec "$postgres" pg_isready --host 127.0.0.1 --username 
 stage='PostgreSQL bootstrap'
 pg --single-transaction --file - <"$script_dir/bootstrap.sql" >/dev/null
 for migration in "$root"/supabase/migrations/*.sql; do
-  stage="migration $(basename "$migration")"
+  version=$(basename "$migration")
+  if [ "$version" = '20261130230005_outbox_source_and_recipient_authorization.sql' ]; then
+    stage='pre-hardening queued and leased work'
+    pg --single-transaction --file - <"$script_dir/upgrade-queue.sql" >/dev/null
+  fi
+  stage="migration $version"
   pg --single-transaction --file - <"$migration" >/dev/null
+  if [ "$version" = '20261130230005_outbox_source_and_recipient_authorization.sql' ]; then
+    stage='upgrade quarantine'
+    pg --single-transaction --file - <"$script_dir/upgrade-assert.sql" >/dev/null
+  fi
+  case "$version" in
+    202611302[0-3]*)
+      stage="producer boundary after $version"
+      pg --file - <"$script_dir/migration-boundary.sql" >/dev/null
+      ;;
+  esac
   if [ "$(basename "$migration")" = '20261130174247_developer_api_v1.sql' ]; then
     stage='pre-upgrade Stream C report'
     pg --single-transaction --file - <"$script_dir/legacy-report.sql" >/dev/null
   fi
 done
+printf '%s\n' 'All outbox migration boundaries blocked legacy and undisclosed feedback. Upgrade quarantined old work.'
 stage='synthetic QR fixture'
 pg --single-transaction --file - <"$script_dir/fixture.sql" >/dev/null
 pg --single-transaction --file - >/dev/null <<'SQL'
@@ -155,19 +171,20 @@ quiet env -i PATH="$PATH" DENO_DIR="$deno_cache" DOCKER_HOST="$docker_socket" "$
   --cached-only --frozen --config "$edge_config" --allow-net=127.0.0.1 --allow-env \
   --allow-run="$docker_bin" --allow-read="$temp/qr.jwt" \
   "$script_dir/qr-consent.ts" "$docker_bin" "$n8n" "$temp/qr.jwt"
-sql_is 'select count(*) from api.interview_sessions where interview_complete' 2
+sql_is 'select count(*) from api.interview_sessions where interview_complete' 3
 sql_is 'select count(*) from private.developer_api_survey_consent' 1
-sql_is 'select count(*) from private.outbox_deliveries' 1
-sql_is "select count(*) from private.outbox_deliveries d join private.outbox_events e
-  on e.id = d.event_id join private.developer_api_survey_consent c on c.id = e.resource_id
-  where e.event_type = 'feedback.received' and e.store_id = c.location_id and d.state = 'pending'" 1
-quiet docker rm -fv "$postgrest"
-postgrest_created=0
-printf '%s\n' 'The public QR route queued one consented event. Denial and replay added no delivery.'
+sql_is 'select count(*) from private.outbox_events' 0
+sql_is 'select count(*) from private.outbox_deliveries' 0
+sql_is 'select count(*) from public.outbox_example_events' 0
+printf '%s\n' 'The public QR route saved all choices. Developer API consent conveyed no webhook authorization.'
+
+stage='Stream C proposal and report transactions, rollback, and replay'
+pg --single-transaction --file - <"$script_dir/developer-events.sql" >/dev/null
+printf '%s\n' 'Safe Stream C events passed rollback and replay checks. Feedback-derived artifacts stayed out of the queue.'
 
 serve_attempt() {
   # Claim content stays in a private file and is passed to the probe over stdin.
-  pg --command 'set role service_role; select api.internal_outbox_claim()' >"$temp/claim.json"
+  pg --command 'set role service_role; select api.internal_outbox_claim_v2()' >"$temp/claim.json"
   docker exec -i "$n8n" node /tmp/outbox-rehearsal/rehearsal/probe.mjs "$1" <"$temp/claim.json"
 }
 settle() {
@@ -183,39 +200,39 @@ stage='first signed delivery with interrupted acknowledgment'
 serve_attempt first
 settle 503
 sql_is 'select count(*) from public.outbox_example_events' 1
-sql_is 'select count(*) from private.outbox_deliveries
-  where state = $tag$pending$tag$ and attempt_count = 1' 1
-sql_is 'select api.internal_outbox_claim() is null' t
+sql_is "select count(*) from private.outbox_deliveries
+  where state = 'pending' and attempt_count = 1 and next_attempt_at > clock_timestamp()" 1
+
+stage='signed Stream C proposal and report delivery'
+for event in report proposal report; do
+  serve_attempt "$event"
+  settle 204
+done
 
 stage='persisted retry delay'
-wait_until sql_is 'select next_attempt_at <= clock_timestamp()
-  from private.outbox_deliveries where state = $tag$pending$tag$' t
+wait_until sql_is "select next_attempt_at <= clock_timestamp()
+  from private.outbox_deliveries where state = 'pending' and attempt_count = 1" t
 
 stage='signed redelivery and replay verification'
 serve_attempt retry
 settle 204
 sql_is "select count(*) from public.outbox_example_events r join private.outbox_events e
-  on e.id = r.event_id and e.event_type = r.event_type" 1
-sql_is 'select count(*) from public.outbox_example_events' 1
-sql_is 'select count(*) from private.outbox_deliveries
-  where state = $tag$delivered$tag$ and attempt_count = 2' 1
-sql_is "select string_agg(http_status::text, ',' order by attempt_number)
-  from private.outbox_attempts" '503,204'
-printf '%s\n' 'Signed redelivery preserved one receiver row. Tampering, stale signatures, and exact replays were checked.'
-
-stage='Stream C proposal and report transactions, rollback, and replay'
-pg --single-transaction --file - <"$script_dir/developer-events.sql" >/dev/null
-printf '%s\n' 'Stream C proposal, report, and outbox writes passed atomic rollback and idempotency checks.'
-
-stage='signed Stream C proposal and report delivery'
-for event in proposal report proposal report; do
-  serve_attempt "$event"
-  settle 204
-done
-sql_is "select count(*) from public.outbox_example_events r join private.outbox_events e
   on e.id = r.event_id and e.event_type = r.event_type
   where (r.event_type, e.origin) in (
     ('report.generated', 'developer_report'), ('proposal.created', 'developer_proposal')
   )" 4
-sql_is 'select count(*) from public.outbox_example_events' 5
-printf '%s\n' 'n8n recorded all four signed Stream C creation events exactly once.'
+sql_is 'select count(*) from public.outbox_example_events' 4
+sql_is "select string_agg(attempt.http_status::text, ',' order by attempt.attempt_number)
+  from private.outbox_attempts attempt join private.outbox_deliveries d on d.id = attempt.delivery_id
+  where d.attempt_count = 2 and d.state = 'delivered'" '503,204'
+printf '%s\n' 'n8n recorded four authorized events. Redelivery, tampering, stale signatures, and exact replay were checked.'
+
+stage='recipient and destination changes before dispatch'
+pg --single-transaction --file - <"$script_dir/dispatch-fixture.sql" >/dev/null
+pg --command 'set role service_role; select api.internal_outbox_claim_v2()' >"$temp/claim.json"
+pg --single-transaction --file - <"$script_dir/dispatch-revoke.sql" >/dev/null
+docker exec -i "$n8n" node /tmp/outbox-rehearsal/rehearsal/probe.mjs revoked <"$temp/claim.json"
+sql_is 'select count(*) from public.outbox_example_events' 4
+sql_is "select count(*) from private.outbox_attempts where outcome = 'authorization_denied'" 1
+sql_is "select count(*) from private.outbox_deliveries where state = 'cancelled'" 2
+printf '%s\n' 'Wrong-store registration, changed destination, and post-claim recipient revocation sent no webhook.'

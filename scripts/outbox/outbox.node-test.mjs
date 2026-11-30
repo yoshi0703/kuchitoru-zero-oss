@@ -22,8 +22,8 @@ const claim = {
   event: {
     version: 1,
     id: id(4),
-    type: 'feedback.received',
-    origin: 'public_interview',
+    type: 'report.generated',
+    origin: 'developer_report',
     storeId: id(5),
     resourceId: id(6),
     occurredAt: '2026-08-29T00:00:00.000000Z',
@@ -53,7 +53,7 @@ test('rejects unsafe registration URLs without DNS or touching storage', async (
     'https://receiver.example.com:444/', 'https://@receiver.example.com/',
     'https://user:pass@receiver.example.com/', 'https://receiver.example.com/?',
     'https://receiver.example.com/#', 'https://receiver.example.com\\@127.0.0.1/',
-  ]) await assert.rejects(registerDestination(rpc, id(5), url), DestinationDenied)
+  ]) await assert.rejects(registerDestination(rpc, id(5), url, id(7)), DestinationDenied)
 })
 
 test('requires every DNS answer to be public and revalidates instead of reusing a pin', async () => {
@@ -71,6 +71,7 @@ test('requires every DNS answer to be public and revalidates instead of reusing 
   assert.equal(pin.address, publicAnswer.address)
   assert.equal(pin.url.hostname, 'receiver.example.com')
   assert.equal(await deliver(freshClaim(), master, {
+    authorize: () => true,
     resolve: (value, deadline) => resolveDestination(value, deadline, changingDns),
     post: () => assert.fail('mixed DNS answers must not dial'),
   }).then(({ outcome }) => outcome), 'destination_denied')
@@ -92,8 +93,10 @@ test('requires every DNS answer to be public and revalidates instead of reusing 
 test('forwards only allowlisted fields and keeps the event UUID and body stable on retry', async () => {
   const attempts = []
   const injected = {
+    authorize: () => true,
     resolve: () => ({ address: '93.184.216.34', family: 4, url: new URL(claim.url) }),
-    post: (_pin, body, headers) => {
+    post: async (_pin, body, headers, _signal, { beforeSend }) => {
+      await beforeSend()
       attempts.push({ body, headers })
       return attempts.length === 1 ? 503 : 204
     },
@@ -114,12 +117,21 @@ test('claims and settles each delivery against its lease and skips recovered lea
   const claims = [{ skipped: true }, freshClaim(), null]
   const settlements = []
   const rpc = (name, params) => {
-    if (name === 'internal_outbox_claim') return claims.shift()
+    if (name === 'internal_outbox_claim_v2') return claims.shift()
+    if (name === 'internal_outbox_authorize_delivery') {
+      assert.deepEqual(params, {
+        p_delivery_id: claim.deliveryId, p_lease_token: claim.leaseToken, p_expected_url: claim.url,
+      })
+      return true
+    }
     assert.equal(name, 'internal_outbox_settle')
     settlements.push(params)
     return true
   }
-  assert.equal(await runBatch(rpc, master, { attemptDelivery: () => ({ outcome: 'http', status: 429 }) }), 1)
+  assert.equal(await runBatch(rpc, master, { attemptDelivery: async (_claim, _master, { authorize }) => {
+    assert.equal(await authorize(), true)
+    return { outcome: 'http', status: 429 }
+  } }), 1)
   assert.deepEqual(settlements, [{
     p_delivery_id: claim.deliveryId,
     p_lease_token: claim.leaseToken,
@@ -164,9 +176,10 @@ test('delivers to an isolated TLS receiver, checks hostname and rejects redirect
   // Only this fixture substitutes the dial address, port, and CA. Real DNS and
   // registration policy still deny loopback regardless of the certificate.
   const local = {
+    authorize: () => true,
     resolve: (url, signal) => resolveDestination(url, signal, () => [{ address: '93.184.216.34', family: 4 }]),
-    post: (pin, body, headers, signal) => postToPinnedDestination(
-      { ...pin, address: '127.0.0.1' }, body, headers, signal, { ca: cert, port: server.address().port },
+    post: (pin, body, headers, signal, options) => postToPinnedDestination(
+      { ...pin, address: '127.0.0.1' }, body, headers, signal, { ca: cert, port: server.address().port, ...options },
     ),
   }
   assert.deepEqual(await deliver(freshClaim(), master, local), { outcome: 'http', status: 204 })
@@ -181,6 +194,14 @@ test('delivers to an isolated TLS receiver, checks hostname and rejects redirect
     outcome: 'http', status: 302,
   })
   assert.equal(requests, 3, 'redirect location was never requested')
+  assert.deepEqual(await deliver(freshClaim(), master, { ...local, authorize: () => false }),
+    { outcome: 'authorization_denied', status: null })
+  assert.deepEqual(await deliver(freshClaim(), master, { ...local, authorize: undefined }),
+    { outcome: 'authorization_denied', status: null })
+  assert.deepEqual(await deliver({
+    ...freshClaim(), event: { ...claim.event, type: 'feedback.received', origin: 'public_interview' },
+  }, master, local), { outcome: 'network_error', status: null })
+  assert.equal(requests, 3, 'authorization failure and legacy feedback never send HTTP bytes')
 })
 
 test('the n8n verifier accepts only a current signature over the raw body', async () => {

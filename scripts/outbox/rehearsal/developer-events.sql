@@ -1,5 +1,11 @@
 -- Run the same rollback and replay checks for each of Stream C's real
--- creation paths. The nested calls use evidence from the public QR route.
+-- creation paths. Create the positive nested evidence through C's RPC.
+set role service_role;
+select api.internal_developer_api_operator_evidence_v1(
+  'e1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000005',
+  'e1000000-0000-4000-8000-000000000002', 'create', '{"kind":"owned_profile"}', repeat('7', 64), repeat('8', 64)
+);
+reset role;
 create temp table developer_cases (
   position integer primary key, operation text, event_type text, key_hash text,
   request jsonb, resource_id uuid
@@ -13,7 +19,7 @@ update developer_cases
 set request = request || jsonb_build_object('locationId', 'e1000000-0000-4000-8000-000000000002');
 update developer_cases
 set request = request || jsonb_build_object(
-  'requestHash', key_hash, 'evidenceIds', (select jsonb_agg(id) from private.developer_api_survey_consent)
+  'requestHash', key_hash, 'evidenceIds', (select jsonb_agg(id) from private.developer_api_evidence where kind = 'owned_profile')
 )
 where operation in ('record_proposal', 'record_report');
 grant select, update on developer_cases to service_role;
@@ -41,8 +47,8 @@ begin
     or exists (select 1 from private.developer_api_proposals)
     or exists (select 1 from private.developer_api_artifacts)
     or exists (select 1 from private.developer_api_location_reports)
-    or (select count(*) from private.outbox_events) <> 1
-    or (select count(*) from private.outbox_deliveries) <> 1
+    or (select count(*) from private.outbox_events) <> 0
+    or (select count(*) from private.outbox_deliveries) <> 0
   then raise exception 'Developer business or outbox rows survived rollback'; end if;
 end;
 $$;
@@ -112,5 +118,37 @@ begin
         ('proposal.created', 'developer_proposal'), ('report.generated', 'developer_report')
       )
   ) <> 4 then raise exception 'Outbox events do not use the returned persistent resource IDs'; end if;
+end;
+$$;
+
+-- C's authorization to read the survey (and produce an artifact for its API)
+-- does not let E share either with a webhook.
+do $$
+declare
+  v_consent private.developer_api_survey_consent;
+  v_request jsonb;
+  v_report jsonb;
+begin
+  select * into strict v_consent from private.developer_api_survey_consent where withdrawn_at is null;
+  v_request := jsonb_build_object(
+    'locationId', v_consent.location_id, 'evidenceIds', jsonb_build_array(v_consent.id), 'requestHash', repeat('6', 64)
+  );
+  v_report := api.internal_developer_api_request_v1(repeat('a', 64), 'record_report', v_request, repeat('6', 64));
+  if v_report #>> '{data,id}' is null or exists (
+    select 1 from private.outbox_events where resource_id = (v_report #>> '{data,id}')::uuid
+  ) then raise exception 'A feedback-derived report became deliverable'; end if;
+
+  v_report := api.internal_developer_api_request_v1(repeat('a', 64), 'record_proposal', v_request, repeat('5', 64));
+  if v_report #>> '{data,id}' is null or exists (
+    select 1 from private.outbox_events where resource_id = (v_report #>> '{data,id}')::uuid
+  ) then raise exception 'A feedback-derived proposal became deliverable'; end if;
+
+  if not api.internal_withdraw_developer_survey_v1(v_consent.withdrawal_hash) then
+    raise exception 'Synthetic withdrawal failed';
+  end if;
+  if api.internal_developer_api_request_v1(repeat('a', 64), 'record_report', v_request, repeat('6', 64))
+      ->> 'error' is distinct from 'INVALID_EVIDENCE'
+    or (select count(*) from private.outbox_deliveries) <> 4
+  then raise exception 'Withdrawal did not preserve the no-delivery boundary'; end if;
 end;
 $$;
