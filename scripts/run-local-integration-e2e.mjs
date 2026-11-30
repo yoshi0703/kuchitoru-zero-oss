@@ -74,6 +74,7 @@ function edgeEnvironmentFile(turnstileSecret) {
     'DEVELOPER_API_ALLOW_LOOPBACK_HTTP=true',
     'TURNSTILE_SITEVERIFY_URL=http://host.docker.internal:4175/turnstile/v0/siteverify',
     'ALLOWED_ORIGINS=http://127.0.0.1:4174',
+    'MEO_APP_ORIGIN=http://127.0.0.1:4174',
     'OPENAI_INTERVIEW_MODEL=integration-openai-interview',
     'OPENAI_REVIEW_MODEL=integration-openai-review',
     'OPENAI_REWRITE_MODEL=integration-openai-rewrite',
