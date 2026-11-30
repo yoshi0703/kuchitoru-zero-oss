@@ -10,28 +10,24 @@ calls the existing RPC as `service_role`.
 [Repository RPC adapter](../supabase/functions/_shared/supabase.ts) ·
 [Database migration](../supabase/migrations/20260829000000_community_v1.sql)
 
-## Cloud VM result · 2026-12-01 JST
+## Measured result on December 1, 2026 (JST)
 
-The worktree was clean before editing. Its origin was
-`https://github.com/yoshi0703/kuchitoru-zero-oss.git` and
-`git rev-parse HEAD` returned `f32d2d0c1ed2fd169e76c532d0a23a0c8ad12e5d`.
+The GitHub Actions runner completed all nine trials using PostgreSQL 17.10, eight
+concurrent clients, two container CPUs and 2 GiB of container memory. Each row
+shows the median of the three per-trial percentiles. Each trial submitted 20,000
+requests. [Workflow and raw samples](https://github.com/yoshi0703/kuchitoru-zero-oss/actions/runs/46479778299)
 
-| Planned stores | Actual concurrent clients | Measured samples | p50 / p95 / p99 | Transaction errors | PostgreSQL metrics |
-| ---: | ---: | ---: | --- | --- | --- |
-| 100 | 0 | 0 | Unavailable | Unavailable | Unavailable |
-| 1,000 | 0 | 0 | Unavailable | Unavailable | Unavailable |
-| 10,000 | 0 | 0 | Unavailable | Unavailable | Unavailable |
+| Synthetic stores | Successful requests | Errors or missing requests | p50 (ms) | p95 (ms) | p99 (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 60,000 | 0 | 0.767 | 1.443 | 50.123 |
+| 1,000 | 60,000 | 0 | 0.726 | 1.360 | 49.645 |
+| 10,000 | 60,000 | 0 | 0.795 | 1.499 | 50.027 |
 
-The runner exited with status 1 at preflight. The local Docker daemon reported
-`No such image: postgres:17.10-bookworm` and its cache contained zero images.
-The VM also had no native `postgres`, `initdb`, `psql` or `pgbench`
-executables. The runner made no registry request. PostgreSQL startup, migration
-loading, seeding, and timing remain unverified on a live database.
-
-The VM ran Debian 13.7, Linux 6.18.57 on x86-64, and Python 3.12.14.
-The execution sandbox reported five visible CPUs with a four-CPU cgroup quota
-and a 16 GiB memory limit. The local Docker client and daemon were 29.9.2.
-These are preflight observations.
+Both tables recorded 60,000 index scans and zero sequential scans per size.
+At 10,000 stores the revision table recorded 4,145 heap buffer reads over the
+three timed windows. All nine trials had a p99 between 49.160 and 50.623 ms.
+The measurements do not isolate the cause of the tail latency. Authentication,
+HTTP, Edge processing and provider latency are outside the timed section.
 
 ## Run on a Cloud VM
 
