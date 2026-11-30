@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   createInlineScriptSourceList,
   parseExactPublicOrigin,
+  renderNginxSecurityHeaders,
   renderSecurityHeaders,
 } from './generate-security-headers.mjs'
 
@@ -36,6 +37,18 @@ describe('security header generation', () => {
     )
 
     expect(sourceList).toMatch(/^'sha256-[A-Za-z0-9+/]+=*'$/)
+  })
+
+  it('renders only global Nginx headers with hashes of the supplied HTML', () => {
+    const distributedHtml = '<script>window.theme = "light"\r\n</script><script src="/runtime-config.js"></script>'
+    const nginxTemplate = renderNginxSecurityHeaders(`${template}  X-Content-Type-Options: nosniff\n\n/assets/*\n  Cache-Control: immutable\n`, distributedHtml)
+    const hash = createInlineScriptSourceList('<script>window.theme = "light"\n</script>')
+
+    expect(nginxTemplate).toContain(`script-src 'self' ${hash}`)
+    expect(nginxTemplate).toContain('add_header X-Content-Type-Options "nosniff" always;')
+    expect(nginxTemplate).toContain('__APP_ORIGIN__')
+    expect(nginxTemplate).toContain('__SUPABASE_ORIGIN__')
+    expect(nginxTemplate).not.toContain('Cache-Control')
   })
 
   it('allows HTTP only for loopback development origins', () => {

@@ -1,15 +1,14 @@
 #!/bin/sh
 set -eu
 
-escape_js_string() {
-  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
-}
+runtime_config=$(jq -nace -f /etc/nginx/kuchitoru/runtime-config.jq)
+app_origin=$(printf '%s' "$runtime_config" | jq -er '.appOrigin')
+supabase_origin=$(printf '%s' "$runtime_config" | jq -er '.supabaseUrl')
 
-app_origin=$(escape_js_string "${KUCHITORU_APP_ORIGIN:-}")
-supabase_url=$(escape_js_string "${KUCHITORU_SUPABASE_URL:-}")
-publishable_key=$(escape_js_string "${KUCHITORU_SUPABASE_PUBLISHABLE_KEY:-}")
-turnstile_site_key=$(escape_js_string "${KUCHITORU_TURNSTILE_SITE_KEY:-}")
+# The validated origins contain only URI characters and cannot alter this include.
+sed -e "s|__APP_ORIGIN__|$app_origin|g" \
+    -e "s|__SUPABASE_ORIGIN__|$supabase_origin|g" \
+    /etc/nginx/kuchitoru/security-headers.template > /tmp/kuchitoru-security-headers.conf
 
-printf 'window.__KUCHITORU_RUNTIME_CONFIG__ = {"appOrigin":"%s","supabaseUrl":"%s","supabasePublishableKey":"%s","turnstileSiteKey":"%s"};\n' \
-  "$app_origin" "$supabase_url" "$publishable_key" "$turnstile_site_key" \
+printf 'window.__KUCHITORU_RUNTIME_CONFIG__ = %s;\n' "$runtime_config" \
   > /usr/share/nginx/html/runtime-config.js

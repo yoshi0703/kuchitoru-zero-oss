@@ -23,15 +23,24 @@ ENV VITE_GOOGLE_AUTH_ENABLED=${VITE_GOOGLE_AUTH_ENABLED}
 ENV DEPLOY_ENV=${DEPLOY_ENV}
 ENV GITHUB_SHA=${GITHUB_SHA}
 
-RUN corepack pnpm build
+RUN corepack pnpm build \
+    && node scripts/generate-security-headers.mjs --nginx dist/index.html > /app/security-headers.template \
+    && rm dist/_headers
 
 FROM nginxinc/nginx-unprivileged:1.29.5-alpine
 
 USER root
-RUN apk upgrade --no-cache
+RUN apk upgrade --no-cache && apk add --no-cache jq
 USER 101
 
+ARG VITE_APP_ORIGIN
+ARG VITE_SUPABASE_URL
+ENV KUCHITORU_BUILD_APP_ORIGIN=${VITE_APP_ORIGIN}
+ENV KUCHITORU_BUILD_SUPABASE_URL=${VITE_SUPABASE_URL}
+
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY docker/runtime-config.jq /etc/nginx/kuchitoru/runtime-config.jq
+COPY --from=build /app/security-headers.template /etc/nginx/kuchitoru/security-headers.template
 COPY docker/runtime-config.sh /docker-entrypoint.d/40-kuchitoru-runtime-config.sh
 COPY --chown=101:101 --from=build /app/dist /usr/share/nginx/html
 
