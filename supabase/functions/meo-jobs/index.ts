@@ -6,7 +6,7 @@ import {
   GoogleBusinessClient,
 } from "../_shared/meo-provider.ts";
 import { SupabaseRepository } from "../_shared/supabase.ts";
-import { createMeoJobsApp } from "./app.ts";
+import { createMeoJobsApp, WORKER_RPC_TIMEOUT_MS } from "./app.ts";
 import { createGeoGridWorker } from "./geo-grid-worker.ts";
 import { MeoJobsSupabaseRepository } from "./repository.ts";
 
@@ -57,9 +57,19 @@ export async function buildMeoJobsApp(
   const secretKey = required(env, "SUPABASE_SECRET_KEY", 20);
   const client = createClient(supabaseUrl, secretKey, {
     auth: { persistSession: false, autoRefreshToken: false },
+    global: {
+      fetch: (request, init) => {
+        const timeout = AbortSignal.timeout(WORKER_RPC_TIMEOUT_MS);
+        const signal = init?.signal ??
+          (request instanceof Request ? request.signal : null);
+        return fetch(request, {
+          ...init,
+          signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+        });
+      },
+    },
   });
   const rpc = new SupabaseRepository(client);
-  const repository = new MeoJobsSupabaseRepository(rpc);
   const credentialCipher = await VersionedCredentialCipher.fromEnvironment(env);
 
   const googleConfig = optionalGroup(env, [
@@ -69,7 +79,7 @@ export async function buildMeoJobsApp(
   ]);
   return createMeoJobsApp({
     schedulerToken,
-    repository: () => repository,
+    repository: () => new MeoJobsSupabaseRepository(rpc),
     credentialCipher,
     google: googleConfig
       ? new GoogleBusinessClient({

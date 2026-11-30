@@ -91,3 +91,48 @@ Deno.test("developer worker is the only new JWT exemption", async () => {
   );
   assertEquals(workers, ["/home/deno/functions/developer-api"]);
 });
+
+Deno.test("dispatcher logs only fixed route, time, status and outcome", async () => {
+  const logs: Record<string, unknown>[] = [];
+  const handler = createMainHandler({
+    env: {},
+    log: (record) => logs.push(record),
+    runtime: {
+      userWorkers: {
+        create: () => Promise.reject(new Error("raw-private-prompt-or-token")),
+      },
+    },
+  });
+  assertEquals(
+    (await handler(
+      new Request("http://functions/meo-jobs/private-store?token=private"),
+    )).status,
+    500,
+  );
+  assertEquals(
+    (await handler(new Request("http://functions/private-function"))).status,
+    404,
+  );
+  assertEquals(
+    logs.map(({ durationMs, ...record }) => {
+      if (typeof durationMs !== "number" || durationMs < 0) {
+        throw new Error("Invalid elapsed time");
+      }
+      return record;
+    }),
+    [
+      {
+        event: "edge_request",
+        route: "meo-jobs",
+        status: 500,
+        outcome: "worker_exception",
+      },
+      {
+        event: "edge_request",
+        route: "unmatched",
+        status: 404,
+        outcome: "client_error",
+      },
+    ],
+  );
+});
