@@ -1087,6 +1087,7 @@ export class DataForSeoClient {
       "https://api.dataforseo.com/v3/serp/google/maps/task_post",
       {
         method: "POST",
+        redirect: "error",
         headers: {
           Authorization: this.#authorization,
           "Content-Type": "application/json",
