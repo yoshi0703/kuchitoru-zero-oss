@@ -34,14 +34,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: node scripts/assert-no-external-api-env.mjs
       - run: pnpm exec playwright install --with-deps chromium firefox webkit
-      # These checks intercept the synthetic survey in Playwright. The real
-      # local Supabase integration runs separately in ci.yml.
-      - name: Run compatibility and screenshot checks
+      # The full browser suite includes the synthetic screenshot scenarios.
+      # Disposable PostgreSQL and Edge integration runs separately in ci.yml.
+      - name: Run the browser suite and capture the synthetic screenshots
         env:
           PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/kuchitoru-browser-compat
-        run: >-
-          pnpm exec playwright test e2e/browser-compat.spec.ts
-          --project=chromium --project=firefox --project=webkit --project=mobile-chromium
+        run: pnpm test:e2e
       - name: Upload synthetic survey screenshots
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
