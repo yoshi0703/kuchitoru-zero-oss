@@ -1,8 +1,17 @@
+import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 
 const STORE_ID = '22222222-2222-4222-8222-222222222222'
 const dashboard = `/dashboard/stores/${STORE_ID}`
 const workspace = `${dashboard}/meo/workspace`
+
+async function waitForLayoutFonts(page: Page) {
+  await page.evaluate(async () => {
+    // Read the new layout so it can request any additional font subsets before we wait.
+    document.documentElement.getBoundingClientRect()
+    await document.fonts.ready
+  })
+}
 
 const capabilities = {
   serverTime: '2026-08-11T00:00:00.000Z',
@@ -133,7 +142,15 @@ test('workspace profile and reviews fit mobile without rendering protected conte
     await expect(page.getByRole('heading', { name: path === 'profile' ? 'GBP店舗情報' : '口コミ受信箱' })).toBeVisible()
     await expect(page.getByLabel('店舗名（必須）')).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'GPT用JSON' })).toHaveCount(0)
+    await expect(page.getByText('落ち着いて過ごせました。')).toHaveCount(0)
+    await waitForLayoutFonts(page)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+
+    const startLines = await page.locator('.meo-workspace-page > [data-meo-workspace-align="start"]').evaluateAll((elements) => (
+      elements.map((element) => Math.round(element.getBoundingClientRect().left))
+    ))
+    expect(startLines.length).toBeGreaterThanOrEqual(2)
+    expect(new Set(startLines).size).toBe(1)
   }
 })
 
@@ -150,12 +167,15 @@ test('rank history stays available while GBP insight history stays hidden', asyn
   await expect(page.getByRole('heading', { name: '過去30日の順位' })).toBeVisible()
   await expect(page.getByText('8位')).toBeVisible()
   await expect(page.getByText('3位')).toBeVisible()
+  await waitForLayoutFonts(page)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1159)
 
   await page.setViewportSize({ width: 320, height: 720 })
+  await waitForLayoutFonts(page)
   await page.goto(`${dashboard}/meo/insights`)
   await expect(page.getByText('この機能は現在利用できません。')).toBeVisible()
   await expect(page.getByText('120回')).toHaveCount(0)
+  await waitForLayoutFonts(page)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
 })
 

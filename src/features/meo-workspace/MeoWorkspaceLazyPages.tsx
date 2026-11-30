@@ -4,11 +4,11 @@ import { useI18n } from '../../shared/i18n'
 import { MeoWorkspacePageFrame } from './MeoWorkspacePageFrame'
 import { MeoWorkspaceSection } from './components'
 
-const ReviewInboxWorkspacePage = lazy(() => import('./P0WorkspacePages').then((module) => ({ default: module.ReviewInboxWorkspacePage })))
-const PostWorkspacePage = lazy(() => import('./P0WorkspacePages').then((module) => ({ default: module.PostWorkspacePage })))
-const PerformanceWorkspacePage = lazy(() => import('./P0WorkspacePages').then((module) => ({ default: module.PerformanceWorkspacePage })))
-const AioWorkspacePage = lazy(() => import('./P1WorkspacePages').then((module) => ({ default: module.AioWorkspacePage })))
-const MultiStoreWorkspacePage = lazy(() => import('./P1WorkspacePages').then((module) => ({ default: module.MultiStoreWorkspacePage })))
+const ReviewInboxWorkspacePage = /* @__PURE__ */ lazy(() => import('./P0WorkspacePages').then((module) => ({ default: module.ReviewInboxWorkspacePage })))
+const PostWorkspacePage = /* @__PURE__ */ lazy(() => import('./P0WorkspacePages').then((module) => ({ default: module.PostWorkspacePage })))
+const PerformanceWorkspacePage = /* @__PURE__ */ lazy(() => import('./P0WorkspacePages').then((module) => ({ default: module.PerformanceWorkspacePage })))
+const AioWorkspacePage = /* @__PURE__ */ lazy(() => import('./P1WorkspacePages').then((module) => ({ default: module.AioWorkspacePage })))
+const MultiStoreWorkspacePage = /* @__PURE__ */ lazy(() => import('./P1WorkspacePages').then((module) => ({ default: module.MultiStoreWorkspacePage })))
 
 function WorkspaceFallback() {
   const { text } = useI18n()
