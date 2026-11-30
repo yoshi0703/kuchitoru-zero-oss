@@ -76,7 +76,9 @@ test('renders bounded consented results, evidence and store links, then pages an
   expect(screen.queryByRole('link', { name: store.name })).toBeNull()
   expect(rpc).toHaveBeenLastCalledWith('agency_comparison', { p_group: null, p_after: storeId, p_limit: 10 })
 
+  expect(screen.getByRole('link', { name: 'Diagnose all stores' })).toHaveAttribute('href', '/dashboard/batch-diagnosis')
   fireEvent.change(screen.getByRole('combobox', { name: 'Store group' }), { target: { value: groupId } })
+  expect(screen.getByRole('link', { name: 'Diagnose selected group' })).toHaveAttribute('href', '/dashboard/batch-diagnosis?group=' + groupId)
   expect(await screen.findByRole('link', { name: store.name })).toBeVisible()
   expect(rpc).toHaveBeenLastCalledWith('agency_comparison', { p_group: groupId, p_after: null, p_limit: 10 })
 })

@@ -73,7 +73,7 @@ export function AgencyComparisonPage() {
         })}
         showTitle
         action={<div className="button-group">
-          <BatchDiagnosisLink />
+          <BatchDiagnosisLink group={group} />
           <Link className="button button--secondary" to="/dashboard">{text({ ja: '店舗一覧に戻る', en: 'Back to stores' })}</Link>
         </div>}
       />

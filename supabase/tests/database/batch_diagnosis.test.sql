@@ -119,5 +119,66 @@ select is(api.batch_diagnosis_generate(array['ba700000-0000-4000-8000-0000000000
 select is(api.batch_diagnosis_stores()->'storeIds', '[]'::jsonb, 'discovery excludes revoked stores');
 reset role;
 
+-- Two visible groups share an organization; neither grants access to the other's stores.
+insert into private.zero_meo_store_groups (id, organization_id, name)
+select group_id, workspace.organization_id, group_name
+from private.zero_meo_store_workspaces workspace
+cross join (values
+  ('ba700000-0000-4000-8000-000000000091'::uuid, 'Group A'),
+  ('ba700000-0000-4000-8000-000000000092'::uuid, 'Group B')
+) groups(group_id, group_name)
+where workspace.store_id = 'ba700000-0000-4000-8000-000000000011';
+insert into private.zero_meo_group_stores (organization_id, group_id, store_id)
+select workspace.organization_id, groups.id, workspace.store_id
+from private.zero_meo_store_workspaces workspace join private.zero_meo_store_groups groups using (organization_id)
+where (groups.name = 'Group A' and workspace.store_id in ('ba700000-0000-4000-8000-000000000011','ba700000-0000-4000-8000-000000000012'))
+  or (groups.name = 'Group B' and workspace.store_id = 'ba700000-0000-4000-8000-000000000013');
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"ba700000-0000-4000-8000-000000000001","session_id":"ba700000-0000-4000-8100-000000000001"}';
+select is(api.batch_diagnosis_stores(null, 'ba700000-0000-4000-8000-000000000091')->'storeIds',
+  '["ba700000-0000-4000-8000-000000000011","ba700000-0000-4000-8000-000000000012"]'::jsonb, 'group A lists its two stores only');
+select is(jsonb_array_length(api.batch_diagnosis_stores('ba700000-0000-4000-8000-000000000011',
+  'ba700000-0000-4000-8000-000000000091')->'storeIds'), 1, 'group scope also binds later pages');
+select throws_ok($$select api.batch_diagnosis_stores(null,'ba700000-0000-4000-8000-000000000099')$$,
+  '42501','BATCH_DIAGNOSIS_FORBIDDEN','unknown group never falls back to all stores');
+select throws_ok($$select api.batch_diagnosis_generate(array['ba700000-0000-4000-8000-000000000013'::uuid],
+  gen_random_uuid(), 'ba700000-0000-4000-8000-000000000091',gen_random_uuid())$$,
+  '42501','BATCH_DIAGNOSIS_FORBIDDEN','scoped creation rejects an otherwise accessible store outside the selected group');
+select set_config('fixture.group_batch', api.batch_diagnosis_generate(
+  array['ba700000-0000-4000-8000-000000000011'::uuid,'ba700000-0000-4000-8000-000000000012'],
+  'ba700000-0000-4000-8400-000000000006', 'ba700000-0000-4000-8000-000000000091',
+  'ba700000-0000-4000-8400-000000000007')::text,true);
+select throws_ok($$select api.batch_diagnosis_generate(
+  array['ba700000-0000-4000-8000-000000000011'::uuid,'ba700000-0000-4000-8000-000000000012'],
+  'ba700000-0000-4000-8400-000000000006', null,'ba700000-0000-4000-8400-000000000007')$$,
+  'P0001','IDEMPOTENCY_KEY_REUSED','retry cannot widen a group request to all stores');
+select is(api.batch_diagnosis_history('ba700000-0000-4000-8000-000000000091',null,null)#>>'{chunks,0,chunkId}',
+  current_setting('fixture.group_batch')::jsonb->>'chunkId','a later visit recovers the stored chunk from the actor ledger');
+select is(api.batch_diagnosis_history('ba700000-0000-4000-8000-000000000092',
+  'ba700000-0000-4000-8400-000000000007',null)->'chunks', '[]'::jsonb,'another group never receives this history');
+select is(api.batch_diagnosis_history(null,'ba700000-0000-4000-8400-000000000007',null)->'chunks',
+  '[]'::jsonb,'all-stores history is separate from group history');
+set local request.jwt.claims = '{"sub":"ba700000-0000-4000-8000-000000000002","session_id":"ba700000-0000-4000-8100-000000000002"}';
+select throws_ok($$select api.batch_diagnosis_history('ba700000-0000-4000-8000-000000000091',null,null)$$,
+  '42501','BATCH_DIAGNOSIS_FORBIDDEN','another tenant cannot restore a group run');
+reset role;
+delete from private.zero_meo_group_stores where group_id='ba700000-0000-4000-8000-000000000091'
+  and store_id='ba700000-0000-4000-8000-000000000011';
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"ba700000-0000-4000-8000-000000000001","session_id":"ba700000-0000-4000-8100-000000000001"}';
+select is(api.batch_diagnosis_read((current_setting('fixture.group_batch')::jsonb->>'chunkId')::uuid)#>>'{items,0,status}',
+  'denied','removing a store from the group invalidates its existing report immediately');
+select is(api.batch_diagnosis_history('ba700000-0000-4000-8000-000000000091',null,null)#>'{chunks,0,storeIds}',
+  '["ba700000-0000-4000-8000-000000000012"]'::jsonb,'history omits stores removed from the group');
+reset role;
+update private.request_idempotency set expires_at=statement_timestamp() - interval '1 second'
+  where id = (current_setting('fixture.group_batch')::jsonb->>'chunkId')::uuid;
+set local role authenticated;
+select is(api.batch_diagnosis_history('ba700000-0000-4000-8000-000000000091',null,null)->'chunks',
+  '[]'::jsonb,'expired reports vanish from history');
+select throws_ok($$select api.batch_diagnosis_read((current_setting('fixture.group_batch')::jsonb->>'chunkId')::uuid)$$,
+  '42501','BATCH_DIAGNOSIS_FORBIDDEN','expired chunks cannot be reopened');
+reset role;
+
 select * from finish();
 rollback;

@@ -1,18 +1,19 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { useI18n } from '../../shared/i18n'
 import { Button, EmptyState, LoadingState, Notice, PageTitle, Panel } from '../../shared/ui/ui'
 import { useAuth } from '../auth/auth-context'
 import { ownerStorePath } from '../owner/store-scope'
-import { readBatchDiagnosis, runBatchDiagnosis, type BatchStoreResult } from './batch-diagnosis-api'
+import { readBatchDiagnosis, restoreBatchDiagnosis, runBatchDiagnosis, type BatchStoreResult } from './batch-diagnosis-api'
 
 export const batchDiagnosisPath = '/dashboard/batch-diagnosis'
 
-export function BatchDiagnosisLink() {
+export function BatchDiagnosisLink({ group = null }: { group?: string | null }) {
   const { text } = useI18n()
-  const label = text({ ja: '全店舗を診断', en: 'Diagnose all stores' })
-  return <Link className="button button--secondary" to={batchDiagnosisPath}>{label}</Link>
+  const label = group ? text({ ja: '選択したグループを診断', en: 'Diagnose selected group' })
+    : text({ ja: '全店舗を診断', en: 'Diagnose all stores' })
+  return <Link className="button button--secondary" to={group ? batchDiagnosisPath + '?' + new URLSearchParams({ group }).toString() : batchDiagnosisPath}>{label}</Link>
 }
 
 const metricCopy = {
@@ -50,15 +51,26 @@ function StoreReport({ result }: { result: Extract<BatchStoreResult, { status: '
   </>
 }
 
-function BatchRun({ actorId }: { actorId: string }) {
+function BatchRun({ actorId, group }: { actorId: string; group: string | null }) {
   const { text } = useI18n()
   const controller = useRef<AbortController | null>(null)
   useEffect(() => () => controller.current?.abort(), [])
 
-  const generation = useMutation({ mutationFn: runBatchDiagnosis, retry: false })
-  const run = generation.data
+  const generation = useMutation({
+    mutationFn: (signal: AbortSignal) => runBatchDiagnosis(group, signal),
+    retry: false,
+  })
+  const history = useQuery({
+    queryKey: ['batch-diagnosis-history', actorId, group],
+    queryFn: ({ signal }) => restoreBatchDiagnosis(group, signal),
+    enabled: generation.isIdle,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  })
+  const run = generation.data ?? (generation.isIdle && history.isSuccess && !history.isFetching ? history.data : null)
   const read = useQuery({
-    queryKey: ['batch-diagnosis', actorId, run],
+    queryKey: ['batch-diagnosis', actorId, group, run],
     queryFn: ({ signal }) => run ? readBatchDiagnosis(run, signal) : [],
     enabled: Boolean(run) && !generation.isPending,
     staleTime: 0,
@@ -79,13 +91,21 @@ function BatchRun({ actorId }: { actorId: string }) {
   return <>
     <div className="button-group">
       <Button type="button" busy={generation.isPending} onClick={generate}>
-        {text({ ja: '全店舗のレポートを作成', en: 'Generate all store reports' })}
+        {group !== null ? text({ ja: '選択したグループのレポートを作成', en: 'Generate reports for this group' })
+          : text({ ja: '全店舗のレポートを作成', en: 'Generate all store reports' })}
       </Button>
       {run?.chunks.length ? <Button type="button" variant="secondary" disabled={read.isFetching || generation.isPending} onClick={() => void read.refetch()}>
         {text({ ja: '権限と根拠を再確認', en: 'Recheck access and evidence' })}
       </Button> : null}
     </div>
-    {generation.isError || run?.incomplete ? <Notice tone="error">{text({
+    {generation.isIdle && history.data && !history.isFetching && <p>{text({
+      ja: '前回作成できたレポートを表示しています。', en: 'Showing completed reports from the latest run.',
+    })}</p>}
+    {generation.isIdle && history.isError && <Notice tone="error">{text({
+      ja: '保存したレポートを確認できませんでした。店舗グループの権限と接続を確認してください。',
+      en: 'Saved reports could not be loaded. Check your group access and connection.',
+    })}</Notice>}
+    {generation.isError || run?.incomplete || Boolean(run?.failedStoreIds.length) ? <Notice tone="error">{text({
       ja: 'すべての店舗を確認できませんでした。表示されている結果を確認し、必要に応じて再実行してください。',
       en: 'Some stores could not be reached. Review the available results and run again if needed.',
     })}</Notice> : null}
@@ -120,12 +140,15 @@ function BatchRun({ actorId }: { actorId: string }) {
 }
 
 export function BatchDiagnosisPage() {
+  const [params] = useSearchParams()
+  const group = params.get('group')
   const { user } = useAuth()
   const { text } = useI18n()
   return (
     <main className="owner-page owner-store-list-page">
       <PageTitle
-        title={text({ ja: '全店舗の診断レポート', en: 'All-store diagnosis reports' })}
+        title={group !== null ? text({ ja: '選択したグループの診断レポート', en: 'Selected group diagnosis reports' })
+          : text({ ja: '全店舗の診断レポート', en: 'All-store diagnosis reports' })}
         description={text({
           ja: '共有に同意したQR回答と、確認済みの店舗の根拠を使ってレポートを作成します。根拠が変わった場合は再作成してください。',
           en: 'Generate reports from consented QR responses and dated store evidence. Generate again if the evidence changes.',
@@ -133,7 +156,7 @@ export function BatchDiagnosisPage() {
         showTitle
         action={<Link className="button button--secondary" to="/dashboard">{text({ ja: '店舗一覧に戻る', en: 'Back to stores' })}</Link>}
       />
-      {user && <BatchRun key={user.id} actorId={user.id} />}
+      {user && <BatchRun key={JSON.stringify([user.id, group])} actorId={user.id} group={group} />}
     </main>
   )
 }

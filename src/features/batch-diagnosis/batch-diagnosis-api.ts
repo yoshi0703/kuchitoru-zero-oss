@@ -43,8 +43,8 @@ async function request(name: string, parameters: Record<string, unknown>, signal
   return data
 }
 
-async function generateChunk(storeIds: string[], signal: AbortSignal) {
-  const parameters = { p_store_ids: storeIds, p_key: createIdempotencyKey() }
+async function generateChunk(storeIds: string[], group: string | null, runId: string, signal: AbortSignal) {
+  const parameters = { p_store_ids: storeIds, p_key: createIdempotencyKey(), p_group: group, p_run: runId }
   const generate = async () => chunkReference.parse(await request('batch_diagnosis_generate', parameters, signal))
   try {
     return await generate()
@@ -54,13 +54,14 @@ async function generateChunk(storeIds: string[], signal: AbortSignal) {
   }
 }
 
-export async function runBatchDiagnosis(signal: AbortSignal): Promise<BatchRun> {
+export async function runBatchDiagnosis(group: string | null, signal: AbortSignal): Promise<BatchRun> {
+  const runId = createIdempotencyKey()
   const run: BatchRun = { chunks: [], failedStoreIds: [], incomplete: false }
   let after: string | null = null
   do {
     let page
     try {
-      page = storePage.parse(await request('batch_diagnosis_stores', { p_after: after }, signal))
+      page = storePage.parse(await request('batch_diagnosis_stores', { p_after: after, p_group: group }, signal))
       if (page.nextCursor && (!page.storeIds.length || (after && page.nextCursor <= after))) {
         throw new Error('Invalid batch store cursor')
       }
@@ -71,7 +72,7 @@ export async function runBatchDiagnosis(signal: AbortSignal): Promise<BatchRun> 
     }
     if (page.storeIds.length) {
       try {
-        const { chunkId } = await generateChunk(page.storeIds, signal)
+        const { chunkId } = await generateChunk(page.storeIds, group, runId, signal)
         run.chunks.push({ chunkId, storeIds: page.storeIds })
       } catch {
         signal.throwIfAborted()
@@ -81,6 +82,30 @@ export async function runBatchDiagnosis(signal: AbortSignal): Promise<BatchRun> 
     after = page.nextCursor
   } while (after !== null)
   return run
+}
+
+const historyPage = z.object({
+  runId: z.uuid().nullable(),
+  chunks: z.array(chunkReference.extend({ storeIds: z.array(storeId).max(chunkSize) })).max(25),
+  nextCursor: z.uuid().nullable(),
+})
+
+export async function restoreBatchDiagnosis(group: string | null, signal: AbortSignal): Promise<BatchRun | null> {
+  let runId: string | null = null
+  let after: string | null = null
+  const chunks: Chunk[] = []
+  do {
+    const page = historyPage.parse(await request('batch_diagnosis_history', {
+      p_group: group, p_run: runId, p_after: after,
+    }, signal))
+    if (runId && runId !== page.runId) throw new Error('Invalid diagnosis run')
+    if (page.nextCursor && (!page.runId || page.chunks.at(-1)?.chunkId !== page.nextCursor ||
+      (after && page.nextCursor <= after))) throw new Error('Invalid diagnosis history cursor')
+    runId = page.runId
+    chunks.push(...page.chunks.filter((chunk) => chunk.storeIds.length))
+    after = page.nextCursor
+  } while (after !== null)
+  return chunks.length ? { chunks, failedStoreIds: [], incomplete: false } : null
 }
 
 export async function readBatchDiagnosis(run: BatchRun, signal: AbortSignal): Promise<BatchStoreResult[]> {
