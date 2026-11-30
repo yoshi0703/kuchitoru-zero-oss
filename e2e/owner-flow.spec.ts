@@ -250,7 +250,7 @@ test.describe('owner journey contract', () => {
 
     const settingsMenu = page.getByRole('navigation', { name: '設定メニュー' })
     await expect(page.locator('.owner-topbar__title')).toHaveText('設定')
-    for (const item of ['store', 'connections', 'ai', 'account']) {
+    for (const item of ['store', 'connections', 'ai', 'account', 'developer-evidence']) {
       const row = settingsMenu.getByTestId(`owner-hub-${item}`)
       await expect(row).toBeVisible()
       const box = await row.boundingBox()
@@ -264,7 +264,7 @@ test.describe('owner journey contract', () => {
       expect(settingsCardBox.x).toBe(16)
       expect(settingsCardBox.y).toBe(80)
       expect(settingsCardBox.width).toBe(358)
-      expect(settingsCardBox.height).toBe(203)
+      expect(settingsCardBox.height).toBe(254)
     }
     await expect(settingsCard).toHaveCSS('border-radius', '24px')
     await expect(settingsCard).toHaveCSS('border-top-width', '0px')
@@ -305,6 +305,17 @@ test.describe('owner journey contract', () => {
     await expect(page).toHaveURL(`${dashboard}/settings`)
     await expect(settingsMenu).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+
+    const evidencePath = `${dashboard}/developer-evidence`
+    const evidenceLink = settingsMenu.getByRole('link', { name: '開発者APIの根拠データ', exact: true })
+    await expect(evidenceLink).toHaveAttribute('href', evidencePath)
+    await page.route(`**/functions/v1/owner-api/v2/stores/${STORE_ID}/developer-evidence`, (route) =>
+      route.fulfill({ json: { success: true, data: [] } }),
+    )
+    await evidenceLink.click()
+    await expect(page).toHaveURL(evidencePath)
+    await expect(page.getByRole('heading', { name: '開発者APIの根拠データ', exact: true })).toBeVisible()
+    await expect(page.getByText('根拠はまだありません。')).toBeVisible()
   })
 
   test('mobile collect and analyze hubs use the measured grouped layout', async ({ page }) => {

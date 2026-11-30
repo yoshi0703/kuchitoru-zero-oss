@@ -69,6 +69,7 @@ export type InterviewSession = z.infer<typeof sessionSchema> & { locale: Locale 
 export type InterviewTurnResult = z.infer<typeof turnSchema>
 export type ReviewResult = z.infer<typeof reviewSchema>
 export type ResumeResult = z.infer<typeof resumeSchema>
+export type ConsentChoice = { version: 1; allow: true; questionId?: string; reviewParticipation?: true }
 
 export async function getPublicStore(publicSlug: string): Promise<PublicStore> {
   const data = await apiRequest<unknown>(`/public-interview/stores/${encodeURIComponent(publicSlug)}`)
@@ -104,7 +105,7 @@ export async function saveInterviewTurn(input: {
   sessionToken: string
   body: {
     kind: 'survey'
-    developerConsent?: import('./SurveySharing').ConsentChoice
+    developerConsent?: ConsentChoice
     surveyRevision: number
     answers: Record<string, {
       type: SurveyQuestionType

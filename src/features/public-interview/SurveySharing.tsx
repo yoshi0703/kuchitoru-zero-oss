@@ -3,9 +3,7 @@ import { Link, useLocation } from 'react-router'
 import { useI18n } from '../../shared/i18n'
 import { copyText } from '../../shared/lib/clipboard'
 import { Button, Notice } from '../../shared/ui/ui'
-import { withdrawSurveySharing } from './public-interview-api'
-
-export type ConsentChoice = { version: 1; allow: true; questionId?: string; reviewParticipation?: true }
+import { withdrawSurveySharing, type ConsentChoice } from './public-interview-api'
 
 export function SurveySharingChoice({ choice, onChange, answers, disabled }: {
   choice: ConsentChoice | null
