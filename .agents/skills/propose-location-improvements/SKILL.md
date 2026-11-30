@@ -11,3 +11,13 @@ description: Prioritize concrete improvements for a Kuchitoru Zero store using i
 4. When a separate request calls for an internal announcement draft, use `create_draft` with `type: "post"` and verified first-party store facts. Use the business’s voice and omit customer quotes, testimonials, and unverified claims.
 
 Use local MCP or the equivalent CLI commands. Report missing evidence or an unavailable creation endpoint. Retain the same key and payload when retrying the same save. Drafts and proposals stay in the operator’s review workflow. Approval, publishing, and execution are outside this workflow.
+
+## Example
+
+**Request**
+
+> Suggest one improvement for Oak Street and give me a proposal preview in chat.
+
+**Sample output**
+
+> Priority 1 is to add opening hours to the store’s website. The dated audit records the hours check as missing. Showing current hours could help visitors plan a visit. The effect on visits is unknown. This proposal preview is read-only.

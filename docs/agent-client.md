@@ -130,7 +130,7 @@ The local Playwright case in `e2e/agent-platform.integration.ts` uses explicitly
 
 ## Agent Skills
 
-The six skills are under [`.agents/skills`](../.agents/skills). From the checkout they are available to hosts that discover skills there. For another host, install the six directories in its supported Agent Skills directory. The skills use the local MCP tools or their corresponding CLI commands.
+The six skills are under [`.agents/skills`](../.agents/skills). From the checkout they are available to hosts that discover skills there. For another host, install the six directories in its supported Agent Skills directory. The skills use the local MCP tools or their corresponding CLI commands. [Agent Skills specification](https://agentskills.io/specification)
 
 - **Diagnose store performance** connects stored audit, feedback, rankings, and history to actionable findings.
 - **Propose store improvements** prioritizes evidence-backed work and records internal proposals when requested.
