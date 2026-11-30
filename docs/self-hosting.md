@@ -38,15 +38,9 @@ Compose overrideは `SITE_URL` を `ALLOWED_ORIGINS` と `MEO_APP_ORIGIN` に渡
 
 ## 3. 任意の外部接続
 
-Google Business Profileを使う場合は、次の3値をまとめて設定します。
+このバージョンのCommunityでは、Google ビジネス プロフィールとの接続を停止しています。Google OAuthの環境変数は空欄のままにしてください。対象機能と再開の条件は[Google ビジネス プロフィールの利用方針](gbp-policy.md)で確認できます。
 
-```dotenv
-GOOGLE_BUSINESS_CLIENT_ID=
-GOOGLE_BUSINESS_CLIENT_SECRET=
-GOOGLE_BUSINESS_REDIRECT_URI=https://community.example.invalid/functions/v1/meo-api/oauth/google/callback
-```
-
-Instagramを使う場合も、次の3値をまとめて設定します。
+Instagramを使う場合は、次の3値をまとめて設定します。
 
 ```dotenv
 INSTAGRAM_APP_ID=
