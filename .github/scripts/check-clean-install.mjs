@@ -3,6 +3,8 @@ import { spawnSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isIPv4 } from 'node:net'
+import { performance } from 'node:perf_hooks'
+import { setTimeout as delay } from 'node:timers/promises'
 import { parseEnv } from 'node:util'
 
 // This smoke test creates a disposable user in the bundle installed by its CI job.
@@ -232,20 +234,29 @@ function checkPrivateIngress(token) {
 }
 
 async function checkProxyLogs() {
-  const proxies = [
-    { id: composeId('https'), pattern: /^nginx status=\d{3} duration_s=\d+\.\d+$/gm, expected: 2 },
-    { id: composeId('api-gw'), pattern: /^envoy status=\d{3} duration_ms=\d+$/gm, expected: 4 },
+  const nginx = composeId('https')
+  const envoy = composeId('api-gw')
+  const samples = [
+    { id: nginx, name: 'nginx', pattern: /^nginx status=\d{3} duration_s=\d+\.\d+$/gm },
+    { id: envoy, name: 'regular Envoy', pattern: /^envoy listener=regular status=\d{3} duration_ms=\d+$/gm },
+    { id: envoy, name: 'trusted Envoy', pattern: /^envoy listener=trusted status=\d{3} duration_ms=\d+$/gm },
   ]
-  const logs = ({ id }) => dockerOutput(['logs', id], true)
-  const before = proxies.map((proxy) => [...logs(proxy).matchAll(proxy.pattern)].length)
+  const snapshot = () => new Map([nginx, envoy].map((id) => [id, dockerOutput(['logs', id], true)]))
+  const count = (logs, { id, pattern }) => [...logs.get(id).matchAll(pattern)].length
+  // Pinned Envoy v1.39.0 flushes every 10 seconds by default. Let earlier
+  // requests drain before counting the records from the marker probes.
+  const flushMs = 11_000
+  await delay(flushMs)
+  const baseline = snapshot()
   const markers = []
   for (const origin of [gateway, 'http://api-gw:8000']) {
     const token = `ci-auth-${randomUUID()}`
     const code = `ci-code-${randomUUID()}`
     const state = `ci-state-${randomUUID()}`
     const referrer = `ci-referrer-${randomUUID()}`
-    markers.push(token, code, state, referrer)
-    const headers = { Referer: `${web}/?ref=${referrer}` }
+    const credential = `ci-credential-${randomUUID()}`
+    markers.push(token, code, state, referrer, credential)
+    const headers = { Referer: `${web}/?ref=${referrer}`, Authorization: `Bearer ${credential}` }
     for (const path of [
       `/auth/v1/verify?token=${token}&type=signup`,
       `/auth/v1/callback?code=${code}&state=${state}`,
@@ -256,7 +267,7 @@ async function checkProxyLogs() {
       if (origin === gateway) {
         const response = await fetch(origin + path, { headers, redirect: 'manual', signal: AbortSignal.timeout(8000) })
         status = response.status
-        await response.body?.cancel()
+        await response.arrayBuffer()
       } else {
         const result = peerRequest(origin + path, headers)
         assert.equal(result.exit, 0)
@@ -265,11 +276,22 @@ async function checkProxyLogs() {
       assert.ok(status >= 200 && status < 500, 'A synthetic callback did not traverse the proxy normally')
     }
   }
-  for (const [index, proxy] of proxies.entries()) {
-    const recorded = logs(proxy)
-    assert.ok(!markers.some((marker) => recorded.includes(marker)), 'A synthetic auth marker appeared in a proxy log')
-    assert.ok([...recorded.matchAll(proxy.pattern)].length >= before[index] + proxy.expected,
-      'A proxy did not emit the expected status and duration entries')
+  // Observe the whole flush window even if the record counts arrive early.
+  // Scan both streams each time without printing any raw log lines or markers.
+  const deadline = performance.now() + flushMs
+  let recorded
+  for (;;) {
+    recorded = snapshot()
+    for (const log of recorded.values()) {
+      assert.ok(!markers.some((marker) => log.includes(marker)), 'A synthetic auth marker appeared in a proxy log')
+    }
+    const remaining = deadline - performance.now()
+    if (remaining <= 0) break
+    await delay(Math.min(1000, remaining))
   }
-  console.log('Both Envoy listeners and nginx logged status and duration without synthetic auth query or referrer markers.')
+  for (const sample of samples) {
+    const entries = count(recorded, sample) - count(baseline, sample)
+    assert.ok(entries >= 2, `${sample.name} emitted ${entries} status and duration entries. Expected at least 2.`)
+  }
+  console.log('Each proxy listener emitted at least two status and duration records. Auth query, referrer and credential markers were absent.')
 }

@@ -1,7 +1,8 @@
 # Use only fixed access log fields on both listeners.
 /^ +inline_string:.*DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT.*REQ\(REFERER\)/ {
     log_formats++
-    $0 = "                        inline_string: \"envoy status=%RESPONSE_CODE% duration_ms=%DURATION%\\n\""
+    listener = NR == FNR ? "regular" : "trusted"
+    $0 = "                        inline_string: \"envoy listener=" listener " status=%RESPONSE_CODE% duration_ms=%DURATION%\\n\""
 }
 NR == FNR {
     if (FNR == 1 && $0 != "resources:") invalid = 1
