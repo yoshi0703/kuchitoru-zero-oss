@@ -1,8 +1,9 @@
 import { lazy, Suspense } from 'react'
 import { LoadingState } from '../../shared/ui/ui'
 import { useI18n } from '../../shared/i18n'
+import { MeoWorkspacePageFrame } from './MeoWorkspacePageFrame'
+import { MeoWorkspaceSection } from './components'
 
-const GbpProfileWorkspacePage = lazy(() => import('./P0WorkspacePages').then((module) => ({ default: module.GbpProfileWorkspacePage })))
 const ReviewInboxWorkspacePage = lazy(() => import('./P0WorkspacePages').then((module) => ({ default: module.ReviewInboxWorkspacePage })))
 const PostWorkspacePage = lazy(() => import('./P0WorkspacePages').then((module) => ({ default: module.PostWorkspacePage })))
 const PerformanceWorkspacePage = lazy(() => import('./P0WorkspacePages').then((module) => ({ default: module.PerformanceWorkspacePage })))
@@ -18,7 +19,17 @@ function lazyPage(Page: React.ComponentType) {
   return <Suspense fallback={<WorkspaceFallback />}><Page /></Suspense>
 }
 
-export function LazyGbpProfileWorkspacePage() { return lazyPage(GbpProfileWorkspacePage) }
+function PausedWorkspacePage({ title }: { title: string }) {
+  const { text } = useI18n()
+  const message = text({ ja: 'この機能は現在利用できません。', en: 'This feature is currently unavailable.' })
+  return <MeoWorkspacePageFrame title={title} description={null}>{() => <MeoWorkspaceSection title={message}>{null}</MeoWorkspaceSection>}</MeoWorkspacePageFrame>
+}
+
+export function LazyGbpProfileWorkspacePage() {
+  const { text } = useI18n()
+  return <PausedWorkspacePage title={text({ ja: 'GBP店舗情報', en: 'GBP profile' })} />
+}
+
 export function LazyReviewInboxWorkspacePage() { return lazyPage(ReviewInboxWorkspacePage) }
 export function LazyPostWorkspacePage() { return lazyPage(PostWorkspacePage) }
 export function LazyPerformanceWorkspacePage() { return lazyPage(PerformanceWorkspacePage) }

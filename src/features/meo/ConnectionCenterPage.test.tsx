@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   complete: vi.fn(),
   connections: vi.fn(),
   disconnect: vi.fn(),
+  erase: vi.fn(),
   externalWrites: vi.fn(),
   locations: vi.fn(),
   saveDataForSeo: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock('./meo-api', () => ({
 vi.mock('./meo-service-api', () => ({
   completeMeoOauthConnection: mocks.complete,
   disconnectMeoProvider: mocks.disconnect,
+  eraseGoogleBusinessData: mocks.erase,
   getGoogleBusinessLocations: mocks.locations,
   getMeoConnections: mocks.connections,
   getMeoExternalWriteSettings: mocks.externalWrites,
@@ -110,63 +112,31 @@ beforeEach(() => {
   })
 })
 
-test('English connection presentation localizes states and actions without changing provider values', async () => {
+test('GBP connect and publishing stay unavailable while an owner can disconnect or erase', async () => {
   testI18n.locale = 'en'
-  mocks.capabilities.mockResolvedValue({ serverTime: '2026-08-11T03:00:00.000Z', features: [{ key: 'review_reply', title: '口コミ返信', status: 'available', releaseAt: null, executionMode: 'native', reason: null }] })
-  renderPage()
-  expect(await screen.findByRole('heading', { name: 'Google Business Profile' })).toBeVisible()
-  expect(screen.getByText('Not connected')).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled()
-  expect(screen.getByRole('heading', { name: 'AI connection' })).toBeVisible()
-})
-
-test('店舗管理者は外部書き込みを有効にでき、更新APIへmutation keyを送る', async () => {
+  mocks.capabilities.mockResolvedValue({ features: [{ key: 'gbp_insights', status: 'available' }] })
+  mocks.connections.mockResolvedValueOnce([{
+    provider: 'google_business', status: 'active', displayName: 'synthetic old location', locationName: 'synthetic resource',
+  }])
+  mocks.disconnect.mockResolvedValue({ disconnected: true })
+  mocks.erase.mockResolvedValue({ erased: true })
   renderPage()
 
-  const externalWrites = await screen.findByRole('switch', {
-    name: 'Googleへの返信と投稿を許可',
-  })
-  await waitFor(() => expect(externalWrites).toBeEnabled())
-  expect(externalWrites).not.toBeChecked()
-
-  fireEvent.click(externalWrites)
-
-  await waitFor(() => expect(mocks.setExternalWrites).toHaveBeenCalledWith(
-    STORE_ID,
-    true,
-    expect.stringMatching(/^[0-9a-f-]{36}$/u),
-  ))
-  await waitFor(() => expect(externalWrites).toBeChecked())
-  expect(screen.getByText('外部サービスへの書き込みを有効にしました。')).toBeVisible()
-})
-
-test('変更権限がない利用者には外部書き込み設定を表示するが操作させない', async () => {
-  mocks.externalWrites.mockResolvedValue({ enabled: true, canManage: false, canExecute: true })
-  renderPage()
-
-  const externalWrites = await screen.findByRole('switch', {
-    name: 'Googleへの返信と投稿を許可',
-  })
-  await waitFor(() => expect(externalWrites).toBeChecked())
-  expect(externalWrites).toBeDisabled()
-  expect(screen.getByText('この設定を変更できるのは、店舗のオーナーまたは管理者です。')).toBeVisible()
-  expect(mocks.setExternalWrites).not.toHaveBeenCalled()
-})
-
-test('外部書き込み設定を取得できない場合は操作を無効にする', async () => {
-  mocks.externalWrites.mockRejectedValue(new Error('network'))
-  renderPage()
-
-  expect(await screen.findByText('外部書き込みの設定を取得できないため、変更できません。')).toBeVisible()
-  expect(screen.getByRole('switch', { name: 'Googleへの返信と投稿を許可' })).toBeDisabled()
-  expect(mocks.setExternalWrites).not.toHaveBeenCalled()
-})
-
-test('未公開機能の新規接続は表示せず既存接続の安全確認だけ取得する', async () => {
-  renderPage()
-  expect(await screen.findByRole('heading', { name: 'AI接続' })).toBeVisible()
-  expect(screen.queryByRole('heading', { name: 'Googleビジネスプロフィール' })).not.toBeInTheDocument()
-  await waitFor(() => expect(mocks.connections).toHaveBeenCalledWith(STORE_ID))
+  expect(await screen.findByText('Business Profile features are currently paused.')).toBeVisible()
+  expect(screen.queryByText('synthetic old location')).not.toBeInTheDocument()
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument()
+  expect(mocks.locations).not.toHaveBeenCalled()
+  const confirmDisconnect = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  fireEvent.click(await screen.findByRole('button', { name: 'Disconnect Google Business Profile' }))
+  confirmDisconnect.mockRestore()
+  await waitFor(() => expect(mocks.disconnect).toHaveBeenCalledWith(STORE_ID, 'google_business'))
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Disconnect Google Business Profile' })).not.toBeInTheDocument())
+  fireEvent.click(screen.getByRole('button', { name: 'Erase saved Business Profile data' }))
+  expect(mocks.erase).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm erasure' }))
+  await waitFor(() => expect(mocks.erase).toHaveBeenCalledWith(STORE_ID))
+  expect(await screen.findByText('Saved Business Profile data erased.')).toBeVisible()
 })
 
 test('公開対象に必要な接続だけを平易な文言で表示する', async () => {
@@ -179,16 +149,16 @@ test('公開対象に必要な接続だけを平易な文言で表示する', as
   })
   renderPage()
   expect(await screen.findByRole('heading', { name: 'Googleビジネスプロフィール' })).toBeVisible()
-  expect(screen.getByRole('heading', { name: 'Instagram' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: 'Instagram' })).toBeVisible()
   expect(screen.getByRole('heading', { name: 'DataForSEO' })).toBeVisible()
-  expect(screen.getAllByText('未接続')).toHaveLength(3)
+  expect(screen.getAllByText('未接続')).toHaveLength(2)
 })
 
 test('接続開始はSHA-256 challengeだけをAPIへ送り失敗時にverifierを残さない', async () => {
   mocks.capabilities.mockResolvedValue({
     serverTime: '2026-08-11T03:00:00.000Z',
     features: [
-      { key: 'review_reply', title: '口コミ返信', status: 'available', releaseAt: null, executionMode: 'native', reason: null },
+      { key: 'instagram_to_gbp', title: 'Instagram', status: 'available', releaseAt: null, executionMode: 'native', reason: null },
     ],
   })
   mocks.start.mockRejectedValue(new Error('接続を開始できませんでした。'))
@@ -197,10 +167,10 @@ test('接続開始はSHA-256 challengeだけをAPIへ送り失敗時にverifier�
   fireEvent.click(await screen.findByRole('button', { name: '接続する' }))
 
   await waitFor(() => expect(mocks.start).toHaveBeenCalledTimes(1))
-  expect(mocks.start).toHaveBeenCalledWith(STORE_ID, 'google_business', {
+  expect(mocks.start).toHaveBeenCalledWith(STORE_ID, 'instagram', {
     challenge: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/u),
   })
-  expect(loadMeoOauthProof(STORE_ID, 'google_business')).toBeNull()
+  expect(loadMeoOauthProof(STORE_ID, 'instagram')).toBeNull()
 })
 
 test('OAuth callbackは同じ店舗とproviderのverifierで一度だけ完了しURLと保存値を消す', async () => {
@@ -244,8 +214,8 @@ test('OAuth完了APIが失敗してもURLとverifierを消して自動再送し�
 })
 
 test('OAuth保存後のusage確定失敗は再接続を促さず接続状態をreadbackする', async () => {
-  seedOauthProof(STORE_ID, 'google_business')
-  setOauthCallbackFragment('google_business')
+  seedOauthProof(STORE_ID, 'instagram')
+  setOauthCallbackFragment('instagram')
   mocks.complete.mockRejectedValue(new ApiError({
     code: 'PROVIDER_RESULT_SETTLEMENT_FAILED',
     message: '外部サービスの取得結果を記録できませんでした。',
@@ -255,7 +225,7 @@ test('OAuth保存後のusage確定失敗は再接続を促さず接続状態をr
   mocks.connections
     .mockResolvedValueOnce([])
     .mockResolvedValueOnce([{
-      provider: 'google_business',
+      provider: 'instagram',
       status: 'active',
       displayName: 'ステージング確認店',
       locationName: 'accounts/a/locations/l',
@@ -268,7 +238,7 @@ test('OAuth保存後のusage確定失敗は再接続を促さず接続状態をr
   expect(await screen.findByText(/再接続せず/u)).toBeVisible()
   await waitFor(() => expect(mocks.connections).toHaveBeenCalledTimes(2))
   expect(mocks.complete).toHaveBeenCalledTimes(1)
-  expect(loadMeoOauthProof(STORE_ID, 'google_business')).toBeNull()
+  expect(loadMeoOauthProof(STORE_ID, 'instagram')).toBeNull()
   expect(window.location.hash).toBe('')
   expect(screen.getByTestId('location-search')).toHaveTextContent('connection=attention_required')
 })
@@ -279,7 +249,7 @@ test.each([
     proofStoreId: STORE_ID,
     proofProvider: 'instagram' as const,
     callbackProvider: 'google_business',
-    expectedError: /別の店舗またはサービス用/u,
+    expectedError: /接続は現在停止しています/u,
   },
   {
     label: '店舗違い',
@@ -361,7 +331,38 @@ test('機能が非公開でも既存Instagram接続と投稿前確認の方針�
 
   const heading = await screen.findByRole('heading', { name: 'Instagram' })
   const panel = heading.closest('.meo-connection-card') as HTMLElement
-  expect(within(panel).getByText('投稿を読み込みます。Googleへの公開には毎回確認が必要です')).toBeVisible()
+  expect(within(panel).getByText('Instagram連携')).toBeVisible()
   expect(within(panel).queryByRole('button', { name: '再接続する' })).not.toBeInTheDocument()
   expect(within(panel).queryByRole('button', { name: '解除' })).not.toBeInTheDocument()
+})
+
+test('a cached enabled write setting cannot produce an enablement control', async () => {
+  mocks.externalWrites.mockResolvedValue({ enabled: true, canManage: true, canExecute: true })
+  renderPage()
+  expect(await screen.findByText('ビジネスプロフィール機能は現在停止しています。')).toBeVisible()
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+  expect(mocks.setExternalWrites).not.toHaveBeenCalled()
+})
+
+test('without write-management authority the page still leaves the GBP switch unavailable', async () => {
+  mocks.externalWrites.mockResolvedValue({ enabled: true, canManage: false, canExecute: false })
+  renderPage()
+  await screen.findByRole('button', { name: '保存されたビジネスプロフィールデータを削除' })
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+  expect(mocks.externalWrites).not.toHaveBeenCalled()
+})
+
+test('a connection status read failure leaves GBP erasure and disconnect controls unavailable', async () => {
+  mocks.connections.mockRejectedValueOnce(new Error('network'))
+  renderPage()
+  expect(await screen.findByText(/接続状態を取得できませんでした/u)).toBeVisible()
+  expect(screen.queryByRole('button', { name: /ビジネスプロフィール.*(削除|解除)/u })).not.toBeInTheDocument()
+})
+
+test('hidden rollout flags do not permit starting a new Google connection', async () => {
+  renderPage()
+  await waitFor(() => expect(mocks.connections).toHaveBeenCalledWith(STORE_ID))
+  await screen.findByRole('button', { name: '保存されたビジネスプロフィールデータを削除' })
+  expect(screen.queryByRole('button', { name: '接続する' })).not.toBeInTheDocument()
+  expect(mocks.start).not.toHaveBeenCalled()
 })

@@ -4,11 +4,10 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { MeoWorkspaceRole } from './meo-workspace-api'
 import {
-  GbpProfileWorkspacePage,
   PerformanceWorkspacePage,
   PostWorkspacePage,
-  ReviewInboxWorkspacePage,
 } from './P0WorkspacePages'
+import { LazyGbpProfileWorkspacePage, LazyReviewInboxWorkspacePage } from './MeoWorkspaceLazyPages'
 
 const api = vi.hoisted(() => ({
   snapshot: vi.fn(),
@@ -63,10 +62,8 @@ beforeEach(() => {
 })
 
 test.each([
-  [<GbpProfileWorkspacePage />, 'GBP profile', 'クチトル食堂', 'Additional categories (comma-separated)', '店舗名（必須）'],
-  [<ReviewInboxWorkspacePage />, 'Review inbox', '待ち時間が長かった', 'Rating distribution', 'ネイティブ集計'],
   [<PostWorkspacePage />, 'GBP posts', '本日も営業しています。', 'Draft and revision history', '下書き・改訂履歴'],
-  [<PerformanceWorkspacePage />, 'Rankings & insights', 'ChIJN1t_tDeuEmsRUsoyG83frY4', 'CSV columns:', '検索順位'],
+  [<PerformanceWorkspacePage />, 'Search rankings', 'ChIJN1t_tDeuEmsRUsoyG83frY4', 'CSV columns:', '検索順位'],
 ])('English locale localizes P0 chrome while preserving Japanese source content', async (page, heading, preserved, localizedChrome, absentChrome) => {
   i18n.locale = 'en'
   renderPage(page)
@@ -79,7 +76,7 @@ test.each([
 test('English locale hides unknown upstream error text', async () => {
   i18n.locale = 'en'
   api.snapshot.mockRejectedValue(new Error('日本語の内部エラー'))
-  renderPage(<GbpProfileWorkspacePage />)
+  renderPage(<PostWorkspacePage />)
   expect(await screen.findByText('The operation could not be completed.')).toBeVisible()
   expect(screen.queryByText('日本語の内部エラー')).not.toBeInTheDocument()
 })
@@ -95,46 +92,38 @@ function renderPage(page: React.ReactNode) {
   )
 }
 
-test('GBP画面は同一左端コンテナで全項目を編集し保存する', async () => {
-  const { container } = renderPage(<GbpProfileWorkspacePage />)
-  expect(await screen.findByRole('heading', { name: 'GBP店舗情報' })).toBeVisible()
-  await screen.findByLabelText('店舗名（必須）')
-  expect(container.querySelector('[data-meo-workspace-container="true"]')).toBeVisible()
-  expect(container.querySelector(':scope [data-meo-workspace-align="start"]')).toBeVisible()
-  fireEvent.change(screen.getByLabelText('店舗名（必須）'), { target: { value: '新クチトル食堂' } })
-  fireEvent.click(screen.getByRole('button', { name: '変更を保存' }))
-  await waitFor(() => expect(api.mutate).toHaveBeenCalledWith(storeId, 'profile', 'save', expect.objectContaining({ businessName: '新クチトル食堂', primaryCategory: 'レストラン' })))
-  expect(await screen.findByText('Zeroの店舗情報と新しいスナップショットを保存しました。')).toBeVisible()
+test.each([
+  [<LazyGbpProfileWorkspacePage />, 'GBP店舗情報'],
+  [<LazyReviewInboxWorkspacePage />, '口コミ受信箱'],
+])('paused workspace pages avoid profile and review content fetches or exports', async (page, heading) => {
+  renderPage(page)
+  expect(await screen.findByRole('heading', { name: heading })).toBeVisible()
+  expect(screen.queryByText('待ち時間が長かった')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'GPT用JSON' })).not.toBeInTheDocument()
+  expect(api.list.mock.calls.every(([, resource]) => resource === 'review_templates')).toBe(true)
+  expect(api.mutate).not.toHaveBeenCalled()
 })
 
-test('口コミは受信箱から返信を編集し、Google送信を装わずZeroへ保存する', async () => {
-  renderPage(<ReviewInboxWorkspacePage />)
-  expect(await screen.findByText('待ち時間が長かった')).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: '開く' }))
-  fireEvent.change(screen.getByLabelText('返信文'), { target: { value: 'お待たせして申し訳ありません。改善します。' } })
-  fireEvent.click(screen.getByRole('button', { name: '返信をZeroに保存' }))
-  await waitFor(() => expect(api.mutate).toHaveBeenCalledWith(storeId, 'reviews', 'update', expect.objectContaining({ replyText: 'お待たせして申し訳ありません。改善します。', status: 'replied' }), '55555555-5555-4555-8555-555555555555'))
-  expect(await screen.findByText(/Googleには送信していません/)).toBeVisible()
-  expect(screen.getByText(/旧返信/)).toBeVisible()
-})
-
-test('投稿は確認チェックと公開URLが揃った場合だけ手動公開確認を記録する', async () => {
+test('local post drafts remain editable while media and publication readback are paused', async () => {
   renderPage(<PostWorkspacePage />)
   expect(await screen.findByText('本日も営業しています。')).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: '編集' }))
-  const record = screen.getByRole('button', { name: '公開確認を記録' })
-  expect(record).toBeDisabled()
-  fireEvent.change(screen.getByLabelText('Googleの投稿URL'), { target: { value: 'https://business.google.com/posts/example' } })
-  fireEvent.click(screen.getByLabelText('Googleで手動投稿し、公開内容を確認しました'))
-  expect(record).toBeEnabled()
-  fireEvent.click(record)
-  await waitFor(() => expect(api.mutate).toHaveBeenCalledWith(storeId, 'posts', 'record_publish_confirmation', expect.objectContaining({ provider: 'google_business', providerUrl: 'https://business.google.com/posts/example', revision: 2, revisionFingerprint: 'a'.repeat(64) }), '66666666-6666-4666-8666-666666666666'))
+  expect(screen.queryByRole('button', { name: '公開確認を記録' })).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('画像URL')).not.toBeInTheDocument()
+  expect(api.list.mock.calls.every(([, resource]) => resource === 'posts')).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: '改訂を保存' }))
+  await waitFor(() => expect(api.mutate).toHaveBeenCalledWith(
+    storeId, 'posts', 'update', expect.objectContaining({ summary: '本日も営業しています。' }),
+    '66666666-6666-4666-8666-666666666666',
+  ))
 })
 
-test('順位とインサイトは手入力をDBへ保存できる', async () => {
+test('manual rankings can be saved and export uses no insights', async () => {
   renderPage(<PerformanceWorkspacePage />)
-  expect(await screen.findByRole('heading', { name: '順位・インサイト' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '検索順位' })).toBeVisible()
   await screen.findByLabelText('キーワード')
+  expect(api.list.mock.calls.every(([, resource]) => resource === 'rank_observations')).toBe(true)
+  expect(screen.queryByText('GBPインサイト')).not.toBeInTheDocument()
   fireEvent.change(screen.getByLabelText('キーワード'), { target: { value: '新宿 ランチ' } })
   fireEvent.change(screen.getByLabelText('順位（1〜100、圏外は空欄）'), { target: { value: '3' } })
   fireEvent.change(screen.getByLabelText('検索地点'), { target: { value: '新宿駅東口' } })
@@ -148,5 +137,29 @@ test('Analystは閲覧と出力だけで、編集・公開操作が無効にな�
   expect(await screen.findByText('閲覧専用')).toBeVisible()
   expect(screen.getByLabelText('本文（必須）')).toBeDisabled()
   expect(screen.getByRole('button', { name: '下書きを保存' })).toBeDisabled()
-  expect(screen.getByRole('button', { name: '公開確認を記録' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: '公開確認を記録' })).not.toBeInTheDocument()
+})
+
+test.each([
+  [<LazyGbpProfileWorkspacePage />, 'GBP profile', 'クチトル食堂'],
+  [<LazyReviewInboxWorkspacePage />, 'Review inbox', '待ち時間が長かった'],
+])('English workspace keeps protected source strings private while localizing the page', async (page, heading, text) => {
+  i18n.locale = 'en'
+  renderPage(page)
+  expect(await screen.findByRole('heading', { name: heading })).toBeVisible()
+  expect(screen.queryByDisplayValue(text)).not.toBeInTheDocument()
+  expect(screen.queryByText(text)).not.toBeInTheDocument()
+  expect(api.list.mock.calls.every(([, resource]) => resource === 'review_templates')).toBe(true)
+})
+
+test('review templates can still be authored while inbox and export are paused', async () => {
+  renderPage(<LazyReviewInboxWorkspacePage />)
+  expect(await screen.findByRole('heading', { name: '返信テンプレート' })).toBeVisible()
+  fireEvent.change(screen.getByLabelText('名前'), { target: { value: '定型文' } })
+  fireEvent.change(screen.getByLabelText('本文'), { target: { value: 'ありがとうございます。' } })
+  fireEvent.click(screen.getByRole('button', { name: 'テンプレートを追加' }))
+  await waitFor(() => expect(api.mutate).toHaveBeenCalledWith(
+    storeId, 'review_templates', 'create',
+    expect.objectContaining({ name: '定型文', body: 'ありがとうございます。' }), null,
+  ))
 })

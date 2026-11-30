@@ -16,7 +16,6 @@ const capabilities = {
 }
 
 test.beforeEach(async ({ page }) => {
-  let externalWritesEnabled = true
   await page.addInitScript(() => {
     window.localStorage.setItem('kuchitoru.locale', 'ja')
   })
@@ -31,41 +30,6 @@ test.beforeEach(async ({ page }) => {
     await route.fulfill({
       contentType: 'application/json',
       json: { success: true, data: capabilities },
-      status: 200,
-    })
-  })
-  await page.route(`**/functions/v1/meo-api/v1/stores/${STORE_ID}/review-replies/draft`, async (route) => {
-    expect(route.request().method()).toBe('POST')
-    expect(route.request().headers().authorization).toBe('Bearer e2e-owner-access-token')
-    await route.fulfill({
-      contentType: 'application/json',
-      json: {
-        success: true,
-        data: {
-          reply: '率直なご意見をありがとうございます。差し支えなければ、店舗へ詳しい状況をお知らせください。',
-          source: 'template',
-          requiresReview: true,
-        },
-      },
-      status: 200,
-    })
-  })
-  await page.route(`**/functions/v1/meo-api/v1/stores/${STORE_ID}/external-writes`, async (route) => {
-    const request = route.request()
-    if (request.method() === 'PATCH') {
-      expect(request.headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/u)
-      const body = request.postDataJSON() as { enabled: boolean }
-      expect(body).toEqual({ enabled: false })
-      externalWritesEnabled = body.enabled
-    } else {
-      expect(request.method()).toBe('GET')
-    }
-    await route.fulfill({
-      contentType: 'application/json',
-      json: {
-        success: true,
-        data: { enabled: externalWritesEnabled, canManage: true, canExecute: true },
-      },
       status: 200,
     })
   })
@@ -114,58 +78,27 @@ test.beforeEach(async ({ page }) => {
   })
 })
 
-test('weekly MEO features are understandable and usable on desktop', async ({ page }) => {
+test('GBP pages stay paused with available rollouts and cannot initiate GBP requests', async ({ page }) => {
+  const requested: string[] = []
+  page.on('request', (request) => {
+    if (/\/meo-api\/.*\/(reviews|review-replies|insights|health|instagram|external-writes)(?:[/?]|$)/.test(request.url())) {
+      requested.push(request.url())
+    }
+  })
   await page.setViewportSize({ width: 1159, height: 863 })
   await page.goto(`${dashboard}/meo/review-reply`)
-
   for (const name of ['口コミ返信', '順位チェック', 'Googleマップ分析', 'プロフィール診断', 'Instagram投稿の再利用']) {
     await expect(page.getByRole('link').filter({ hasText: name })).toBeVisible()
   }
-
-  await page.getByLabel('お客様の口コミ').fill('待ち時間が長く、困りました。')
-  await page.getByLabel('星の数').selectOption('2')
-  await page.getByRole('button', { name: '返信案を作る' }).click()
-
-  await expect(page.getByRole('heading', { name: '返信案ができました' })).toBeVisible()
-  await expect(page.getByLabel('投稿前に、必ず内容を確認してください')).toHaveValue(/率直なご意見/)
-  await expect(page.getByRole('button', { name: 'Googleへの返信準備をする' })).toBeDisabled()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1159)
-})
-
-test('disabled external writes do not block copying a review reply draft', async ({ page }) => {
-  const settingRoute = `**/functions/v1/meo-api/v1/stores/${STORE_ID}/external-writes`
-  await page.unroute(settingRoute)
-  await page.route(settingRoute, async (route) => {
-    await route.fulfill({
-      contentType: 'application/json',
-      json: {
-        success: true,
-        data: { enabled: false, canManage: true, canExecute: true },
-      },
-      status: 200,
-    })
-  })
-  await page.goto(`${dashboard}/meo/review-reply`)
-
-  await page.getByLabel('お客様の口コミ').fill('待ち時間が長く、困りました。')
-  await page.getByRole('button', { name: '返信案を作る' }).click()
-
-  await expect(page.getByRole('button', { name: '返信案をコピー' })).toBeEnabled()
-  await expect(page.getByText('外部書き込みは無効です。')).toBeVisible()
-  await expect(page.getByLabel('この内容をGoogleに投稿してよいことを確認しました')).toBeDisabled()
-  await expect(page.getByRole('button', { name: 'Googleへの返信準備をする' })).toBeDisabled()
-})
-
-test('store administrators can change the external write setting', async ({ page }) => {
+  for (const path of ['insights', 'health']) {
+    await page.goto(`${dashboard}/meo/${path}`)
+    await expect(page.getByText('この機能は現在利用できません。')).toBeVisible()
+  }
   await page.goto(`${dashboard}/connections`)
-
-  const externalWrites = page.getByRole('switch', { name: 'Googleへの返信と投稿を許可' })
-  await expect(externalWrites).toBeChecked()
-  await expect(externalWrites).toBeEnabled()
-  await externalWrites.click()
-
-  await expect(externalWrites).not.toBeChecked()
-  await expect(page.getByText('外部サービスへの書き込みを無効にしました。')).toBeVisible()
+  await expect(page.getByText('ビジネスプロフィール機能は現在停止しています。')).toBeVisible()
+  await expect(page.getByRole('switch', { name: 'Googleへの返信と投稿を許可' })).toHaveCount(0)
+  expect(requested).toEqual([])
 })
 
 test('Zero MEO workspace keeps every page-level start line aligned on desktop', async ({ page }) => {
@@ -174,7 +107,7 @@ test('Zero MEO workspace keeps every page-level start line aligned on desktop', 
     { path: 'profile', heading: 'GBP店舗情報' },
     { path: 'reviews', heading: '口コミ受信箱' },
     { path: 'posts', heading: 'GBP投稿' },
-    { path: 'performance', heading: '順位・インサイト' },
+    { path: 'performance', heading: '検索順位' },
     { path: 'aio', heading: 'AIO・サイテーション' },
     { path: 'multistore', heading: '多店舗・権限' },
   ] as const
@@ -193,26 +126,15 @@ test('Zero MEO workspace keeps every page-level start line aligned on desktop', 
   }
 })
 
-test('Zero MEO profile saves locally and the mobile workspace does not overflow', async ({ page }) => {
-  await page.setViewportSize({ width: 1159, height: 863 })
-  await page.goto(`${workspace}/profile`)
-  const businessName = page.getByLabel('店舗名（必須）')
-  await expect(businessName).toHaveValue('みどりカフェ')
-  await businessName.fill('みどりカフェ Zero')
-  await page.getByRole('button', { name: '変更を保存' }).click()
-  await expect(page.getByText('Zeroの店舗情報と新しいスナップショットを保存しました。')).toBeVisible()
-
+test('workspace profile and reviews fit mobile without rendering protected content', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 })
-  await page.goto(`${workspace}/reviews`)
-  await expect(page.getByRole('heading', { name: '口コミ受信箱', exact: true })).toBeVisible()
-  await expect(page.getByText('落ち着いて過ごせました。')).toBeVisible()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
-
-  const startLines = await page.locator('.meo-workspace-page > [data-meo-workspace-align="start"]').evaluateAll((elements) => (
-    elements.map((element) => Math.round(element.getBoundingClientRect().left))
-  ))
-  expect(startLines.length).toBeGreaterThanOrEqual(2)
-  expect(new Set(startLines).size).toBe(1)
+  for (const path of ['profile', 'reviews']) {
+    await page.goto(`${workspace}/${path}`)
+    await expect(page.getByRole('heading', { name: path === 'profile' ? 'GBP店舗情報' : '口コミ受信箱' })).toBeVisible()
+    await expect(page.getByLabel('店舗名（必須）')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'GPT用JSON' })).toHaveCount(0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  }
 })
 
 test('review reply flow fits a narrow mobile viewport', async ({ page }) => {
@@ -222,7 +144,7 @@ test('review reply flow fits a narrow mobile viewport', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
 })
 
-test('rank and Google insights histories stay readable on desktop and mobile', async ({ page }) => {
+test('rank history stays available while GBP insight history stays hidden', async ({ page }) => {
   await page.setViewportSize({ width: 1159, height: 863 })
   await page.goto(`${dashboard}/meo/rank`)
   await expect(page.getByRole('heading', { name: '過去30日の順位' })).toBeVisible()
@@ -232,7 +154,41 @@ test('rank and Google insights histories stay readable on desktop and mobile', a
 
   await page.setViewportSize({ width: 320, height: 720 })
   await page.goto(`${dashboard}/meo/insights`)
-  await expect(page.getByRole('heading', { name: '保存した数字' })).toBeVisible()
-  await expect(page.getByText('120回')).toBeVisible()
+  await expect(page.getByText('この機能は現在利用できません。')).toBeVisible()
+  await expect(page.getByText('120回')).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
+
+test('rating-only reply drafts remain copyable even while Google writes are disabled', async ({ page }) => {
+  await page.route(`**/functions/v1/meo-api/v1/stores/${STORE_ID}/review-replies/draft`, async (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({ generationMode: 'template', reviewComment: '' })
+    await route.fulfill({ json: { success: true, data: { reply: 'ご意見ありがとうございます。', source: 'template', requiresReview: true } } })
+  })
+  await page.goto(`${dashboard}/meo/review-reply`)
+  await expect(page.getByLabel('お客様の口コミ')).toHaveCount(0)
+  await page.getByLabel('星の数').selectOption('2')
+  await page.getByRole('button', { name: '返信案を作る' }).click()
+  await expect(page.getByRole('button', { name: '返信案をコピー' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Googleへの返信準備をする' })).toHaveCount(0)
+})
+
+test('owner can disconnect a legacy Google connection without enabling GBP', async ({ page }) => {
+  let connected = true
+  await page.route(`**/functions/v1/meo-api/v1/stores/${STORE_ID}/connections`, async (route) => {
+    const data = connected ? [{ provider: 'google_business', status: 'active' }] : []
+    await route.fulfill({ json: { success: true, data } })
+  })
+  await page.route(`**/functions/v1/meo-api/v1/stores/${STORE_ID}/connections/google_business`, async (route) => {
+    expect(route.request().method()).toBe('DELETE')
+    expect(route.request().headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/u)
+    connected = false
+    await route.fulfill({ json: { success: true, data: { disconnected: true } } })
+  })
+  await page.goto(`${dashboard}/connections`)
+  page.once('dialog', (dialog) => void dialog.accept())
+  const disconnect = page.getByRole('button', { name: 'Googleビジネスプロフィールの接続を解除' })
+  await expect(disconnect).toBeVisible()
+  await disconnect.click()
+  await expect(disconnect).toHaveCount(0)
+  await expect(page.getByRole('switch')).toHaveCount(0)
 })

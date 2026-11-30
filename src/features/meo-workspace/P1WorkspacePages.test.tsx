@@ -158,12 +158,14 @@ test('AIOの掲載先は手動保存し、外部連携成功を装わない', as
   expect(screen.queryByText(/Bingに送信しました/)).not.toBeInTheDocument()
 })
 
-test('AnalystはJSON-LDを出力できるが保存できない', async () => {
+test('saved profile data is unavailable for JSON-LD or GPT distribution', async () => {
   api.snapshot.mockResolvedValue(snapshot('analyst'))
   renderPage(<AioWorkspacePage />, 'aio')
   fireEvent.click(await screen.findByRole('tab', { name: /JSON-LD/ }))
-  expect(screen.getByRole('button', { name: 'JSON-LDを保存' })).toBeDisabled()
-  expect(screen.getByRole('button', { name: 'JSON-LD出力' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'JSON-LDを保存' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'JSON-LD出力' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('tab', { name: '外部GPT連携' }))
+  expect(screen.getByRole('button', { name: 'GPT入力JSONを出力' })).toBeDisabled()
 })
 
 test('English locale exposes localized workspace headings and tabs without changing source content', async () => {
@@ -188,13 +190,13 @@ test('English AIO locale keeps Japanese business and source strings intact', asy
   renderPage(<AioWorkspacePage />, 'aio')
   expect(await screen.findByRole('heading', { name: 'AIO & citations' })).toBeVisible()
   expect(screen.getByRole('tab', { name: 'NAP diagnosis' })).toBeVisible()
-  expect(screen.getByDisplayValue('クチトル食堂')).toBeVisible()
+  expect(screen.queryByDisplayValue('クチトル食堂')).not.toBeInTheDocument()
   expect(screen.getByRole('heading', { name: 'Canonical store NAP' })).toBeVisible()
   expect(screen.getByText('Overall readiness score')).toBeVisible()
   expect(screen.queryByText('店舗の基準NAP')).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('tab', { name: /Citation ledger/ }))
   expect(await screen.findByRole('heading', { name: 'Manually record listing' })).toBeVisible()
-  expect(screen.getByDisplayValue('クチトル食堂')).toBeVisible()
+  expect(screen.queryByDisplayValue('クチトル食堂')).not.toBeInTheDocument()
   expect(screen.getAllByText('Apple Business Connect').length).toBeGreaterThan(0)
   expect(screen.queryByText('掲載先を手動記録')).not.toBeInTheDocument()
 })

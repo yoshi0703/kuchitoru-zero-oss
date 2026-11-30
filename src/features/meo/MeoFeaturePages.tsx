@@ -64,33 +64,12 @@ function useExecutionMode(featureKey: MeoFeatureKey) {
 
 function ManualFirstNotice({
   featureKey,
-  writeAction = false,
 }: {
   featureKey: MeoFeatureKey;
-  writeAction?: boolean;
 }) {
   const { locale } = useI18n();
   const t = (ja: string, en: string) => (locale === "ja" ? ja : en);
   const executionMode = useExecutionMode(featureKey);
-  if (writeAction) {
-    const modeNotice =
-      executionMode === "owner_provider"
-        ? t(
-            "文章生成には店舗管理者の外部AI接続を使います。",
-            "Text generation uses the external AI provider connected by the store owner.",
-          )
-        : "";
-    return (
-      <Notice tone="info">
-        {modeNotice}
-        {modeNotice ? " " : ""}
-        {t(
-          "Googleへは確認後に送信します。",
-          "Nothing is sent to Google until you review it.",
-        )}
-      </Notice>
-    );
-  }
   if (executionMode === "owner_provider")
     return (
       <Notice tone="info">
@@ -292,7 +271,7 @@ export function ReviewReplyPage() {
   const { locale } = useI18n();
   const t = (ja: string, en: string) => (locale === "ja" ? ja : en);
   const storeId = useActiveStoreId();
-  const executionMode = useExecutionMode("review_reply");
+  const googleReviewsEnabled = false;
   const storeQuery = useQuery({
     queryKey: ["owner-store", storeId],
     queryFn: () => getOwnerStore(storeId),
@@ -313,22 +292,18 @@ export function ReviewReplyPage() {
   const reviewsQuery = useQuery({
     queryKey: ["meo-google-reviews", storeId],
     queryFn: () => getGoogleReviews(storeId),
-    enabled: loadGoogleReviews,
+    enabled: googleReviewsEnabled && loadGoogleReviews,
     retry: false,
   });
   const draftMutation = useMutation({
     mutationFn: () =>
       createReviewReplyDraft(storeId, {
         rating,
-        reviewComment: review,
-        ...(selectedReview?.reviewerName
-          ? { reviewerName: selectedReview.reviewerName }
-          : {}),
+        reviewComment: "",
         ...(storeQuery.data?.name ? { storeName: storeQuery.data.name } : {}),
         tone,
         locale,
-        generationMode:
-          executionMode === "owner_provider" ? "owner_provider" : "template",
+        generationMode: "template",
       }),
     onSuccess: (draft) => updateReply(draft.reply),
   });
@@ -341,7 +316,11 @@ export function ReviewReplyPage() {
   return (
     <div className="owner-page meo-feature-page">
       <PageTitle title={t("口コミ返信", "Review replies")} showTitle />
-      <ManualFirstNotice featureKey="review_reply" writeAction />
+      <Notice tone="info">{t(
+        "星の数と文章の雰囲気から返信の定型文を作成します。",
+        "Create a reply template using a rating and tone.",
+      )}</Notice>
+      {googleReviewsEnabled ? (
       <Panel>
         <h2>{t("Googleの口コミから選ぶ", "Choose a Google review")}</h2>
         <p className="field-help">
@@ -416,8 +395,10 @@ export function ReviewReplyPage() {
           </div>
         ) : null}
       </Panel>
+      ) : null}
       <Panel>
         <form className="form-stack meo-primary-form" onSubmit={submit}>
+          {googleReviewsEnabled ? (
           <label>
             {t("お客様の口コミ", "Customer review")}
             <textarea
@@ -434,6 +415,7 @@ export function ReviewReplyPage() {
               )}
             />
           </label>
+          ) : null}
           <div className="meo-form-grid">
             <label>
               {t("星の数", "Rating")}
@@ -495,7 +477,7 @@ export function ReviewReplyPage() {
             value={reply}
             label={t("返信案をコピー", "Copy reply draft")}
           />
-          <PublishGate
+          {googleReviewsEnabled ? <PublishGate
             previewReady={reply.trim() !== ""}
             approvalKey={JSON.stringify([
               storeId,
@@ -517,7 +499,7 @@ export function ReviewReplyPage() {
                     }),
                 }
               : {})}
-          />
+          /> : null}
         </Panel>
       ) : null}
     </div>
@@ -2024,6 +2006,7 @@ export function InstagramToGbpPage() {
   const { locale } = useI18n();
   const t = (ja: string, en: string) => (locale === "ja" ? ja : en);
   const storeId = useActiveStoreId();
+  const googlePublishingEnabled = false;
   const [caption, setCaption] = useState("");
   const [post, setPost] = useState("");
   const [postRevision, setPostRevision] = useState(0);
@@ -2061,7 +2044,7 @@ export function InstagramToGbpPage() {
         title={t("Instagram投稿の再利用", "Reuse Instagram posts")}
         showTitle
       />
-      <ManualFirstNotice featureKey="instagram_to_gbp" writeAction />
+      <Notice tone="info">{t("投稿文を整えてコピーできます。", "Prepare and copy your post text.")}</Notice>
       <Panel>
         <h2>{t("Instagramから投稿を選ぶ", "Choose an Instagram post")}</h2>
         <p className="field-help">
@@ -2195,7 +2178,7 @@ export function InstagramToGbpPage() {
             value={post}
             label={t("投稿文をコピー", "Copy post text")}
           />
-          <PublishGate
+          {googlePublishingEnabled ? <PublishGate
             previewReady={post.trim() !== ""}
             approvalKey={JSON.stringify([
               storeId,
@@ -2213,7 +2196,7 @@ export function InstagramToGbpPage() {
                 confirmed: true,
               })
             }
-          />
+          /> : null}
         </Panel>
       ) : null}
     </div>

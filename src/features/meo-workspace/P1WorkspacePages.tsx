@@ -21,7 +21,6 @@ import {
   exportStoreCsv,
   parseStoreCsv,
   planBulkChange,
-  rankStores,
   type BulkPlan,
   type Role,
   type StoreCsvRow,
@@ -30,13 +29,13 @@ import {
 import {
   buildLocalBusinessJsonLd,
   canonicalizeNap,
-  createGptAnalysisEnvelope,
   diagnoseAioReadiness,
+  createGptAnalysisEnvelope,
   exportGptAnalysisEnvelope,
   importGptAnalysisEnvelope,
   reconcileGptSuggestions,
-  type CitationSource,
   type GptSuggestion,
+  type CitationSource,
   type ListingCitation,
 } from './domain/aio'
 import {
@@ -48,7 +47,6 @@ import {
 type JsonObject = Record<string, unknown>
 
 const text = (value: unknown, fallback = '') => typeof value === 'string' ? value : fallback
-const number = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null
 const object = (value: unknown): JsonObject => value !== null && !Array.isArray(value) && typeof value === 'object' ? value as JsonObject : {}
 const array = (value: unknown): unknown[] => Array.isArray(value) ? value : []
 const idOf = (row: JsonObject) => text(row.id ?? row.user_id ?? row.userId)
@@ -83,15 +81,7 @@ function mutationNotice(result: MeoWorkspaceMutationResult<unknown> | undefined,
   return <Notice tone="success">{result.approvalRequired ? (locale === 'ja' ? '変更申請を保存しました。OwnerまたはAdminの承認後に反映されます。' : 'Change request saved. It will take effect after an Owner or Admin approves it.') : message}</Notice>
 }
 
-type MultiStoreTab = 'stores' | 'groups' | 'members' | 'approvals' | 'ranking' | 'audit'
-
-type RankedStoreRow = {
-  storeId: string
-  name: string
-  value: number | null
-  rank: number | null
-  error: boolean
-}
+type MultiStoreTab = 'stores' | 'groups' | 'members' | 'approvals' | 'audit'
 
 function storesForDomain(
   stores: readonly OwnerStoreListRecord[],
@@ -171,7 +161,6 @@ function MultiStoreContent({
   const [csvResult, setCsvResult] = useState<ReturnType<typeof parseStoreCsv> | null>(null)
   const [csvPlan, setCsvPlan] = useState<BulkPlan | null>(null)
   const [reviewNote, setReviewNote] = useState('')
-  const [rankingMetric, setRankingMetric] = useState('views')
   const [invitation, setInvitation] = useState<{ token: string; expiresAt: string } | null>(null)
 
   const stores = useQuery({ queryKey: ['owner-stores'], queryFn: getOwnerStores, retry: false })
@@ -184,25 +173,6 @@ function MultiStoreContent({
     enabled: tab === 'audit',
     retry: false,
   })
-  const rankings = useQuery({
-    queryKey: ['meo-workspace', 'cross-store-ranking', stores.data?.map(({ id }) => id), rankingMetric],
-    enabled: tab === 'ranking' && Boolean(stores.data?.length),
-    retry: false,
-    queryFn: async (): Promise<RankedStoreRow[]> => {
-      const storeRows = stores.data ?? []
-      const settled = await Promise.allSettled(storeRows.map(async (store) => {
-        const page = await listMeoWorkspaceResource<JsonObject>(store.id, 'insights', { limit: 1 })
-        const metricValue = number(object(page.items[0]?.metrics)[rankingMetric])
-        return { storeId: store.id, name: store.name, value: metricValue, error: false }
-      }))
-      const inputs = settled.map((result, index) => result.status === 'fulfilled'
-        ? result.value
-        : { storeId: storeRows[index]?.id ?? `error-${index}`, name: storeRows[index]?.name ?? copy(locale, '取得失敗', 'Retrieval failed'), value: null, error: true })
-      const ranked = new Map(rankStores(inputs.map(({ storeId: id, value }) => ({ storeId: id, value }))).map((item) => [item.storeId, item.rank]))
-      return inputs.map((item) => ({ ...item, rank: ranked.get(item.storeId) ?? null })).sort((left, right) => (left.rank ?? Number.POSITIVE_INFINITY) - (right.rank ?? Number.POSITIVE_INFINITY) || left.name.localeCompare(right.name, locale === 'ja' ? 'ja' : 'en'))
-    },
-  })
-
   const invalidate = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['meo-workspace', storeId] }),
@@ -295,7 +265,7 @@ function MultiStoreContent({
         { value: 'groups', label: locale === 'ja' ? '組織・グループ' : 'Organization & groups', ...(groups.data ? { count: groups.data.items.length } : {}) },
         { value: 'members', label: locale === 'ja' ? '権限' : 'Permissions', ...(members.data ? { count: members.data.items.length } : {}) },
         { value: 'approvals', label: locale === 'ja' ? '申請・承認' : 'Requests & approvals', ...(changes.data ? { count: changes.data.items.filter((row) => text(row.status) === 'pending').length } : {}) },
-        { value: 'ranking', label: locale === 'ja' ? '店舗横断ランキング' : 'Cross-store ranking' }, { value: 'audit', label: locale === 'ja' ? '監査' : 'Audit' },
+        { value: 'audit', label: locale === 'ja' ? '監査' : 'Audit' },
       ]} />
       {approvalRequired ? <Notice tone="warning">{copy(locale, 'この店舗では二者承認が有効です。Editorの変更は直接反映されません。', 'Two-person approval is enabled for this store. Editor changes are not applied directly.')}</Notice> : null}
       {tab === 'stores' ? <>
@@ -362,14 +332,6 @@ function MultiStoreContent({
         ]} emptyState={<MeoWorkspaceEmptyState title={copy(locale, '変更申請はありません', 'No change requests')} />} /> : null}
         {reviewChange.isError ? <Notice tone="error">{errorMessage(reviewChange.error, locale)}</Notice> : null}{mutationNotice(reviewChange.data, copy(locale, '申請を処理しました。', 'Request processed.'), locale)}
       </MeoWorkspaceSection> : null}
-      {tab === 'ranking' ? <MeoWorkspaceSection title={copy(locale, '店舗横断ランキング', 'Cross-store ranking')} description={copy(locale, '各店舗に保存された直近のGBPインサイトを比較します。未取得データは0にせず「データなし」と表示します。', 'Compare the latest stored GBP insights across stores. Missing data is shown as unavailable rather than zero.')} surface="outlined">
-        <label>{copy(locale, '比較指標', 'Metric')}<select value={rankingMetric} onChange={(event) => setRankingMetric(event.target.value)}><option value="views">{copy(locale, '閲覧', 'Views')}</option><option value="searches">{copy(locale, '検索', 'Searches')}</option><option value="websiteClicks">{copy(locale, 'Webサイトクリック', 'Website clicks')}</option><option value="calls">{copy(locale, '通話', 'Calls')}</option><option value="directionRequests">{copy(locale, 'ルート検索', 'Direction requests')}</option></select></label>
-        {rankings.isPending ? <MeoWorkspaceLoadingState title={copy(locale, '店舗横断データを集計しています', 'Aggregating cross-store data')} /> : null}
-        {rankings.isError ? <MeoWorkspaceErrorState title={copy(locale, '店舗横断ランキングを作成できませんでした', 'Could not create the cross-store ranking')} description={errorMessage(rankings.error, locale)} onRetry={() => void rankings.refetch()} /> : null}
-        {rankings.data ? <MeoWorkspaceDataTable label={copy(locale, '店舗横断ランキング', 'Cross-store ranking')} rows={rankings.data} getRowKey={(row) => row.storeId} columns={[
-          { id: 'rank', header: copy(locale, '順位', 'Rank'), cell: (row) => row.rank ? locale === 'ja' ? `${row.rank}位` : `#${row.rank}` : '—' }, { id: 'store', header: copy(locale, '店舗', 'Store'), cell: (row) => row.name }, { id: 'value', header: copy(locale, '値', 'Value'), cell: (row) => row.value ?? copy(locale, 'データなし', 'No data') }, { id: 'state', header: copy(locale, '取得状態', 'Retrieval status'), cell: (row) => <MeoWorkspaceStatus label={row.error ? copy(locale, '取得失敗', 'Retrieval failed') : row.value === null ? copy(locale, '未入力', 'Not entered') : copy(locale, '取得済み', 'Retrieved')} tone={row.error ? 'error' : row.value === null ? 'neutral' : 'success'} /> },
-        ]} emptyState={<MeoWorkspaceEmptyState title={copy(locale, '比較できる店舗がありません', 'No stores to compare')} />} /> : null}
-      </MeoWorkspaceSection> : null}
       {tab === 'audit' ? <MeoWorkspaceSection title={copy(locale, '監査ログ', 'Audit log')} description={copy(locale, '組織・店舗に対する変更と承認のサーバー記録です。', 'Server records of organization and store changes and approvals.')} surface="outlined">
         {audit.isPending ? <MeoWorkspaceLoadingState title={copy(locale, '監査ログを読み込んでいます', 'Loading the audit log')} /> : null}
         {audit.isError ? <MeoWorkspaceErrorState title={copy(locale, '監査ログを読み込めませんでした', 'Could not load the audit log')} description={copy(locale, '監査resourceが未公開の場合は変更申請履歴で確認してください。', 'If the audit resource is unavailable, check the change-request history.')} onRetry={() => void audit.refetch()} /> : null}
@@ -384,7 +346,7 @@ function MultiStoreContent({
 export function MultiStoreWorkspacePage() {
   const { locale } = useI18n()
   return (
-    <MeoWorkspacePageFrame title={locale === 'ja' ? '多店舗・権限' : 'Multi-store & permissions'} description={locale === 'ja' ? '店舗グループ、CSV、一括変更、権限、承認、店舗横断比較を管理します。' : 'Manage store groups, CSV, bulk changes, permissions, approvals, and cross-store comparisons.'}>
+    <MeoWorkspacePageFrame title={locale === 'ja' ? '多店舗・権限' : 'Multi-store & permissions'} description={locale === 'ja' ? '店舗グループ、CSV、一括変更、権限、承認を管理します。' : 'Manage store groups, CSV, bulk changes, permissions, and approvals.'}>
       {({ storeId, authorization, query, role }) => (
         <MultiStoreContent
           storeId={storeId}
@@ -418,7 +380,6 @@ type CitationDraft = {
 }
 
 const sourceOptions: ReadonlyArray<{ value: CitationSource; label: string; labelEn: string; sourceType: 'map' | 'directory' | 'other' }> = [
-  { value: 'google-business-profile', label: 'Google Business Profile', labelEn: 'Google Business Profile', sourceType: 'map' },
   { value: 'apple-business-connect', label: 'Apple Business Connect', labelEn: 'Apple Business Connect', sourceType: 'map' },
   { value: 'yahoo-line-place', label: 'Yahoo!プレイス / LINE PLACE', labelEn: 'Yahoo! JAPAN / LINE PLACE', sourceType: 'directory' },
   { value: 'bing-places', label: 'Bing Places', labelEn: 'Bing Places', sourceType: 'map' },
@@ -435,7 +396,7 @@ const emptyCitation = (): CitationDraft => ({
 
 function sourceFromLabel(label: string): CitationSource {
   const lower = label.toLowerCase()
-  if (lower.includes('google')) return 'google-business-profile'
+  if (/(?:\bgbp\b|google[-_\s]*(?:business|my[-_\s]+business|maps?|ビジネスプロフィール)|グーグル(?:ビジネスプロフィール|マップ))/i.test(label)) return 'google-business-profile'
   if (lower.includes('apple')) return 'apple-business-connect'
   if (lower.includes('yahoo') || lower.includes('line')) return 'yahoo-line-place'
   if (lower.includes('bing')) return 'bing-places'
@@ -475,28 +436,15 @@ function citationStatus(base: NapDraft, draft: CitationDraft): 'consistent' | 'i
     : 'inconsistent'
 }
 
-function profileNap(profile: JsonObject): NapDraft {
-  const phones = object(profile.phoneNumbers ?? profile.phone_numbers)
-  const addressObject = object(profile.address)
-  const addressLines = array(addressObject.addressLines ?? addressObject.address_lines).map(String).join(' ')
-  const address = [text(addressObject.postalCode ?? addressObject.postal_code), text(addressObject.administrativeArea ?? addressObject.administrative_area), text(addressObject.locality), addressLines].filter(Boolean).join(' ')
-  return {
-    name: text(profile.businessName ?? profile.business_name ?? profile.name),
-    address: address || text(profile.address),
-    phone: text(phones.primaryPhone ?? phones.primary_phone ?? profile.phone),
-    url: text(profile.websiteUri ?? profile.website_uri ?? profile.website_url),
-  }
-}
-
-function AioContent({ storeId, role, profile }: { storeId: string; role: Role; profile: JsonObject }) {
+function AioContent({ storeId, role }: { storeId: string; role: Role }) {
   const { locale } = useI18n()
   const queryClient = useQueryClient()
   const [tab, setTab] = useState<AioTab>('diagnosis')
-  const [base, setBase] = useState<NapDraft>(() => profileNap(profile))
+  const [base, setBase] = useState<NapDraft>({ name: '', address: '', phone: '', url: '' })
   const [draft, setDraft] = useState<CitationDraft>(emptyCitation)
   const [jsonLdDraft, setJsonLdDraft] = useState({
-    type: 'LocalBusiness', description: text(profile.description), image: '', priceRange: '',
-    streetAddress: profileNap(profile).address, locality: '', region: '', postalCode: '', sameAs: '',
+    type: 'LocalBusiness', description: '', image: '', priceRange: '',
+    streetAddress: '', locality: '', region: '', postalCode: '', sameAs: '',
   })
   const [gptImportMessage, setGptImportMessage] = useState('')
   const [gptImportError, setGptImportError] = useState('')
@@ -509,12 +457,13 @@ function AioContent({ storeId, role, profile }: { storeId: string; role: Role; p
     queryFn: ({ signal }) => listMeoWorkspaceResource<JsonObject>(storeId, 'aio_citations', { limit: 100, signal }),
     retry: false,
   })
-  const jsonLdHistory = useQuery({
-    queryKey: ['meo-workspace', storeId, 'jsonld'],
-    queryFn: ({ signal }) => listMeoWorkspaceResource<JsonObject>(storeId, 'jsonld', { limit: 50, signal }),
-    retry: false,
-  })
-  const mappedCitations = useMemo(() => (citations.data?.items ?? []).map((row) => citationFromRow(row, locale)), [citations.data?.items, locale])
+  const visibleCitations = useMemo(() => (citations.data?.items ?? []).filter((row) => {
+    const label = text(row.source_name ?? row.sourceName ?? row.directory)
+    const url = text(row.url ?? row.listing_url ?? row.listingUrl)
+    return sourceFromLabel(label) !== 'google-business-profile'
+      && !/^https?:\/\/(?:(?:business\.google\.com|g\.page|maps\.app\.goo\.gl|maps\.google\.[^/?#]+)(?:[/?#]|$)|(?:www\.)?google\.[^/?#]+\/maps(?:[/?#]|$))/i.test(url)
+  }), [citations.data?.items])
+  const mappedCitations = useMemo(() => visibleCitations.map((row) => citationFromRow(row, locale)), [visibleCitations, locale])
   const canonical = useMemo(() => canonicalizeNap(base), [base])
   const diagnostics = useMemo(() => diagnoseAioReadiness(canonical, mappedCitations, new Date(), locale), [canonical, locale, mappedCitations])
   const jsonLdPreview = useMemo(() => buildLocalBusinessJsonLd({
@@ -528,7 +477,6 @@ function AioContent({ storeId, role, profile }: { storeId: string; role: Role; p
   const invalidate = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['meo-workspace', storeId, 'aio_citations'] }),
-      queryClient.invalidateQueries({ queryKey: ['meo-workspace', storeId, 'jsonld'] }),
       queryClient.invalidateQueries({ queryKey: ['meo-workspace', storeId] }),
     ])
   }
@@ -554,27 +502,9 @@ function AioContent({ storeId, role, profile }: { storeId: string; role: Role; p
     mutationFn: (citationId: string) => mutateMeoWorkspaceResource(storeId, 'aio_citations', 'delete', {}, citationId),
     onSuccess: async () => { setDeleteConfirmedId(''); await invalidate() },
   })
-  const saveJsonLd = useMutation({
-    mutationFn: () => mutateMeoWorkspaceResource(storeId, 'jsonld', 'save', {
-      type: jsonLdDraft.type,
-      name: base.name.trim(),
-      url: base.url.trim() || null,
-      image: jsonLdDraft.image.trim() || null,
-      telephone: base.phone.trim() || null,
-      priceRange: jsonLdDraft.priceRange.trim() || null,
-      address: {
-        streetAddress: jsonLdDraft.streetAddress.trim() || null,
-        addressLocality: jsonLdDraft.locality.trim() || null,
-        addressRegion: jsonLdDraft.region.trim() || null,
-        postalCode: jsonLdDraft.postalCode.trim() || null,
-        addressCountry: 'JP',
-      },
-      sameAs: jsonLdDraft.sameAs.split(/[\n,]/).map((value) => value.trim()).filter(Boolean),
-    }),
-    onSuccess: invalidate,
-  })
+
   const exportGpt = () => {
-    const envelope = createGptAnalysisEnvelope({ exportedAt: nowIso(), canonicalNap: canonical, citations: mappedCitations })
+    const envelope = createGptAnalysisEnvelope({ exportedAt: nowIso(), canonicalNap: canonical, citations: [] })
     downloadText(exportGptAnalysisEnvelope(envelope), `kuchitoru-zero-aio-gpt-${today()}.json`)
   }
   const importGpt = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -615,8 +545,8 @@ function AioContent({ storeId, role, profile }: { storeId: string; role: Role; p
   return (
     <>
       <MeoWorkspaceTabs value={tab} onValueChange={setTab} items={[
-        { value: 'diagnosis', label: locale === 'ja' ? 'NAP診断' : 'NAP diagnosis' }, { value: 'citations', label: locale === 'ja' ? 'サイテーション台帳' : 'Citation ledger', ...(citations.data ? { count: citations.data.items.length } : {}) },
-        { value: 'jsonld', label: 'JSON-LD', ...(jsonLdHistory.data ? { count: jsonLdHistory.data.items.length } : {}) }, { value: 'gpt', label: locale === 'ja' ? '外部GPT連携' : 'External GPT integration' },
+        { value: 'diagnosis', label: locale === 'ja' ? 'NAP診断' : 'NAP diagnosis' }, { value: 'citations', label: locale === 'ja' ? 'サイテーション台帳' : 'Citation ledger', ...(citations.data ? { count: visibleCitations.length } : {}) },
+        { value: 'jsonld', label: 'JSON-LD' }, { value: 'gpt', label: locale === 'ja' ? '外部GPT連携' : 'External GPT integration' },
       ]} />
       <Notice tone="info">{copy(locale, '手動診断です。自動クロール、順位保証、AI回答への掲載保証、エージェント実行は行いません。', 'This is a manual diagnostic. It does not crawl automatically, guarantee rankings or inclusion in AI answers, or run agents.')}</Notice>
       <MeoWorkspaceSection title={copy(locale, '店舗の基準NAP', 'Canonical store NAP')} description={copy(locale, '診断の比較元です。この画面での変更は診断中だけ保持され、GBPプロフィールを変更しません。', 'This is the diagnostic baseline. Changes here last only for this session and do not modify the GBP profile.')} surface="outlined">
@@ -656,7 +586,7 @@ function AioContent({ storeId, role, profile }: { storeId: string; role: Role; p
         </MeoWorkspaceSection>
         {citations.isPending ? <MeoWorkspaceLoadingState title={copy(locale, '台帳を読み込んでいます', 'Loading the ledger')} /> : null}
         {citations.isError ? <MeoWorkspaceErrorState title={copy(locale, 'サイテーション台帳を読み込めませんでした', 'Could not load the citation ledger')} description={errorMessage(citations.error, locale)} onRetry={() => void citations.refetch()} /> : null}
-        {citations.data ? <MeoWorkspaceDataTable label={copy(locale, 'サイテーション台帳', 'Citation ledger')} rows={citations.data.items} getRowKey={(row, index) => idOf(row) || String(index)} columns={[
+        {citations.data ? <MeoWorkspaceDataTable label={copy(locale, 'サイテーション台帳', 'Citation ledger')} rows={visibleCitations} getRowKey={(row, index) => idOf(row) || String(index)} columns={[
           { id: 'source', header: copy(locale, '掲載先', 'Listing source'), cell: (row) => text(row.source_name ?? row.sourceName) }, { id: 'status', header: copy(locale, '整合性', 'Consistency'), cell: (row) => <MeoWorkspaceStatus label={statusLabel(text(row.consistency_status), locale)} tone={text(row.consistency_status) === 'consistent' ? 'success' : text(row.consistency_status) === 'unchecked' ? 'neutral' : 'warning'} /> },
           { id: 'checked', header: copy(locale, '確認日', 'Observed at'), cell: (row) => formatDate(row.last_checked_at, locale) }, { id: 'url', header: 'URL', cell: (row) => text(row.url) ? <a href={text(row.url)} target="_blank" rel="noreferrer">{copy(locale, '開く', 'Open')}</a> : '—' },
           { id: 'action', header: copy(locale, '操作', 'Actions'), cell: (row) => <MeoWorkspaceActions><Button type="button" variant="secondary" onClick={() => editCitation(row)}>{copy(locale, '編集', 'Edit')}</Button>{deleteConfirmedId === idOf(row) ? <><Button type="button" variant="danger" disabled={!editable} busy={deleteCitation.isPending} onClick={() => deleteCitation.mutate(idOf(row))}>{copy(locale, '削除を確定', 'Confirm deletion')}</Button><Button type="button" variant="quiet" onClick={() => setDeleteConfirmedId('')}>{copy(locale, '取消', 'Cancel')}</Button></> : <Button type="button" variant="danger" disabled={!editable} onClick={() => setDeleteConfirmedId(idOf(row))}>{copy(locale, '削除', 'Delete')}</Button>}</MeoWorkspaceActions> },
@@ -664,7 +594,7 @@ function AioContent({ storeId, role, profile }: { storeId: string; role: Role; p
         {deleteCitation.isError ? <Notice tone="error">{errorMessage(deleteCitation.error, locale)}</Notice> : null}{mutationNotice(deleteCitation.data, copy(locale, '掲載記録を削除しました。', 'Listing record deleted.'), locale)}
       </> : null}
       {tab === 'jsonld' ? <>
-        <MeoWorkspaceSection title={copy(locale, 'LocalBusiness JSON-LD', 'LocalBusiness JSON-LD')} description={copy(locale, '構造化データを生成・保存・出力します。Webサイトへの自動設置は行いません。', 'Generate, save, and export structured data. It is not automatically installed on your website.')} surface="outlined">
+        <MeoWorkspaceSection title={copy(locale, 'LocalBusiness JSON-LD', 'LocalBusiness JSON-LD')} description={copy(locale, '入力した店舗情報の構造化データをプレビューして出力します。', 'Preview and export structured data from the store details entered in this session.')} surface="outlined">
           <MeoWorkspaceFormGrid columns={2}>
             <label>Schema type<select value={jsonLdDraft.type} onChange={(event) => setJsonLdDraft((current) => ({ ...current, type: event.target.value }))} disabled={!editable}><option value="LocalBusiness">LocalBusiness</option><option value="Restaurant">Restaurant</option><option value="Store">Store</option><option value="ProfessionalService">ProfessionalService</option><option value="HealthAndBeautyBusiness">HealthAndBeautyBusiness</option></select></label>
             <label>{copy(locale, '画像URL', 'Image URL')}<input type="url" value={jsonLdDraft.image} onChange={(event) => setJsonLdDraft((current) => ({ ...current, image: event.target.value }))} disabled={!editable} /></label>
@@ -677,15 +607,11 @@ function AioContent({ storeId, role, profile }: { storeId: string; role: Role; p
           <label>{copy(locale, '説明', 'Description')}<textarea value={jsonLdDraft.description} onChange={(event) => setJsonLdDraft((current) => ({ ...current, description: event.target.value }))} disabled={!editable} /></label>
           <label>{copy(locale, 'sameAs URL（カンマまたは改行区切り）', 'sameAs URLs (comma or newline separated)')}<textarea value={jsonLdDraft.sameAs} onChange={(event) => setJsonLdDraft((current) => ({ ...current, sameAs: event.target.value }))} disabled={!editable} /></label>
           <pre>{JSON.stringify(jsonLdPreview.jsonLd, null, 2)}</pre>
-          <MeoWorkspaceActions><Button type="button" busy={saveJsonLd.isPending} disabled={!editable || !base.name.trim()} onClick={() => saveJsonLd.mutate()}>{copy(locale, 'JSON-LDを保存', 'Save JSON-LD')}</Button><Button type="button" variant="secondary" disabled={!base.name.trim()} onClick={() => downloadText(JSON.stringify(jsonLdPreview.jsonLd, null, 2), `localbusiness-${today()}.jsonld`)}><Download aria-hidden="true" />{copy(locale, 'JSON-LD出力', 'Export JSON-LD')}</Button></MeoWorkspaceActions>
-          {saveJsonLd.isError ? <Notice tone="error">{errorMessage(saveJsonLd.error, locale)}</Notice> : null}{mutationNotice(saveJsonLd.data, copy(locale, 'JSON-LDスナップショットを保存しました。', 'JSON-LD snapshot saved.'), locale)}
+          <MeoWorkspaceActions><Button type="button" variant="secondary" disabled={!base.name.trim()} onClick={() => downloadText(JSON.stringify(jsonLdPreview.jsonLd, null, 2), `localbusiness-${today()}.jsonld`)}><Download aria-hidden="true" />{copy(locale, 'JSON-LD出力', 'Export JSON-LD')}</Button></MeoWorkspaceActions>
         </MeoWorkspaceSection>
-        {jsonLdHistory.data ? <MeoWorkspaceDataTable label={copy(locale, 'JSON-LD履歴', 'JSON-LD history')} rows={jsonLdHistory.data.items} getRowKey={(row, index) => idOf(row) || String(index)} columns={[
-          { id: 'date', header: copy(locale, '生成日', 'Generated at'), cell: (row) => formatDate(row.created_at, locale) }, { id: 'type', header: 'type', cell: (row) => text(row.schema_type) }, { id: 'status', header: copy(locale, '状態', 'Status'), cell: (row) => statusLabel(text(row.status), locale) }, { id: 'document', header: copy(locale, '内容', 'Content'), cell: (row) => <details><summary>{copy(locale, 'JSONを表示', 'Show JSON')}</summary><pre>{JSON.stringify(row.document ?? {}, null, 2)}</pre></details> },
-        ]} emptyState={<MeoWorkspaceEmptyState title={copy(locale, 'JSON-LD履歴はまだありません', 'No JSON-LD history yet')} />} /> : null}
       </> : null}
-      {tab === 'gpt' ? <MeoWorkspaceSection title={copy(locale, '任意の外部GPT連携', 'Optional external GPT integration')} description={copy(locale, '基準NAPと台帳をJSONで持ち出し、外部GPTの出力を検証します。Zeroの機能は外部GPTなしでも動きます。', 'Export canonical NAP and ledger data as JSON and validate external GPT output. Zero works without an external GPT.')} surface="outlined">
-        <MeoWorkspaceActions><Button type="button" variant="secondary" onClick={exportGpt}><FileJson aria-hidden="true" />{copy(locale, 'GPT入力JSONを出力', 'Export GPT input JSON')}</Button><label className="button button--secondary"><Upload aria-hidden="true" />{copy(locale, 'GPT出力JSONを検証', 'Validate GPT output JSON')}<input className="sr-only" type="file" accept="application/json,.json" onChange={(event) => void importGpt(event)} /></label></MeoWorkspaceActions>
+      {tab === 'gpt' ? <MeoWorkspaceSection title={copy(locale, '任意の外部GPT連携', 'Optional external GPT integration')} description={copy(locale, '入力した店舗情報をJSONで出力し、外部GPTの出力を検証します。', 'Export the store details entered in this session and validate GPT output.')} surface="outlined">
+        <MeoWorkspaceActions><Button type="button" variant="secondary" onClick={exportGpt} disabled={!base.name.trim()}><FileJson aria-hidden="true" />{copy(locale, 'GPT入力JSONを出力', 'Export GPT input JSON')}</Button><label className="button button--secondary"><Upload aria-hidden="true" />{copy(locale, 'GPT出力JSONを検証', 'Validate GPT output JSON')}<input className="sr-only" type="file" accept="application/json,.json" onChange={(event) => void importGpt(event)} /></label></MeoWorkspaceActions>
         <Notice tone="warning">{copy(locale, '外部GPTの提案は自動適用しません。引用・掲載を保証せず、利用者が根拠を確認します。', 'External GPT suggestions are never applied automatically. They do not guarantee citation or inclusion; you must verify the evidence.')}</Notice>
         {gptImportMessage ? <Notice tone="success">{gptImportMessage}</Notice> : null}{gptImportError ? <Notice tone="error">{gptImportError}</Notice> : null}
         <MeoWorkspaceDataTable label={copy(locale, '検証済みGPT提案', 'Validated GPT suggestions')} rows={gptSuggestions} getRowKey={(row) => row.id} columns={[
@@ -700,7 +626,7 @@ export function AioWorkspacePage() {
   const { locale } = useI18n()
   return (
     <MeoWorkspacePageFrame title={locale === 'ja' ? 'AIO・サイテーション' : 'AIO & citations'} description={locale === 'ja' ? 'NAP整合性、手動掲載台帳、LocalBusiness JSON-LDを管理します。' : 'Manage NAP consistency, a manual citation ledger, and LocalBusiness JSON-LD.'}>
-      {({ storeId, query, role }) => <AioContent storeId={storeId} role={role} profile={object(query.data?.profile)} />}
+      {({ storeId, role }) => <AioContent storeId={storeId} role={role} />}
     </MeoWorkspacePageFrame>
   )
 }

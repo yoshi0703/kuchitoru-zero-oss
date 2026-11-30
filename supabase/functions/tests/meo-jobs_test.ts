@@ -285,7 +285,7 @@ Deno.test("pending rank tasks back off and dead-letter at the cap", async () => 
   assertEquals(nextRetryAt(5, 5, now), null);
 });
 
-Deno.test("GBP insights sync stores allowlisted totals", async () => {
+Deno.test("GBP insights sync cannot prepare or store even allowlisted totals", async () => {
   const credentialCipher = await cipher();
   const harness = repositoryHarness();
   const google = await connection(credentialCipher, "google_business", {
@@ -337,19 +337,17 @@ Deno.test("GBP insights sync stores allowlisted totals", async () => {
       harness.repository,
       job,
     ),
-    "completed",
+    "failed",
   );
-  const completed = harness.events.find((event) =>
-    event.type === "completeInsights"
-  )
-    ?.input as Record<string, unknown>;
-  assertEquals(completed.metrics, {
-    searches: 18,
-    views: 5,
-    websiteClicks: 2,
-    calls: 0,
-    directionRequests: 0,
-  });
+  assertEquals(harness.events, [{
+    type: "finish",
+    input: {
+      jobId,
+      claimToken,
+      state: "failed",
+      errorCode: "GBP_POLICY_DISABLED",
+    },
+  }]);
 });
 
 Deno.test("performance aggregation ignores unknown and negative counts", () => {
@@ -378,4 +376,25 @@ Deno.test("performance aggregation ignores unknown and negative counts", () => {
       directionRequests: 4,
     },
   );
+});
+Deno.test("scheduler requests only rank jobs and never enqueues GBP work", async () => {
+  const { events, repository } = repositoryHarness();
+  const response = await createMeoJobsApp(
+    dependencyBase(repository, await cipher()),
+  )
+    .request("/meo-jobs/run", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${schedulerToken}` },
+    });
+  assertEquals(response.status, 200);
+  assertEquals(events, [{
+    type: "claim",
+    input: {
+      jobTypes: ["rank_measurement"],
+      limit: 10,
+      workerId: "meo-jobs",
+      leaseSeconds: 180,
+    },
+  }]);
+  assertEquals((await response.json()).scheduled, { gbp_insights_sync: 0 });
 });

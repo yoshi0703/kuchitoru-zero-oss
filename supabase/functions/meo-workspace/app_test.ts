@@ -309,7 +309,7 @@ Deno.test("resource list bounds pagination and passes only allowed filters", asy
       return Promise.resolve({ items: [], nextCursor: null });
     },
   })).request(
-    `${origin}/meo-workspace/v1/stores/${storeId}/resources/reviews?limit=25&rating=4&status=unread&ignored=secret`,
+    `${origin}/meo-workspace/v1/stores/${storeId}/resources/groups?limit=25&rating=4&status=unread&ignored=secret`,
     { headers: { Origin: origin } },
   );
 
@@ -317,21 +317,21 @@ Deno.test("resource list bounds pagination and passes only allowed filters", asy
   assertEquals(read, {
     actorId,
     storeId,
-    resource: "reviews",
+    resource: "groups",
     cursor: null,
     limit: 25,
-    filters: { status: "unread", rating: 4 },
+    filters: { status: "unread" },
   });
 
   const tooLarge = await app().request(
-    `${origin}/meo-workspace/v1/stores/${storeId}/resources/reviews?limit=101`,
+    `${origin}/meo-workspace/v1/stores/${storeId}/resources/groups?limit=101`,
     { headers: { Origin: origin } },
   );
   assertEquals(tooLarge.status, 400);
   assertEquals((await tooLarge.json()).error.code, "INVALID_LIMIT");
 
   const invalidCursor = await app().request(
-    `${origin}/meo-workspace/v1/stores/${storeId}/resources/reviews?cursor=not-a-timestamp`,
+    `${origin}/meo-workspace/v1/stores/${storeId}/resources/groups?cursor=not-a-timestamp`,
     { headers: { Origin: origin } },
   );
   assertEquals(invalidCursor.status, 400);
@@ -386,23 +386,9 @@ Deno.test("generic review create validates input before persistence", async () =
       },
     }),
   );
-  assertEquals(valid.status, 201);
-  assertEquals(saved, {
-    actorId,
-    storeId,
-    resource: "reviews",
-    action: "create",
-    recordId: null,
-    payload: {
-      provider: "manual",
-      rating: 5,
-      review_text: "丁寧でした",
-      language: "ja",
-      status: "unread",
-      reviewed_at: "2026-08-13T00:00:00Z",
-      native_analysis_input: {},
-    },
-  });
+  assertEquals(valid.status, 403);
+  assertEquals((await valid.json()).error.code, "GBP_POLICY_DISABLED");
+  assertEquals(saved, undefined);
 });
 
 Deno.test("Analyst is read-only even when the database adapter is mocked permissively", async () => {
@@ -447,7 +433,7 @@ Deno.test("Editor under two-person policy receives an accepted change request re
   });
 });
 
-Deno.test("publish confirmation only records manual provider readback", async () => {
+Deno.test("publish confirmation rejects both malformed and complete provider readback", async () => {
   let saved: WorkspaceMutationInput | undefined;
   const repo = repository({
     mutate: (input) => {
@@ -483,23 +469,9 @@ Deno.test("publish confirmation only records manual provider readback", async ()
     }),
   );
 
-  assertEquals(response.status, 200);
-  assertEquals(saved?.resource, "posts");
-  assertEquals(saved?.action, "record_publish_confirmation");
-  assertEquals(saved?.recordId, recordId);
-  assertEquals(saved?.payload, {
-    confirmed_at: "2026-08-13T01:00:00Z",
-    revision: 2,
-    revision_fingerprint: "a".repeat(64),
-    provider_resource_name: "accounts/a/locations/l/localPosts/p",
-    outcome: "confirmed",
-    safe_readback: {
-      provider: "google_business",
-      provider_url: undefined,
-      readback: { status: "LIVE" },
-      notes: undefined,
-    },
-  });
+  assertEquals(response.status, 403);
+  assertEquals((await response.json()).error.code, "GBP_POLICY_DISABLED");
+  assertEquals(saved, undefined);
 });
 
 Deno.test("publish confirmation rejects automation input and read-only actors", async () => {
@@ -618,19 +590,11 @@ Deno.test("HTTP camelCase contracts are normalized to the database allowlist", a
     json("POST", { payload: { type: "Restaurant", name: "クチトル" } }),
   );
 
-  assertEquals(profile.status, 200);
+  assertEquals(profile.status, 403);
   assertEquals(citation.status, 201);
-  assertEquals(jsonld.status, 201);
+  assertEquals(jsonld.status, 403);
+  assertEquals(calls.length, 1);
   assertEquals(calls[0]?.payload, {
-    profile: {
-      businessName: "クチトル",
-      primaryCategory: "レストラン",
-      additionalCategories: [],
-      languageCode: "ja",
-    },
-    source: "manual",
-  });
-  assertEquals(calls[1]?.payload, {
     source_name: "Apple Business Connect",
     source_type: "directory",
     consistency_status: "mismatch",
@@ -640,16 +604,6 @@ Deno.test("HTTP camelCase contracts are normalized to the database allowlist", a
       phone: undefined,
       website_url: undefined,
     },
-  });
-  assertEquals(calls[2]?.payload, {
-    schema_type: "Restaurant",
-    document: {
-      "@context": "https://schema.org",
-      "@type": "Restaurant",
-      name: "クチトル",
-    },
-    validation_errors: [],
-    status: "valid",
   });
 });
 
@@ -748,7 +702,7 @@ Deno.test("AIO observations persist manual evidence while audit stays read-only"
   assertEquals(mutations[2]?.payload, {});
 });
 
-Deno.test("P0 review and insight payloads normalize without UI-specific database keys", async () => {
+Deno.test("P0 review and insight payloads are blocked before normalization reaches storage", async () => {
   const mutations: WorkspaceMutationInput[] = [];
   const repo = repository({
     mutate: (input) => {
@@ -785,29 +739,12 @@ Deno.test("P0 review and insight payloads normalize without UI-specific database
     }),
   );
 
-  assertEquals(review.status, 200);
-  assertEquals(insights.status, 201);
-  assertEquals(mutations[0]?.payload, {
-    status: "needs_reply",
-    reply: "返信案",
-    reply_language: "ja",
-  });
-  assertEquals(mutations[1]?.payload, {
-    period_start: "2026-08-01",
-    period_end: "2026-08-07",
-    metrics: {
-      searches: 8,
-      views: 10,
-      websiteClicks: 4,
-      calls: 3,
-      directionRequests: 2,
-    },
-    source: "manual",
-    input_method: "manual",
-  });
+  assertEquals(review.status, 403);
+  assertEquals(insights.status, 403);
+  assertEquals(mutations, []);
 });
 
-Deno.test("profile, post, and rank UI payloads reach the database contract unchanged in meaning", async () => {
+Deno.test("local rank and post contracts stay available while profile storage is paused", async () => {
   const mutations: WorkspaceMutationInput[] = [];
   const repo = repository({
     mutate: (input) => {
@@ -843,7 +780,7 @@ Deno.test("profile, post, and rank UI payloads reach the database contract uncha
           actionType: "learn_more",
           url: "https://example.test/event",
         },
-        mediaAssetIds: [recordId],
+        mediaAssetIds: [],
         event: { startDate: "2026-08-15" },
         offer: null,
         status: "ready_for_manual_publish",
@@ -867,30 +804,16 @@ Deno.test("profile, post, and rank UI payloads reach the database contract uncha
     }),
   );
 
-  assertEquals(profile.status, 200);
+  assertEquals(profile.status, 403);
   assertEquals(post.status, 201);
   assertEquals(rank.status, 201);
   assertEquals(mutations[0]?.payload, {
-    profile: {
-      businessName: "クチトル食堂",
-      primaryCategory: "レストラン",
-      additionalCategories: [],
-      phoneNumbers: {
-        primaryPhone: "03-1234-5678",
-        additionalPhones: ["03-9876-5432"],
-      },
-      websiteUri: "https://example.test/",
-      languageCode: "ja",
-    },
-    source: "manual",
-  });
-  assertEquals(mutations[1]?.payload, {
     post_type: "event",
     title: "夏祭り",
     summary: "週末に開催します。",
     call_to_action: "learn_more",
     call_to_action_url: "https://example.test/event",
-    media_asset_ids: [recordId],
+    media_asset_ids: [],
     status: "ready",
     details: {
       language: "ja",
@@ -898,7 +821,7 @@ Deno.test("profile, post, and rank UI payloads reach the database contract uncha
       offer: null,
     },
   });
-  assertEquals(mutations[2]?.payload, {
+  assertEquals(mutations[1]?.payload, {
     keyword: "新宿 ランチ",
     position: 3,
     target_place_id: "ChIJN1t_tDeuEmsRUsoyG83frY4",
@@ -1048,4 +971,111 @@ Deno.test("payload size and cross-origin requests are rejected before mutation",
   );
   assertEquals(oversized.status, 413);
   assertEquals(mutations, 0);
+});
+
+Deno.test("workspace policy blocks dedicated and generic routes, including manual and CSV inputs", async () => {
+  let calls = 0;
+  const server = app(repository({
+    list: () => {
+      calls++;
+      throw new Error("Unexpected read");
+    },
+    mutate: () => {
+      calls++;
+      throw new Error("Unexpected persistence");
+    },
+  }));
+  const base = `${origin}/meo-workspace/v1/stores/${storeId}`;
+  const readPaths = [
+    "/profile",
+    "/profile/snapshots",
+    "/reviews",
+    "/media",
+    "/insights",
+    "/aio/jsonld",
+    ...["profile", "snapshots", "reviews", "media", "insights", "jsonld"]
+      .map((resource) => `/resources/${resource}`),
+  ];
+  for (const path of readPaths) {
+    const response = await server.request(base + path);
+    assertEquals(response.status, 403, path);
+    assertEquals(
+      (await response.json()).error.code,
+      "GBP_POLICY_DISABLED",
+      path,
+    );
+  }
+  const insights = {
+    periodStart: "2026-08-13",
+    periodEnd: "2026-08-14",
+    metrics: { views: 12 },
+  };
+  const confirmation = {
+    provider: "google_business",
+    confirmedAt: "2026-08-13T01:00:00Z",
+    revision: 2,
+    revisionFingerprint: "a".repeat(64),
+  };
+  const changes = {
+    resource: "reviews",
+    action: "create",
+    payload: {
+      provider: "google_business",
+      rating: 4,
+      reviewedAt: "2026-08-13T01:00:00Z",
+    },
+  };
+  const writes = [
+    ["/reviews", changes.payload],
+    ["/resources/reviews/create", { payload: changes.payload }],
+    ["/resources/reviews/create", {
+      payload: { ...changes.payload, provider: "csv" },
+    }],
+    ["/media", {
+      kind: "image",
+      source: "google_business",
+      url: "https://example.test/image",
+    }],
+    ["/insights", { ...insights, source: "manual" }],
+    ["/resources/insights/create", {
+      payload: { ...insights, source: "google_business" },
+    }],
+    ["/resources/insights/create", { payload: { ...insights, source: "csv" } }],
+    ["/change-requests", changes],
+    ["/resources/change_requests/create", { payload: changes }],
+    [`/posts/${recordId}/publish-confirmation`, confirmation],
+    ["/resources/posts/record_publish_confirmation", {
+      recordId,
+      payload: confirmation,
+    }],
+    ["/resources/posts/create", {
+      payload: {
+        topicType: "update",
+        summary: "Draft",
+        mediaAssetIds: [recordId],
+      },
+    }],
+    ["/aio/citations", {
+      directory: "Google Business Profile",
+      status: "consistent",
+    }],
+    ["/resources/aio_citations/create", {
+      payload: {
+        directory: "Directory",
+        listingUrl: "https://g.page/example",
+        status: "consistent",
+      },
+    }],
+    ["/aio/jsonld", { type: "Restaurant", name: "Synthetic" }],
+  ] as const;
+  for (const [path, input] of writes) {
+    const response = await server.request(base + path, json("POST", input));
+    assertEquals(response.status, 403, path);
+    assertEquals(
+      (await response.json()).error.code,
+      "GBP_POLICY_DISABLED",
+      path,
+    );
+  }
+  assertEquals(calls, 0);
 });

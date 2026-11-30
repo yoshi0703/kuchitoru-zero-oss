@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { beforeEach, expect, test, vi } from 'vitest'
+import type { MeoFeatureKey } from './feature-registry'
 import { MeoFeatureRoute } from './MeoFeatureRoute'
 
 const testI18n = vi.hoisted(() => ({ locale: 'ja' as 'ja' | 'en' }))
@@ -22,11 +23,11 @@ function LocationView() {
   return <span>現在地:{useLocation().pathname}</span>
 }
 
-function response(status: 'hidden' | 'coming_soon' | 'available' | 'paused') {
+function response(status: 'hidden' | 'coming_soon' | 'available' | 'paused', key: MeoFeatureKey = 'meo_rank') {
   return {
     serverTime: '2026-08-11T03:00:00.000Z',
     features: [{
-      key: 'gbp_insights',
+      key,
       title: 'Googleマップ分析',
       status,
       releaseAt: status === 'coming_soon' ? '2026-08-18T00:00:00.000Z' : null,
@@ -36,7 +37,7 @@ function response(status: 'hidden' | 'coming_soon' | 'available' | 'paused') {
   }
 }
 
-function renderRoute() {
+function renderRoute(featureKey: MeoFeatureKey = 'meo_rank') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={queryClient}>
@@ -45,7 +46,7 @@ function renderRoute() {
           <Route path="/dashboard/stores/:storeId" element={<LocationView />} />
           <Route
             path="/dashboard/stores/:storeId/meo/insights"
-            element={<MeoFeatureRoute featureKey="gbp_insights"><button>分析する</button></MeoFeatureRoute>}
+            element={<MeoFeatureRoute featureKey={featureKey}><button>分析する</button></MeoFeatureRoute>}
           />
         </Routes>
       </MemoryRouter>
@@ -85,3 +86,22 @@ test('availableだけ実操作を描画する', async () => {
   renderRoute()
   expect(await screen.findByRole('button', { name: '分析する' })).toBeVisible()
 })
+
+test.each(['gbp_insights', 'gbp_health'] as const)(
+  '%s stays paused even when the rollout is available',
+  async (featureKey) => {
+    capabilitiesMock.mockResolvedValue(response('available', featureKey))
+    renderRoute(featureKey)
+    expect(await screen.findByText('この機能は現在利用できません。')).toBeVisible()
+    expect(screen.queryByRole('button', { name: '分析する' })).not.toBeInTheDocument()
+  },
+)
+
+test.each(['review_reply', 'instagram_to_gbp'] as const)(
+  '%s retains its draft interface after the write pause',
+  async (featureKey) => {
+    capabilitiesMock.mockResolvedValue(response('available', featureKey))
+    renderRoute(featureKey)
+    expect(await screen.findByRole('button', { name: '分析する' })).toBeVisible()
+  },
+)

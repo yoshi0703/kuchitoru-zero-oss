@@ -1,3 +1,8 @@
+import {
+  denyGbp,
+  GBP_POLICY_DISABLED,
+  isGbpCitation,
+} from "../_shared/gbp-policy.ts";
 import { type Context, Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import {
@@ -79,6 +84,32 @@ const EDIT_ROLES: readonly WorkspaceRole[] = ["owner", "admin", "editor"];
 const RFC3339_CURSOR_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 const RESOURCE_SET = new Set<WorkspaceResource>(workspaceResources);
+
+// Legacy manual and CSV labels do not establish provenance for these resources.
+const GBP_WORKSPACE_RESOURCES = new Set<WorkspaceResource>([
+  "profile",
+  "snapshots",
+  "reviews",
+  "media",
+  "insights",
+  "jsonld",
+]);
+
+function requireWorkspacePolicy(
+  resource: WorkspaceResource,
+  action?: string,
+  payload?: Record<string, unknown>,
+): void {
+  if (
+    GBP_WORKSPACE_RESOURCES.has(resource) ||
+    (resource === "aio_citations" &&
+      isGbpCitation(payload?.directory, payload?.listingUrl)) ||
+    (resource === "posts" &&
+      (action === "record_publish_confirmation" ||
+        (Array.isArray(payload?.mediaAssetIds) &&
+          payload.mediaAssetIds.length > 0)))
+  ) denyGbp();
+}
 
 function actorId(context: SupabaseRequestContext): string {
   const value = context.userClaims?.id;
@@ -274,6 +305,7 @@ async function listResource(
 ): Promise<Response> {
   const storeId = paramStoreId(c);
   const access = await authorize(c, dependencies, storeId);
+  requireWorkspacePolicy(resource);
   const data = await access.repository.list({
     actorId: access.actorId,
     storeId,
@@ -305,6 +337,7 @@ async function mutate(
       403,
     );
   }
+  requireWorkspacePolicy(resource, action, payload);
   const normalizedPayload =
     resource === "change_requests" && action === "create"
       ? normalizeChangeRequest(payload)
@@ -363,6 +396,7 @@ function safeRepositoryError(error: unknown): Error {
     : typeof (error as { message?: unknown })?.message === "string"
     ? String((error as { message: string }).message)
     : "";
+  if (message.includes(GBP_POLICY_DISABLED)) denyGbp();
   if (
     message.includes("INVITATION_INVALID") ||
     message.includes("INVITATION_EXPIRED") ||
@@ -834,6 +868,7 @@ function normalizeChangeRequest(
     targetSpec.schema,
     input.payload as Record<string, unknown>,
   );
+  requireWorkspacePolicy(resource, action, targetPayload);
   return {
     resource,
     action,
@@ -1207,7 +1242,7 @@ export function createWorkspaceApp(
     `${BASE}/stores/:storeId/aio/jsonld`,
     (c) => listResource(c, dependencies, "jsonld"),
   );
-  app.post(`${BASE}/stores/:storeId/aio/jsonld`, async (c) => {
+  app.post(`${BASE}/stores/:storeId/aio/jsonld`, denyGbp, async (c) => {
     const input = await body(c, jsonLdSchema);
     return mutate(c, dependencies, "jsonld", "save", {
       input,

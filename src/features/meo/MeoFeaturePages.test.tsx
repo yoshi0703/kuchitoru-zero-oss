@@ -199,31 +199,18 @@ function gbpHealthDiagnosis<T>(
   return { source, diagnosedAt, result };
 }
 
-test("口コミ返信は低評価向け案を作り、確認なしでは投稿準備できない", async () => {
+test("低評価向けの返信案を作成でき、Googleへの送信操作は表示しない", async () => {
   renderPage(<ReviewReplyPage />);
-  fireEvent.change(screen.getByLabelText("お客様の口コミ"), {
-    target: { value: "待ち時間が長かったです" },
-  });
   fireEvent.change(screen.getByLabelText("星の数"), { target: { value: "1" } });
   fireEvent.click(screen.getByRole("button", { name: "返信案を作る" }));
 
   expect(await screen.findByDisplayValue(/申し訳/)).toBeVisible();
-  const prepare = screen.getByRole("button", {
-    name: "Googleへの返信準備をする",
-  });
-  expect(prepare).toBeDisabled();
-  fireEvent.click(
-    screen.getByLabelText("この内容をGoogleに投稿してよいことを確認しました"),
-  );
-  await waitFor(() => expect(prepare).toBeEnabled());
-  fireEvent.click(prepare);
-  expect(
-    screen.getByText("この入力だけではGoogleへ直接送信できません。"),
-  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Googleへの返信準備をする" })).not.toBeInTheDocument();
+  expect(serviceMocks.publishGoogleReviewReply).not.toHaveBeenCalled();
   expect(screen.queryByText(/投稿しました/)).not.toBeInTheDocument();
 });
 
-test("口コミ返信は本文の編集・再生成後に再確認を求める", async () => {
+test("返信案の編集・再生成でGoogleの口コミを取得または送信しない", async () => {
   serviceMocks.getGoogleReviews.mockResolvedValue([
     {
       name: "accounts/account-1/locations/location-1/reviews/review-1",
@@ -253,60 +240,32 @@ test("口コミ返信は本文の編集・再生成後に再確認を求める",
   });
 
   renderPage(<ReviewReplyPage />);
-  fireEvent.click(screen.getByRole("button", { name: "Googleの口コミを読み込む" }));
-  fireEvent.click(await screen.findByRole("button", { name: /山田太郎/u }));
+  expect(screen.queryByRole("button", { name: "Googleの口コミを読み込む" })).not.toBeInTheDocument();
+  expect(screen.queryByText("山田太郎")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "返信案を作る" }));
-
   const firstDraft = await screen.findByDisplayValue("初回の返信案です。");
-  const approval = screen.getByLabelText(
-    "この内容をGoogleに投稿してよいことを確認しました",
-  );
-  const publish = screen.getByRole("button", {
-    name: "確認してGoogleへ返信する",
-  });
-  fireEvent.click(approval);
-  expect(publish).toBeEnabled();
-
   fireEvent.change(firstDraft, { target: { value: "手直しした返信案です。" } });
-  expect(approval).not.toBeChecked();
-  expect(publish).toBeDisabled();
+  expect(screen.getByDisplayValue("手直しした返信案です。")).toBeVisible();
 
-  fireEvent.click(approval);
-  expect(publish).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "返信案を作る" }));
   expect(await screen.findByDisplayValue("再生成後の返信案です。")).toBeVisible();
-  expect(approval).not.toBeChecked();
-  expect(publish).toBeDisabled();
-
-  fireEvent.click(approval);
-  fireEvent.click(publish);
-  await waitFor(() =>
-    expect(serviceMocks.publishGoogleReviewReply).toHaveBeenCalledWith(
-      "44444444-4444-4444-8444-444444444444",
-      {
-        reviewName: "accounts/account-1/locations/location-1/reviews/review-1",
-        comment: "再生成後の返信案です。",
-        confirmed: true,
-      },
-    ),
-  );
+  expect(screen.queryByRole("button", { name: "確認してGoogleへ返信する" })).not.toBeInTheDocument();
+  expect(serviceMocks.getGoogleReviews).not.toHaveBeenCalled();
+  expect(serviceMocks.publishGoogleReviewReply).not.toHaveBeenCalled();
 });
 
-test("English reply UI preserves Japanese review text and sends the active locale", async () => {
+test("English reply UI uses the active locale and omits review content", async () => {
   window.localStorage.setItem(LOCALE_STORAGE_KEY, "en");
   renderPage(<ReviewReplyPage />);
-  fireEvent.change(screen.getByLabelText("Customer review"), {
-    target: { value: "料理が最高でした" },
-  });
+  expect(screen.queryByLabelText("Customer review")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Create reply draft" }));
 
   await waitFor(() =>
     expect(serviceMocks.createReviewReplyDraft).toHaveBeenCalled()
   );
-  expect(screen.getByDisplayValue("料理が最高でした")).toBeVisible();
   expect(serviceMocks.createReviewReplyDraft).toHaveBeenCalledWith(
     "44444444-4444-4444-8444-444444444444",
-    expect.objectContaining({ locale: "en", reviewComment: "料理が最高でした" }),
+    expect.objectContaining({ locale: "en", reviewComment: "", generationMode: "template" }),
   );
 });
 
@@ -363,15 +322,12 @@ test("Instagram文はタグを除いてプレビューし、外部投稿成功�
       excludedHashtags: ["#新宿グルメ", "#社内用"],
     },
   );
-  expect(
-    screen.getByRole("button", {
-      name: "確認してGoogleへ投稿する",
-    }),
-  ).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "確認してGoogleへ投稿する" })).not.toBeInTheDocument();
+  expect(serviceMocks.publishInstagramDraftToGoogle).not.toHaveBeenCalled();
   expect(screen.queryByText(/投稿しました/)).not.toBeInTheDocument();
 });
 
-test("Instagram投稿は本文を編集すると再確認を求める", async () => {
+test("Instagram投稿案を編集してもGoogleへの送信は利用できない", async () => {
   serviceMocks.publishInstagramDraftToGoogle.mockResolvedValue({
     published: true,
     publishedAt: "2026-08-30T03:00:00.000Z",
@@ -385,32 +341,11 @@ test("Instagram投稿は本文を編集すると再確認を求める", async ()
   const preview = await screen.findByLabelText(
     "日付・価格・リンクを確認してから使ってください",
   );
-  const approval = screen.getByLabelText(
-    "この内容をGoogleに投稿してよいことを確認しました",
-  );
-  const publish = screen.getByRole("button", {
-    name: "確認してGoogleへ投稿する",
-  });
-  fireEvent.click(approval);
-  expect(publish).toBeEnabled();
-
   fireEvent.change(preview, { target: { value: "営業時間を変更しました。" } });
-  fireEvent.change(preview, { target: { value: "本日も営業中です。" } });
-  expect(approval).not.toBeChecked();
-  expect(publish).toBeDisabled();
-
-  fireEvent.change(preview, { target: { value: "営業時間を変更しました。" } });
-  fireEvent.click(approval);
-  fireEvent.click(publish);
-  await waitFor(() =>
-    expect(serviceMocks.publishInstagramDraftToGoogle).toHaveBeenCalledWith(
-      "44444444-4444-4444-8444-444444444444",
-      {
-        summary: "営業時間を変更しました。",
-        confirmed: true,
-      },
-    ),
-  );
+  expect(preview).toHaveValue("営業時間を変更しました。");
+  expect(screen.getByRole("button", { name: "投稿文をコピー" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "確認してGoogleへ投稿する" })).not.toBeInTheDocument();
+  expect(serviceMocks.publishInstagramDraftToGoogle).not.toHaveBeenCalled();
 });
 
 test("外部書き込みが無効でもInstagram投稿文をコピーでき、Google送信はできない", async () => {
@@ -426,14 +361,10 @@ test("外部書き込みが無効でもInstagram投稿文をコピーでき、Go
   fireEvent.click(screen.getByRole("button", { name: "Google投稿用に整える" }));
 
   expect(await screen.findByRole("button", { name: "投稿文をコピー" })).toBeEnabled();
-  expect(
-    screen.getByLabelText("この内容をGoogleに投稿してよいことを確認しました"),
-  ).toBeDisabled();
-  expect(
-    screen.getByRole("button", { name: "確認してGoogleへ投稿する" }),
-  ).toBeDisabled();
-  expect(await screen.findByText("外部書き込みは無効です。")).toBeVisible();
-  expect(screen.getByRole("link", { name: "外部書き込み設定を開く" })).toBeVisible();
+  expect(screen.queryByLabelText("この内容をGoogleに投稿してよいことを確認しました")).not.toBeInTheDocument();
+  expect(serviceMocks.getMeoExternalWriteSettings).not.toHaveBeenCalled();
+  expect(serviceMocks.publishInstagramDraftToGoogle).not.toHaveBeenCalled();
+  expect(serviceMocks.publishGoogleReviewReply).not.toHaveBeenCalled();
 });
 
 test("analystは外部書き込みが有効でも文案のコピーだけ利用できる", async () => {
@@ -449,37 +380,22 @@ test("analystは外部書き込みが有効でも文案のコピーだけ利用�
   fireEvent.click(screen.getByRole("button", { name: "Google投稿用に整える" }));
 
   expect(await screen.findByRole("button", { name: "投稿文をコピー" })).toBeEnabled();
-  expect(
-    screen.getByLabelText("この内容をGoogleに投稿してよいことを確認しました"),
-  ).toBeDisabled();
-  expect(
-    screen.getByRole("button", { name: "確認してGoogleへ投稿する" }),
-  ).toBeDisabled();
-  expect(
-    await screen.findByText(
-      "閲覧専用の担当者はGoogleへ送信できません。文章のコピーは利用できます。",
-    ),
-  ).toBeVisible();
+  expect(screen.queryByLabelText("この内容をGoogleに投稿してよいことを確認しました")).not.toBeInTheDocument();
+  expect(serviceMocks.getMeoExternalWriteSettings).not.toHaveBeenCalled();
   expect(serviceMocks.publishInstagramDraftToGoogle).not.toHaveBeenCalled();
+  expect(serviceMocks.publishGoogleReviewReply).not.toHaveBeenCalled();
 });
 
 test("外部書き込み設定を取得できない場合も返信案のコピーだけは使える", async () => {
   serviceMocks.getMeoExternalWriteSettings.mockRejectedValue(new Error("network"));
   renderPage(<ReviewReplyPage />);
-  fireEvent.change(screen.getByLabelText("お客様の口コミ"), {
-    target: { value: "待ち時間が長かったです" },
-  });
   fireEvent.click(screen.getByRole("button", { name: "返信案を作る" }));
 
   expect(await screen.findByRole("button", { name: "返信案をコピー" })).toBeEnabled();
-  expect(
-    await screen.findByText(
-      "外部書き込みの設定を確認できないため、Googleへの送信を止めています。文章はコピーできます。",
-    ),
-  ).toBeVisible();
-  expect(
-    screen.getByRole("button", { name: "Googleへの返信準備をする" }),
-  ).toBeDisabled();
+  expect(screen.queryByLabelText("この内容をGoogleに投稿してよいことを確認しました")).not.toBeInTheDocument();
+  expect(serviceMocks.getMeoExternalWriteSettings).not.toHaveBeenCalled();
+  expect(serviceMocks.publishInstagramDraftToGoogle).not.toHaveBeenCalled();
+  expect(serviceMocks.publishGoogleReviewReply).not.toHaveBeenCalled();
 });
 
 test("外部書き込み設定の確認中は送信操作だけを無効にする", async () => {
@@ -490,22 +406,16 @@ test("外部書き込み設定の確認中は送信操作だけを無効にす�
   }>();
   serviceMocks.getMeoExternalWriteSettings.mockReturnValue(settings.promise);
   renderPage(<ReviewReplyPage />);
-  fireEvent.change(screen.getByLabelText("お客様の口コミ"), {
-    target: { value: "待ち時間が長かったです" },
-  });
   fireEvent.click(screen.getByRole("button", { name: "返信案を作る" }));
 
   expect(await screen.findByRole("button", { name: "返信案をコピー" })).toBeEnabled();
-  expect(screen.getByText("外部書き込みの設定を確認しています")).toBeVisible();
-  expect(
-    screen.getByLabelText("この内容をGoogleに投稿してよいことを確認しました"),
-  ).toBeDisabled();
-  expect(
-    screen.getByRole("button", { name: "Googleへの返信準備をする" }),
-  ).toBeDisabled();
+  expect(screen.queryByLabelText("この内容をGoogleに投稿してよいことを確認しました")).not.toBeInTheDocument();
+  expect(serviceMocks.getMeoExternalWriteSettings).not.toHaveBeenCalled();
+  expect(serviceMocks.publishInstagramDraftToGoogle).not.toHaveBeenCalled();
+  expect(serviceMocks.publishGoogleReviewReply).not.toHaveBeenCalled();
 });
 
-test("owner_providerは文章生成に外部サービス接続が必要なことを表示する", async () => {
+test("owner_providerの公開設定でも返信案は定型文だけを使用する", async () => {
   capabilitiesMock.mockResolvedValue({
     serverTime: "2026-08-11T03:00:00.000Z",
     features: [
@@ -520,11 +430,12 @@ test("owner_providerは文章生成に外部サービス接続が必要なこと
     ],
   });
   renderPage(<ReviewReplyPage />);
-  expect(
-    await screen.findByText(
-      "文章生成には店舗管理者の外部AI接続を使います。 Googleへは確認後に送信します。",
-    ),
-  ).toBeVisible();
+  expect(await screen.findByText("星の数と文章の雰囲気から返信の定型文を作成します。")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "返信案を作る" }));
+  await waitFor(() => expect(serviceMocks.createReviewReplyDraft).toHaveBeenCalledWith(
+    "44444444-4444-4444-8444-444444444444",
+    expect.objectContaining({ generationMode: "template", reviewComment: "" }),
+  ));
 });
 
 test("順位計測は自店と競合の完了結果を過去履歴として表示する", async () => {

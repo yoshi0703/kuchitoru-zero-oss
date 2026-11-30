@@ -1,5 +1,6 @@
 import { type Context, Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
+import { denyGbp } from "../_shared/gbp-policy.ts";
 import type { CredentialCipher } from "../_shared/ai-credentials.ts";
 import {
   defaultProviderFactory,
@@ -68,6 +69,7 @@ type MeoRepositoryPort = Pick<
   | "saveConnection"
   | "selectGoogleLocation"
   | "deleteConnection"
+  | "eraseGbpData"
   | "externalWriteSettings"
   | "setExternalWrites"
   | "updateCredential"
@@ -1189,7 +1191,14 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
       actor,
       storeId(c),
     );
-    return success(c, rows.map(safeConnection));
+    return success(
+      c,
+      rows.map((row) =>
+        row.provider === "google_business"
+          ? safeConnection({ provider: row.provider, status: row.status })
+          : safeConnection(row)
+      ),
+    );
   });
 
   app.get("/meo-api/v1/stores/:storeId/external-writes", async (c) => {
@@ -1201,9 +1210,9 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
     return success(
       c,
       {
-        enabled: settings.enabled === true,
+        enabled: false,
         canManage: settings.can_manage === true,
-        canExecute: settings.can_execute === true,
+        canExecute: false,
       },
     );
   });
@@ -1214,15 +1223,16 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
     requireMutationKey(c);
     const body = await readJsonObject(c, 1_024);
     const enabled = bool(body.enabled, "INVALID_EXTERNAL_WRITE_SETTING");
+    if (enabled) denyGbp();
     const settings = await dependencies.repository(c).setExternalWrites({
       actorId: actor,
       storeId: selectedStoreId,
       enabled,
     });
     return success(c, {
-      enabled: settings.enabled === true,
+      enabled: false,
       canManage: settings.can_manage === true,
-      canExecute: settings.can_execute === true,
+      canExecute: false,
     });
   });
 
@@ -1231,8 +1241,9 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
     async (c) => {
       const actor = ownerId(c.var.supabaseContext);
       const selectedStoreId = storeId(c);
-      requireMutationKey(c);
       const selectedProvider = provider(c.req.param("provider"));
+      if (selectedProvider === "google_business") denyGbp();
+      requireMutationKey(c);
       if (selectedProvider === "dataforseo") {
         throw appError(
           "INVALID_CONNECTION_FLOW",
@@ -1387,13 +1398,8 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.get("/meo-api/oauth/:provider/callback", async (c) => {
-    const rawProvider = c.req.param("provider");
-    const selectedProvider = rawProvider === "google"
-      ? "google_business"
-      : rawProvider;
-    if (
-      selectedProvider !== "google_business" && selectedProvider !== "instagram"
-    ) {
+    const selectedProvider = c.req.param("provider");
+    if (selectedProvider !== "instagram") {
       return oauthFailure(c);
     }
     const state = c.req.query("state");
@@ -1437,8 +1443,9 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
     async (c) => {
       const actor = ownerId(c.var.supabaseContext);
       const selectedStoreId = storeId(c);
-      requireMutationKey(c);
       const selectedProvider = provider(c.req.param("provider"));
+      if (selectedProvider === "google_business") denyGbp();
+      requireMutationKey(c);
       if (selectedProvider === "dataforseo") {
         throw appError(
           "INVALID_CONNECTION_FLOW",
@@ -1600,6 +1607,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   app.get(
     "/meo-api/v1/stores/:storeId/connections/google_business/locations",
     async (c) => {
+      denyGbp();
       const actor = ownerId(c.var.supabaseContext);
       const selectedStoreId = storeId(c);
       const repository = dependencies.repository(c);
@@ -1636,6 +1644,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   app.patch(
     "/meo-api/v1/stores/:storeId/connections/google_business/location",
     async (c) => {
+      denyGbp();
       const actor = ownerId(c.var.supabaseContext);
       const selectedStoreId = storeId(c);
       const repository = dependencies.repository(c);
@@ -1708,6 +1717,26 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
     return success(c, { disconnected: true });
   });
 
+  app.delete(
+    "/meo-api/v1/stores/:storeId/connections/google_business/data",
+    async (c) => {
+      const actor = ownerId(c.var.supabaseContext);
+      requireMutationKey(c);
+      const selectedStoreId = storeId(c);
+      try {
+        await dependencies.repository(c).eraseGbpData(actor, selectedStoreId);
+      } catch (error) {
+        if (
+          error instanceof Error && error.message.includes("STORE_NOT_FOUND")
+        ) {
+          throw appError("STORE_NOT_FOUND", "店舗を確認してください。", 404);
+        }
+        throw error;
+      }
+      return success(c, { erased: true });
+    },
+  );
+
   app.post("/meo-api/v1/stores/:storeId/review-replies/draft", async (c) => {
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
@@ -1739,6 +1768,9 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
     const generationMode = body.generationMode === undefined
       ? "template"
       : body.generationMode;
+    if (generationMode === "owner_provider" || reviewComment || reviewerName) {
+      denyGbp();
+    }
     if (
       generationMode !== "template" && generationMode !== "owner_provider"
     ) {
@@ -1881,6 +1913,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.get("/meo-api/v1/stores/:storeId/reviews", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);
@@ -1911,6 +1944,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.post("/meo-api/v1/stores/:storeId/reviews/reply", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);
@@ -2253,6 +2287,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.get("/meo-api/v1/stores/:storeId/insights", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);
@@ -2261,6 +2296,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.post("/meo-api/v1/stores/:storeId/insights/manual", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);
@@ -2297,6 +2333,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.post("/meo-api/v1/stores/:storeId/insights/sync", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);
@@ -2352,6 +2389,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.get("/meo-api/v1/stores/:storeId/health/latest", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);
@@ -2371,6 +2409,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.post("/meo-api/v1/stores/:storeId/health/check", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);
@@ -2674,6 +2713,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.post("/meo-api/v1/stores/:storeId/instagram/publish", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);
