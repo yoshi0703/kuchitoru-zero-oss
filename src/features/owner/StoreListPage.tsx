@@ -5,6 +5,7 @@ import { Link, useNavigate } from 'react-router'
 import { createIdempotencyKey } from '../../shared/lib/idempotency'
 import { useI18n } from '../../shared/i18n'
 import { BrandMark, Button, EmptyState, LoadingState, Notice, PageTitle, Panel } from '../../shared/ui/ui'
+import { AgencyComparisonLink } from '../agency-comparison/AgencyComparisonPage'
 import { createOwnerStore, getOwnerStores } from './owner-api'
 import { ownerStorePath } from './store-scope'
 import './OwnerNavigation.css'
@@ -87,6 +88,7 @@ export function StoreListPage() {
   return (
     <>
       <a className="skip-link" href="#store-list-content">{copy.skip}</a>
+      <AgencyComparisonLink />
       <header className="owner-store-list-header">
         <div className="owner-store-list-header__inner">
           <BrandMark compact />
