@@ -28,13 +28,27 @@ Deno.test("developer bearer and HTTPS checks precede database calls", async () =
   );
   assertEquals(insecure.status, 403);
   assertEquals((await insecure.json()).error.code, "HTTPS_REQUIRED");
+  const loopback = await handler(
+    new Request("http://127.0.0.1:56321/developer-api/v1/locations", {
+      headers,
+    }),
+  );
+  assertEquals(loopback.status, 403);
 });
 
 Deno.test("TLS forwarding requires the configured public origin and complete proxy metadata", async () => {
   const handler = createDeveloperHandler(
     () => Promise.resolve({ data: [] }),
-    "https://gateway.example",
+    { proxyOrigin: "https://gateway.example", allowLoopbackHttp: true },
   );
+  for (
+    const url of [
+      `${base}/locations`,
+      "http://localhost/developer-api/v1/locations",
+    ]
+  ) {
+    assertEquals((await handler(new Request(url, { headers }))).status, 403);
+  }
   const target = "http://gateway.example/developer-api/v1/locations";
   for (
     const forwarded of [
@@ -72,7 +86,7 @@ Deno.test("locations use keyset pagination and validate cursor syntax", async ()
         ? [{ id: secondId }]
         : [{ id: locationId }, { id: secondId }],
     });
-  });
+  }, { allowLoopbackHttp: true });
   const local = "http://127.0.0.1:56321/developer-api/v1";
   const first = await handler(
     new Request(`${local}/locations?limit=1`, { headers }),

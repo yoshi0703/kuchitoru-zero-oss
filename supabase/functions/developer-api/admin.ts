@@ -1,4 +1,5 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
+import { z } from "zod";
 import {
   appError,
   readJsonObject,
@@ -10,6 +11,7 @@ import {
 import { SupabaseRepository } from "../_shared/supabase.ts";
 import type { AppEnv, JsonObject } from "../_shared/types.ts";
 import {
+  type DeveloperApiTransport,
   type ErrorCode,
   errors,
   operatorEvidenceInput,
@@ -129,13 +131,46 @@ async function operatorEvidence(
   return success(c, result.data, operation === "create" ? 201 : 200);
 }
 
+const proposalDecision = z.object({
+  decision: z.enum(["approved", "rejected"]),
+}).strict();
+
+async function reviewProposals(
+  c: Context<AppEnv>,
+  target: { proposalId: string; decision: "approved" | "rejected" } | null,
+) {
+  const { locationId, memberId, sessionId, repository } = humanStore(c);
+  const query = new URL(c.req.url).searchParams;
+  const after = query.get("after");
+  const cursor = uuid.safeParse(after);
+  if (
+    query.size &&
+    (target || query.size !== 1 || !cursor.success)
+  ) {
+    throw appError("INVALID_INPUT", "Invalid proposal cursor.", 422);
+  }
+  const result = await repository.rpc<{ error?: ErrorCode; data?: unknown }>(
+    "internal_developer_api_proposal_review_v1",
+    {
+      p_member_id: memberId,
+      p_session_id: sessionId,
+      p_location: locationId,
+      p_after: cursor.data ?? null,
+      p_proposal_id: target?.proposalId ?? null,
+      p_decision: target?.decision ?? null,
+    },
+  );
+  assertResult(result);
+  return success(c, result.data);
+}
+
 export function registerDeveloperTokenAdmin(
   app: Hono<AppEnv>,
-  proxyOrigin?: string,
+  transport?: DeveloperApiTransport,
 ) {
   const base = "/owner-api/v2/developer-tokens";
   const requireSecureTransport: MiddlewareHandler<AppEnv> = async (c, next) => {
-    if (!trustedTransport(c.req.raw, proxyOrigin)) {
+    if (!trustedTransport(c.req.raw, transport)) {
       throw appError(
         "HTTPS_REQUIRED",
         "HTTPS is required outside loopback.",
@@ -207,5 +242,21 @@ export function registerDeveloperTokenAdmin(
       throw appError("INVALID_INPUT", "Invalid evidence ID.", 422);
     }
     return operatorEvidence(c, "retire", { id: id.data });
+  });
+  const proposals = "/owner-api/v2/stores/:locationId/developer-proposals";
+  const decision = `${proposals}/:proposalId/decision`;
+  app.use(proposals, requireSecureTransport);
+  app.use(decision, requireSecureTransport);
+  app.get(proposals, (c) => reviewProposals(c, null));
+  app.post(decision, async (c) => {
+    const id = uuid.safeParse(c.req.param("proposalId"));
+    const input = proposalDecision.safeParse(await readJsonObject(c, 1024));
+    if (!id.success || !input.success) {
+      throw appError("INVALID_INPUT", "Check the proposal and decision.", 422);
+    }
+    return await reviewProposals(c, {
+      proposalId: id.data,
+      decision: input.data.decision,
+    });
   });
 }

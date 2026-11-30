@@ -139,6 +139,8 @@ async function main() {
     report.environment.gitHead = run('Git HEAD', 'git', ['rev-parse', 'HEAD'])
     report.environment.supabaseCli = run('Repository-pinned Supabase CLI', cli, ['--version'], { env })
     report.environment.docker = docker('version', '--format', '{{.Server.Version}}')
+    const dockerMajor = Number.parseInt(report.environment.docker.split('.')[0], 10)
+    if (!(dockerMajor >= 28)) throw new Error('The loopback rehearsal requires Docker Engine 28 or newer.')
     stage = 'local stack startup'
     const origin = prepare(workdir)
     docker('network', 'create', '--opt', 'com.docker.network.bridge.host_binding_ipv4=127.0.0.1', project)
@@ -153,9 +155,13 @@ async function main() {
       throw new Error('CLI status did not return the dedicated loopback gateway and its local keys.')
     }
     const edgeEnv = join(workdir, 'edge.env')
-    writeFileSync(edgeEnv,
-      `AI_CREDENTIALS_MASTER_KEY_V1=${randomBytes(32).toString('base64')}\nAI_CREDENTIALS_ACTIVE_KEY_VERSION=1\nALLOWED_ORIGINS=${origin}\n`,
-      { mode: 0o600 })
+    writeFileSync(edgeEnv, [
+      `AI_CREDENTIALS_MASTER_KEY_V1=${randomBytes(32).toString('base64')}`,
+      'AI_CREDENTIALS_ACTIVE_KEY_VERSION=1',
+      `ALLOWED_ORIGINS=${origin}`,
+      'DEVELOPER_API_ALLOW_LOOPBACK_HTTP=true',
+      '',
+    ].join('\n'), { mode: 0o600 })
 
     stage = 'edge readiness'
     console.log('Waiting for the local developer Edge Function.')
