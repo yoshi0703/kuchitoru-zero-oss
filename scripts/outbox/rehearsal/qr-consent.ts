@@ -3,7 +3,8 @@ import { providerModelsFromEnvironment } from "../../../supabase/functions/_shar
 import { SupabaseRepository } from "../../../supabase/functions/_shared/supabase.ts";
 import { createPublicInterviewApp } from "../../../supabase/functions/public-interview/app.ts";
 
-const [docker, n8n, tokenPath] = Deno.args;
+const [docker, n8n, tokenPath, mode, originalId, otherId, replacementId] =
+  Deno.args;
 const serviceToken = await Deno.readTextFile(tokenPath);
 const repository = new SupabaseRepository({
   schema: (schema) => ({
@@ -110,13 +111,25 @@ type Question = {
   options?: { value: string }[];
 };
 
-async function submit(allow?: boolean) {
-  const session = await request<{
-    sessionId: string;
-    sessionToken: string;
-    surveyRevision: number;
-    surveyConfig: { questions: Question[] };
-  }>("/sessions", 201, {
+type Disclosure = {
+  id: string;
+  storeName: string;
+  recipientLabel: string;
+  recipientHost: string;
+  purpose: string;
+  version: number;
+};
+
+type Session = {
+  sessionId: string;
+  sessionToken: string;
+  surveyRevision: number;
+  surveyConfig: { questions: Question[] };
+  feedbackWebhookDisclosure?: Disclosure;
+};
+
+function start() {
+  return request<Session>("/sessions", 201, {
     method: "POST",
     headers: { "idempotency-key": crypto.randomUUID() },
     body: JSON.stringify({
@@ -125,6 +138,18 @@ async function submit(allow?: boolean) {
       turnstileToken: "synthetic-qr-challenge",
     }),
   });
+}
+
+async function submit(
+  session: Session,
+  options: {
+    developer?: boolean;
+    webhook?: { allow: boolean; disclosureId: string; version: number };
+    expectWebhook?: boolean;
+    withdraw?: boolean;
+    expectRollback?: boolean;
+  } = {},
+) {
   const questions = session.surveyConfig.questions;
   const written = questions.find((question) => question.type === "long_text") ??
     questions.find((question) => question.type === "short_text");
@@ -154,42 +179,154 @@ async function submit(allow?: boolean) {
       kind: "survey",
       surveyRevision: session.surveyRevision,
       answers,
-      ...(allow === undefined ? {} : {
+      ...(options.developer === undefined ? {} : {
         developerConsent: {
-          allow,
+          allow: options.developer,
           version: 1,
           questionId: written.id,
           reviewParticipation: false,
         },
       }),
+      ...(options.webhook ? { webhookConsent: options.webhook } : {}),
     }),
   };
   const turn = () =>
-    request<{ answerSaved: boolean; withdrawalReceipt?: string }>(
+    request<{
+      answerSaved: boolean;
+      withdrawalReceipt?: string;
+      webhookWithdrawalReceipt?: string;
+    }>(
       `/sessions/${session.sessionId}/turns`,
-      200,
+      options.expectRollback ? 500 : 200,
       mutation,
     );
   const result = await turn();
+  if (options.expectRollback) return;
   if (
     !result.answerSaved ||
-    Boolean(result.withdrawalReceipt) !== (allow === true)
+    Boolean(result.withdrawalReceipt) !== (options.developer === true) ||
+    Boolean(result.webhookWithdrawalReceipt) !==
+      (options.expectWebhook === true)
   ) {
     throw new Error("Public QR consent behavior changed");
   }
+  if (options.withdraw) {
+    const withdrawal = () =>
+      request<{ withdrawn: boolean }>("/webhook-consent/withdraw", 200, {
+        method: "POST",
+        body: JSON.stringify({ receipt: result.webhookWithdrawalReceipt }),
+      });
+    if (!(await withdrawal()).withdrawn || !(await withdrawal()).withdrawn) {
+      throw new Error("Public QR webhook withdrawal failed");
+    }
+  }
   const replay = await turn();
   if (
-    !replay.answerSaved || replay.withdrawalReceipt !== result.withdrawalReceipt
+    !replay.answerSaved ||
+    replay.withdrawalReceipt !== result.withdrawalReceipt ||
+    replay.webhookWithdrawalReceipt !==
+      (options.withdraw ? undefined : result.webhookWithdrawalReceipt)
   ) {
     throw new Error("Public QR replay changed the response");
   }
 }
 
+function choice(disclosureId: string, allow = true) {
+  return { disclosureId, version: 1, allow };
+}
+
+async function startWithOffer() {
+  const session = await start();
+  const offer = session.feedbackWebhookDisclosure;
+  if (
+    offer?.id !== originalId || offer?.version !== 1 ||
+    offer.purpose !== "survey_submission_notice" ||
+    offer.storeName !== "Synthetic outbox rehearsal" ||
+    offer.recipientLabel !== "Synthetic rehearsal receiver" ||
+    offer.recipientHost !== "receiver.example.com"
+  ) {
+    throw new Error(
+      "Public QR disclosure did not match the configured destination",
+    );
+  }
+  return session;
+}
+
 try {
   await request(`/stores/${slug}`, 200);
-  await submit();
-  await submit(false);
-  await submit(true);
+  if (mode === "rollback") {
+    await submit(await startWithOffer(), {
+      webhook: choice(originalId),
+      expectRollback: true,
+    });
+  } else if (mode === "webhook") {
+    await submit(await startWithOffer());
+    await submit(await startWithOffer(), {
+      webhook: choice(originalId, false),
+    });
+    await submit(await startWithOffer(), { webhook: choice(otherId) });
+    await submit(await startWithOffer(), {
+      webhook: { ...choice(originalId), version: 2 },
+    });
+    await submit(await startWithOffer(), {
+      webhook: choice(originalId),
+      expectWebhook: true,
+    });
+    await submit(await startWithOffer(), {
+      webhook: choice(originalId),
+      expectWebhook: true,
+      withdraw: true,
+    });
+    await submit(await startWithOffer(), {
+      webhook: choice(originalId),
+      expectWebhook: true,
+    });
+    await submit(await startWithOffer(), {
+      webhook: choice(originalId),
+      expectWebhook: true,
+    });
+  } else if (mode === "replacement") {
+    const stale = await startWithOffer();
+    await repository.rpc("internal_outbox_disable_feedback_disclosure", {
+      p_disclosure_id: originalId,
+    });
+    const replacement = await repository.rpc<string>(
+      "internal_outbox_enable_feedback_disclosure",
+      {
+        p_destination_id: replacementId,
+        p_recipient_label: "Synthetic replacement receiver",
+      },
+    );
+    const resumed = await request<Session>(
+      `/sessions/${stale.sessionId}`,
+      200,
+      {
+        headers: { "x-interview-token": stale.sessionToken },
+      },
+    );
+    if (resumed.feedbackWebhookDisclosure) {
+      throw new Error("QR offer changed on resume");
+    }
+    await submit(stale, { webhook: choice(originalId) });
+    const fresh = await start();
+    if (
+      fresh.feedbackWebhookDisclosure?.id !== replacement ||
+      fresh.feedbackWebhookDisclosure.recipientHost !==
+        "replacement.example.com"
+    ) {
+      throw new Error(
+        "Fresh QR session did not receive the replacement disclosure",
+      );
+    }
+  } else {
+    for (const developer of [undefined, false, true]) {
+      const session = await start();
+      if (session.feedbackWebhookDisclosure) {
+        throw new Error("Unconfigured QR webhook offer");
+      }
+      await submit(session, { developer });
+    }
+  }
 } finally {
   await server.shutdown();
 }

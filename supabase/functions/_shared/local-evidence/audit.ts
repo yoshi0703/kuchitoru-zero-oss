@@ -1,5 +1,6 @@
 import { appError } from "../http.ts";
 import type { JsonObject } from "../types.ts";
+import { compareFaq, parseFaqEvidence, readFaqEvidence } from "./faq.ts";
 
 const fields = ["name", "address", "phone", "website"] as const;
 type Field = typeof fields[number];
@@ -68,6 +69,7 @@ export function parseAuditInputs(body: JsonObject) {
       ![
         "nap",
         "jsonLd",
+        "faq",
         "verifySettings",
         "expectedRevision",
         "attested",
@@ -137,7 +139,9 @@ export function parseAuditInputs(body: JsonObject) {
     );
   }
 
+  const faq = parseFaqEvidence(body.faq);
   return {
+    ...(faq ? { faq } : {}),
     nap: normalizedNap,
     jsonLd,
     verifySettings: body.verifySettings,
@@ -171,12 +175,14 @@ export function auditLocalEvidence(input: JsonObject, evaluatedAt: string) {
         timestamp,
         nap: object(stored?.nap) ?? {},
         jsonLd: object(stored?.jsonLd),
+        faq: readFaqEvidence(stored?.faq),
         settings: object(stored?.attestedSettings) ?? {},
         settingsAttested: stored?.settingsAttested === true,
       }
       : null;
   const canEdit = input.canEdit === true;
   const jsonLd = record?.jsonLd;
+  const faqStatus = compareFaq(jsonLd, record?.faq ?? null);
   const settingsToConfirm = object(input.settingsToConfirm);
   const exactSetting = (key: string) => {
     const value = settingsToConfirm?.[key];
@@ -210,6 +216,7 @@ export function auditLocalEvidence(input: JsonObject, evaluatedAt: string) {
           : null,
         nap: record?.nap ?? {},
         jsonLd: jsonLd ?? null,
+        faq: record?.faq ?? null,
         verifySettings: record?.settingsAttested ?? false,
       }
       : null,
@@ -254,6 +261,12 @@ export function auditLocalEvidence(input: JsonObject, evaluatedAt: string) {
           : "differs",
       };
     }),
+    faqComparison: record?.faq && faqStatus !== "unknown"
+      ? {
+        status: faqStatus,
+        provenance: evidenceProvenance(record.faq.sourceUrl, record.timestamp),
+      }
+      : { status: "unknown", provenance: unknownProvenance },
     externalChecks: [
       "live_website_jsonld",
       "search_indexing",

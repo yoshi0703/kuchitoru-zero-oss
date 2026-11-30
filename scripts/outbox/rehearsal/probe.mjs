@@ -15,7 +15,8 @@ let stage = 'read claim'
 
 try {
   const claim = JSON.parse(readFileSync(0, 'utf8'))
-  const eventType = phase === 'report' ? 'report.generated' : 'proposal.created'
+  const eventType = phase === 'report' ? 'report.generated'
+    : ['feedback', 'withdrawn', 'changed'].includes(phase) ? 'feedback.received' : 'proposal.created'
   if (claim.attempt !== (phase === 'retry' ? 2 : 1) || claim.event.type !== eventType) throw new Error()
   const url = new URL(claim.url)
   if (url.href !== 'https://receiver.example.com/webhook/kuchitoru-outbox') throw new Error()
@@ -67,13 +68,22 @@ try {
     }
     stage = 'deliver signed request'
     const result = await deliver(claim, master, { resolve: () => pin, post, authorize })
-    if (phase === 'revoked') {
+    if (['revoked', 'withdrawn', 'changed'].includes(phase)) {
       if (originalRequest || result.outcome !== 'authorization_denied') throw new Error()
     } else {
       if (latestReceiverStatus !== 204 || result.outcome !== 'http' ||
         result.status !== (phase === 'first' ? 503 : 204)) {
         console.error('Rehearsal status', latestReceiverStatus ?? 'none', result.status ?? 'none')
         throw new Error()
+      }
+
+      if (phase === 'feedback') {
+        stage = 'check notification metadata'
+        const event = JSON.parse(originalRequest.body)
+        if (event.origin !== 'public_interview' || event.resourceId !== claim.event.resourceId ||
+          Object.keys(event).sort().join(',') !== 'id,occurredAt,origin,resourceId,storeId,type,version') {
+          throw new Error()
+        }
       }
 
       if (phase === 'retry') {

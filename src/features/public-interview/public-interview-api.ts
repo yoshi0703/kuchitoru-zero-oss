@@ -17,8 +17,18 @@ const publicStoreSchema = z.object({
   surveyRevision: z.number().int().positive(),
 })
 
+const feedbackWebhookDisclosureSchema = z.object({
+  id: z.string().uuid(),
+  storeName: z.string().min(1),
+  recipientLabel: z.string().min(1),
+  recipientHost: z.string().min(1),
+  purpose: z.literal('survey_submission_notice'),
+  version: z.literal(1),
+})
+
 const sessionSchema = z.object({
   sessionId: z.string().uuid(),
+  feedbackWebhookDisclosure: feedbackWebhookDisclosureSchema.optional(),
   sessionToken: z.string().min(16),
   expiresAt: z.string(),
   surveyConfig: SURVEY_CONFIG_SCHEMA,
@@ -27,6 +37,7 @@ const sessionSchema = z.object({
 
 const turnSchema = z.object({
   withdrawalReceipt: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  webhookWithdrawalReceipt: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   answerSaved: z.literal(true),
   turnCount: z.number().int().min(0).max(8),
   maxTurns: z.literal(8),
@@ -46,6 +57,7 @@ const reviewSchema = z.object({
 })
 const handoffSchema = z.object({ recorded: z.boolean(), googleReviewUrl: z.string().url().optional() })
 const resumeSchema = z.object({
+  feedbackWebhookDisclosure: feedbackWebhookDisclosureSchema.optional(),
   status: z.string(),
   turnCount: z.number().int().min(0).max(8),
   maxTurns: z.literal(8),
@@ -69,6 +81,7 @@ export type InterviewSession = z.infer<typeof sessionSchema> & { locale: Locale 
 export type InterviewTurnResult = z.infer<typeof turnSchema>
 export type ReviewResult = z.infer<typeof reviewSchema>
 export type ResumeResult = z.infer<typeof resumeSchema>
+export type FeedbackWebhookDisclosure = z.infer<typeof feedbackWebhookDisclosureSchema>
 export type ConsentChoice = { version: 1; allow: true; questionId?: string; reviewParticipation?: true }
 
 export async function getPublicStore(publicSlug: string): Promise<PublicStore> {
@@ -106,6 +119,7 @@ export async function saveInterviewTurn(input: {
   body: {
     kind: 'survey'
     developerConsent?: ConsentChoice
+    webhookConsent?: { disclosureId: string; allow: true; version: 1 }
     surveyRevision: number
     answers: Record<string, {
       type: SurveyQuestionType
@@ -189,6 +203,13 @@ export async function recordReviewHandoff(input: {
 
 export async function withdrawSurveySharing(receipt: string): Promise<boolean> {
   const data = await apiRequest<unknown>('/public-interview/feedback-consent/withdraw', {
+    method: 'POST', body: { receipt },
+  })
+  return z.object({ withdrawn: z.boolean() }).parse(data).withdrawn
+}
+
+export async function withdrawWebhookConsent(receipt: string): Promise<boolean> {
+  const data = await apiRequest<unknown>('/public-interview/webhook-consent/withdraw', {
     method: 'POST', body: { receipt },
   })
   return z.object({ withdrawn: z.boolean() }).parse(data).withdrawn
