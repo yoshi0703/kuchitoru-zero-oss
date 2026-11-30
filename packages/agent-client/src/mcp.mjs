@@ -3,11 +3,12 @@ import { createInterface } from 'node:readline'
 import { loadCredentials } from './config.mjs'
 import { errorEnvelope } from './errors.mjs'
 import { callDeveloperApi } from './http-client.mjs'
-import { operations, prepareOperation, toolDefinitions } from './operations.mjs'
+import { operationForTool, prepareOperation, toolDefinitions } from './operations.mjs'
 import { isObject } from './schema.mjs'
 
 const serverInfo = { name: 'kuchitoru-zero-community', version: '0.1.0' }
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
+const structuredOutputVersions = new Set(['2025-11-25', '2025-06-18'])
 const maxLineBytes = 256 * 1024
 
 function rpcError(id, code, message) {
@@ -34,7 +35,7 @@ export async function runStdio() {
 
   function toolResult(value, isError = false) {
     const result = { content: [{ type: 'text', text: JSON.stringify(value) }] }
-    if (protocolVersions.indexOf(protocolVersion) <= 1) result.structuredContent = value
+    if (!isError && structuredOutputVersions.has(protocolVersion)) result.structuredContent = value
     if (isError) result.isError = true
     return result
   }
@@ -60,20 +61,21 @@ export async function runStdio() {
     if (!ready) return rpcError(id, -32002, 'Complete MCP initialization first')
     if (method === 'tools/list') {
       if (params?.cursor !== undefined) return rpcError(id, -32602, 'This tool list is not paginated')
-      return rpcResult(id, { tools: toolDefinitions() })
+      return rpcResult(id, { tools: toolDefinitions(structuredOutputVersions.has(protocolVersion)) })
     }
     if (method === 'tools/call') {
-      if (typeof params?.name !== 'string' || !Object.hasOwn(operations, params.name)) {
+      const operation = operationForTool(params?.name)
+      if (operation === undefined) {
         return rpcError(id, -32602, 'Use a supported tool name from tools/list')
       }
       const input = Object.hasOwn(params, 'arguments') ? params.arguments : {}
       try {
-        prepareOperation(params.name, input)
+        prepareOperation(operation, input)
       } catch (error) {
         return rpcError(id, -32602, errorEnvelope(error).error.message)
       }
       try {
-        const result = await callDeveloperApi(loadCredentials, params.name, input)
+        const result = await callDeveloperApi(loadCredentials, operation, input)
         return rpcResult(id, toolResult(result))
       } catch (error) {
         return rpcResult(id, toolResult(errorEnvelope(error), true))

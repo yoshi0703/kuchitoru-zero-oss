@@ -18,18 +18,20 @@ test('the HTTP registry routes every read and write to the Developer API', async
     ['audit', location, '/locations/demo/audit', one(firstParty)],
     ['improvements', location, '/locations/demo/improvements', page([{ id: 'item-1', ...firstParty }])],
     ['history', location, '/locations/demo/history', page([{ id: 'event-1' }])],
-    ['proposal', { proposalId: 'proposal-1' }, '/proposals/proposal-1', one({ id: 'proposal-1', ...firstParty })],
-    ['create_draft', { ...write, type: 'review_reply', evidence }, '/drafts',
+    ['proposal', { ...location, proposalId: 'proposal-1' }, '/locations/demo/proposals/proposal-1',
+      one({ id: 'proposal-1', ...firstParty })],
+    ['create_draft', { ...write, type: 'review_reply', evidence }, '/locations/demo/drafts',
       one({ id: 'draft-1', type: 'review_reply', ...firstParty })],
-    ['create_draft', { ...write, type: 'post', evidence }, '/drafts',
+    ['create_draft', { ...write, type: 'post', evidence }, '/locations/demo/drafts',
       one({ id: 'draft-2', type: 'post', ...firstParty })],
-    ['create_proposal', { ...write, ...body }, '/proposals', one({ id: 'proposal-1', ...firstParty })],
-    ['create_report', { ...write, ...body }, '/reports', one({ id: 'report-1', ...firstParty })],
+    ['create_proposal', { ...write, ...body }, '/locations/demo/proposals', one({ id: 'proposal-1', ...firstParty })],
+    ['create_report', { ...write, ...body }, '/locations/demo/reports', one({ id: 'report-1', ...firstParty })],
   ]
   const { env, requests } = await fixture(t, (_, count) => cases[count - 1][3])
   for (const [index, [name, args, path, [, result]]] of cases.entries()) {
     assert.deepEqual(await callDeveloperApi(() => loadCredentials(env), name, args), result)
     const { idempotencyKey, ...fields } = args
+    delete fields.locationId
     assert.deepEqual(requests[index], {
       method: idempotencyKey ? 'POST' : 'GET', url: api + path, token: `Bearer ${token}`,
       body: idempotencyKey ? fields : undefined, key: idempotencyKey,

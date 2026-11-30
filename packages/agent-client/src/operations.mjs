@@ -47,12 +47,15 @@ const reportRecord = object({
   id, provenance, title, summary: text, status, evidence, createdAt: stamp,
 }, ['id', 'provenance'])
 
-function read(description, path, inputSchema, output, list = false) {
-  return { description, method: 'GET', path, inputSchema, output, list }
+function read(toolName, description, path, inputSchema, output, list = false) {
+  const outputSchema = list
+    ? object({ data: array(output), nextCursor: { type: ['string', 'null'] } }, ['data', 'nextCursor'])
+    : object({ data: output }, ['data'])
+  return { toolName, description, method: 'GET', path, inputSchema, outputSchema }
 }
 
-function mutate(description, path, inputSchema, output) {
-  return { description, method: 'POST', path: () => path, inputSchema, output }
+function mutate(toolName, description, path, inputSchema, output) {
+  return { toolName, description, method: 'POST', path, inputSchema, outputSchema: object({ data: output }, ['data']) }
 }
 
 const locationPath = ({ locationId }) => `/locations/${encodeURIComponent(locationId)}`
@@ -61,22 +64,23 @@ const locationInput = object(location, ['locationId'])
 const locationPage = object({ ...location, ...pagination }, ['locationId'])
 
 export const operations = Object.freeze({
-  locations: read('List locations available to the scoped token.', () => '/locations',
+  locations: read('list_locations', 'List locations available to the scoped token.', () => '/locations',
     object(pagination), locationRecord, true),
-  location: read('Get a location by ID.', locationPath, locationInput, locationRecord),
-  feedback: read('List first-party visitor feedback for a location.', section('feedback'),
+  location: read('get_location', 'Get a location by ID.', locationPath, locationInput, locationRecord),
+  feedback: read('list_feedback', 'List first-party visitor feedback for a location.', section('feedback'),
     locationPage, feedbackRecord, true),
-  feedback_analysis: read('Get the first-party feedback analysis for a location.', section('feedback/analysis'),
+  feedback_analysis: read('get_feedback_analysis', 'Get the first-party feedback analysis for a location.', section('feedback/analysis'),
     locationInput, analysisRecord),
-  rankings: read('List stored keyword rank observations for a location.', section('rankings'),
+  rankings: read('list_rankings', 'List stored keyword rank observations for a location.', section('rankings'),
     locationPage, rankingRecord, true),
-  audit: read('Get the stored location audit.', section('audit'), locationInput, auditRecord),
-  improvements: read('List location improvement items.', section('improvements'),
+  audit: read('get_location_audit', 'Get the stored location audit.', section('audit'), locationInput, auditRecord),
+  improvements: read('list_improvements', 'List location improvement items.', section('improvements'),
     locationPage, improvementRecord, true),
-  history: read('List location activity metadata.', section('history'), locationPage, historyRecord, true),
+  history: read('list_location_history', 'List location activity metadata.', section('history'), locationPage, historyRecord, true),
   create_draft: mutate(
+    'create_draft',
     'Create an evidence-backed draft. Review drafts require the participating visitor’s exact words. Drafts stay internal.',
-    '/drafts',
+    section('drafts'),
     object({
       ...write, type: draftType, evidence,
       visitorParticipating: { type: 'boolean', enum: [true] }, visitorText: text,
@@ -84,19 +88,22 @@ export const operations = Object.freeze({
     draftRecord,
   ),
   create_proposal: mutate(
+    'create_proposal',
     'Record an evidence-backed proposal for operator review. This records the proposal only.',
-    '/proposals',
+    section('proposals'),
     object({ ...write, title, summary: text, evidence }, [...writeRequired, 'title', 'summary', 'evidence']),
     proposalRecord,
   ),
   create_report: mutate(
+    'create_report',
     'Record an internal, evidence-backed location report.',
-    '/reports',
+    section('reports'),
     object({ ...write, title, summary: text, evidence }, [...writeRequired, 'title', 'summary', 'evidence']),
     reportRecord,
   ),
-  proposal: read('Get a proposal and its recorded status by ID.', ({ proposalId }) =>
-    `/proposals/${encodeURIComponent(proposalId)}`, object({ proposalId: id }, ['proposalId']), proposalRecord),
+  proposal: read('get_proposal', 'Get a proposal and its recorded status for a location.',
+    (args) => `${locationPath(args)}/proposals/${encodeURIComponent(args.proposalId)}`,
+    object({ ...location, proposalId: id }, ['locationId', 'proposalId']), proposalRecord),
 })
 
 export function prepareOperation(name, input) {
@@ -122,11 +129,18 @@ export function prepareOperation(name, input) {
   return { operation, args }
 }
 
-export function toolDefinitions() {
-  return Object.entries(operations).map(([name, operation]) => ({
-    name,
+const operationByTool = new Map(Object.entries(operations).map(([key, operation]) => [operation.toolName, key]))
+
+export function operationForTool(name) {
+  return operationByTool.get(name)
+}
+
+export function toolDefinitions(includeOutputSchema = true) {
+  return Object.values(operations).map((operation) => ({
+    name: operation.toolName,
     description: operation.description,
     inputSchema: operation.inputSchema,
+    ...(includeOutputSchema ? { outputSchema: operation.outputSchema } : {}),
     annotations: { readOnlyHint: operation.method === 'GET', openWorldHint: false },
   }))
 }

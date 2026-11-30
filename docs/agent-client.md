@@ -19,13 +19,13 @@ For automation, pipe a token directly from your secret manager into `auth login 
 
 ## CLI
 
-`kuchitoru.mjs --help` lists commands. `kuchitoru.mjs operations` lists the same argument schemas as MCP `tools/list`. Use `<operation> --help` for a single schema.
+`kuchitoru.mjs --help` lists commands. `kuchitoru.mjs operations` lists the input and output schemas from the MCP registry. Use `<operation> --help` for a single operation.
 
 ```sh
 ./packages/agent-client/bin/kuchitoru.mjs location --location-id demo-location
 ./packages/agent-client/bin/kuchitoru.mjs feedback --location-id demo-location --limit 10
 ./packages/agent-client/bin/kuchitoru.mjs feedback --location-id demo-location --limit 10 --cursor 'cursor-from-previous-page'
-./packages/agent-client/bin/kuchitoru.mjs proposal --proposal-id demo-proposal
+./packages/agent-client/bin/kuchitoru.mjs proposal --location-id demo-location --proposal-id demo-proposal
 ```
 
 List operations accept a positive integer `limit` and an opaque `cursor`. Pass the last response’s `nextCursor` unchanged. A null cursor ends pagination. The CLI writes successful JSON to stdout and an error envelope to stderr. Exit code `2` indicates invalid usage or operation arguments. Exit code `1` indicates a runtime failure.
@@ -61,29 +61,29 @@ Use the host’s equivalent local stdio settings when it uses another config for
 The server reads and writes one JSON-RPC message per line. The host sends `initialize` and then the `notifications/initialized` notification before tool discovery or execution. For example, after initialization the host can send:
 
 ```json
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"feedback","arguments":{"locationId":"demo-location","limit":10}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_feedback","arguments":{"locationId":"demo-location","limit":10}}}
 ```
 
-Tool results carry JSON in a text content block. MCP versions from `2025-06-18` also receive the same value in `structuredContent`. Developer API failures are tool results with `isError: true`. Malformed RPC messages, unknown tools, and invalid tool arguments receive JSON-RPC errors.
+For MCP versions from `2025-06-18`, `tools/list` advertises an `outputSchema` for each tool. Successful calls return a `structuredContent` object validated against that schema and carry the same JSON in a text content block. Older versions receive the text block. Developer API failures use `isError: true` with an error envelope in text. Malformed RPC messages, unknown tools, and invalid tool arguments receive JSON-RPC errors.
 
 ## Operations and Stream C integration
 
-Paths are relative to `/functions/v1/developer-api/v1`. Location subresources use the location ID as a path segment. Creation requests use a top-level collection and carry the location ID in the JSON body. The CLI maps hyphens to underscores for MCP names.
+Paths are relative to `/functions/v1/developer-api/v1`. Each store operation takes a `locationId` argument and uses it in `/locations/{locationId}`. For writes, the client removes `locationId` and `idempotencyKey` from the JSON payload because the path and header carry them. Proposal lookup takes both `locationId` and `proposalId`.
 
-| CLI | Method and path | Success |
-| --- | --- | --- |
-| `locations` | `GET /locations` | List |
-| `location` | `GET /locations/{id}` | Single |
-| `feedback` | `GET /locations/{id}/feedback` | List |
-| `feedback-analysis` | `GET /locations/{id}/feedback/analysis` | Single |
-| `rankings` | `GET /locations/{id}/rankings` | List |
-| `audit` | `GET /locations/{id}/audit` | Single |
-| `improvements` | `GET /locations/{id}/improvements` | List |
-| `history` | `GET /locations/{id}/history` | List |
-| `create-draft` | `POST /drafts` | Single |
-| `create-proposal` | `POST /proposals` | Single |
-| `create-report` | `POST /reports` | Single |
-| `proposal` | `GET /proposals/{proposalId}` | Single |
+| CLI | MCP | Method and path | Success |
+| --- | --- | --- | --- |
+| `locations` | `list_locations` | `GET /locations` | List |
+| `location` | `get_location` | `GET /locations/{locationId}` | Single |
+| `feedback` | `list_feedback` | `GET /locations/{locationId}/feedback` | List |
+| `feedback-analysis` | `get_feedback_analysis` | `GET /locations/{locationId}/feedback/analysis` | Single |
+| `rankings` | `list_rankings` | `GET /locations/{locationId}/rankings` | List |
+| `audit` | `get_location_audit` | `GET /locations/{locationId}/audit` | Single |
+| `improvements` | `list_improvements` | `GET /locations/{locationId}/improvements` | List |
+| `history` | `list_location_history` | `GET /locations/{locationId}/history` | List |
+| `create-draft` | `create_draft` | `POST /locations/{locationId}/drafts` | Single |
+| `create-proposal` | `create_proposal` | `POST /locations/{locationId}/proposals` | Single |
+| `create-report` | `create_report` | `POST /locations/{locationId}/reports` | Single |
+| `proposal` | `get_proposal` | `GET /locations/{locationId}/proposals/{proposalId}` | Single |
 
 Single responses use `{data: {...}}`. Lists use `{data: [...], nextCursor: string | null}`. The client reads `{error: {code, message}}` failures and returns the status, a safe code, a client-written message, and a valid `retryAfter` when present. On `401` check token validity. On `403` check scope and location access. On `404`, `405`, or `501` treat the operation as unavailable. On `422` correct the arguments or evidence. On `429` wait for `Retry-After` when supplied. Each call makes one HTTP request with a 30-second timeout and stops on failure.
 
@@ -91,18 +91,18 @@ Draft, proposal, and report inputs require a nonempty `evidence` array of `{id, 
 
 The client projects responses to the fields in [the operation registry](../packages/agent-client/src/operations.mjs). It requires `provenance: "first_party"` for feedback, analysis, rankings, audits, improvement items, drafts, proposals, and reports. Location and history results expose only normalized metadata. An unrecognized provenance or invalid response shape stops the operation. The configured API is responsible for providing accurate provenance. Drafts and proposals are internal records for operator review. The registry contains only the tabled operations.
 
-The checkout used for Stream D did not contain the Stream C REST implementation. The route grouping, pagination assignments, mutation fields, and response projections above describe the assumptions exercised by Stream D’s synthetic fixtures. Validate them with the real API during C+D integration, including token scope, evidence ownership, and idempotent replay.
+Stream D’s synthetic tests exercise the routes, pagination, mutation fields, and response projections above. The real API check awaits the Stream C branch and its OpenAPI. The integration must record unavailable operations and compare paths, payloads, and envelopes with the running API. It must also check token scope, evidence ownership, and idempotent replay against synthetic records.
 
 ## Agent Skills
 
 The six skills are under [`.agents/skills`](../.agents/skills). From the checkout they are available to hosts that discover skills there. For another host, install the six directories in its supported Agent Skills directory. The skills use the local MCP tools or their corresponding CLI commands.
 
-- **Review location feedback** summarizes first-party feedback and reported themes.
-- **Prepare a visitor review draft** preserves a participating visitor’s exact text.
-- **Draft a location review reply** prepares a business-voice response grounded in first-party feedback.
-- **Draft a location post** prepares an internal business announcement draft using verified facts.
-- **Propose location improvements** records an evidence-backed proposal and reads its status.
-- **Report location performance** assembles an internal report from stored location signals.
+- **Diagnose store performance** connects stored audit, feedback, rankings, and history to actionable findings.
+- **Propose store improvements** prioritizes evidence-backed work and records internal proposals when requested.
+- **Analyze store reviews** summarizes verified visitor feedback and supports internal drafts that preserve visitor authorship.
+- **Analyze store competitors** compares comparable, verified measurements when available. The current registry provides store rankings and audits. It has no dedicated competitor data operation.
+- **Report monthly store performance** builds a calendar-month report with coverage and comparable trends.
+- **Manage multiple stores** compares authorized locations and keeps evidence and writes scoped to each store.
 
 Run the client suites from the checkout root. All requests go to synthetic loopback fixtures.
 

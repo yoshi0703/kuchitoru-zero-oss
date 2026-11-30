@@ -147,7 +147,7 @@ async function run([command, ...args]) {
     throw new ClientError('USAGE', 'Choose a listed operation from kuchitoru --help.')
   }
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
-    writeJson(stdout, { data: toolDefinitions().find((tool) => tool.name === name) })
+    writeJson(stdout, { data: toolDefinitions().find((tool) => tool.name === operations[name].toolName) })
     return
   }
   const input = await operationInput(operations[name], args)

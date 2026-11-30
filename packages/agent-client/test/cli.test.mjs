@@ -10,7 +10,11 @@ test('CLI discovers operations, saves a private origin-bound token, paginates, a
 
   const discovery = await cli(env, ['operations'])
   assert.equal(discovery.code, 0)
-  assert.equal(JSON.parse(discovery.out).data.length, 12)
+  const definitions = JSON.parse(discovery.out).data
+  assert.equal(definitions.length, 12)
+  assert.ok(definitions.every((tool) => tool.outputSchema?.type === 'object'))
+  const help = await cli(env, ['feedback-analysis', '--help'])
+  assert.equal(JSON.parse(help.out).data.name, 'get_feedback_analysis')
   const unknown = await cli(env, ['locations'])
   assert.equal(JSON.parse(unknown.err).error.code, 'AUTH_REQUIRED')
   assert.equal(requests.length, 0)
@@ -79,6 +83,7 @@ test('CLI validates draft evidence and participation before mutation, and preser
     rawProviderResponse: { review: 'external' },
   }))
   for (const invalid of [
+    { ...input, locationId: undefined },
     { ...input, visitorParticipating: false },
     { ...input, visitorText: undefined },
     { ...input, evidence: [] },
@@ -98,9 +103,9 @@ test('CLI validates draft evidence and participation before mutation, and preser
   assert.deepEqual(JSON.parse(result.out), {
     data: { id: 'draft-1', type: 'review', provenance: 'first_party', text: visitorText },
   })
-  const { idempotencyKey, ...body } = input
+  const body = { type: 'review', evidence, visitorParticipating: true, visitorText }
   assert.deepEqual(requests[0], {
-    method: 'POST', url: `${api}/drafts`, token: `Bearer ${token}`, key: idempotencyKey, body,
+    method: 'POST', url: `${api}/locations/demo/drafts`, token: `Bearer ${token}`, key, body,
   })
   const rejected = await cli(env, ['create-draft', '--input', '-'], JSON.stringify(input))
   assert.equal(JSON.parse(rejected.err).error.code, 'INVALID_RESPONSE')
@@ -110,17 +115,33 @@ test('CLI validates draft evidence and participation before mutation, and preser
 test('CLI accepts a JSON mutation file and blocks an embedded bearer credential', async (t) => {
   const { env, requests } = await fixture(t, () => one({ id: 'report-1', provenance: 'first_party' }))
   const inputPath = `${env.KUCHITORU_CONFIG}.input`
-  const body = { locationId: 'demo', title: 'Synthetic report', summary: 'One recorded observation.', evidence }
-  await writeFile(inputPath, JSON.stringify({ ...body, idempotencyKey: key, summary: token }))
+  const body = { title: 'Synthetic report', summary: 'One recorded observation.', evidence }
+  const input = { ...body, locationId: 'demo', idempotencyKey: key }
+  await writeFile(inputPath, JSON.stringify({ ...input, summary: token }))
   const rejected = await cli(env, ['create-report', '--input', inputPath])
   assert.equal(JSON.parse(rejected.err).error.code, 'INVALID_ARGUMENTS')
   assert.ok(!rejected.err.includes(token))
   assert.equal(requests.length, 0)
 
-  await writeFile(inputPath, JSON.stringify({ ...body, idempotencyKey: key }))
+  await writeFile(inputPath, JSON.stringify(input))
   const result = await cli(env, ['create-report', '--input', inputPath])
   assert.deepEqual(JSON.parse(result.out), { data: { id: 'report-1', provenance: 'first_party' } })
   assert.deepEqual(requests[0], {
-    method: 'POST', url: `${api}/reports`, token: `Bearer ${token}`, key, body,
+    method: 'POST', url: `${api}/locations/demo/reports`, token: `Bearer ${token}`, key, body,
   })
+})
+
+test('CLI requires a location for proposal lookup and keeps each lookup store-scoped', async (t) => {
+  const result = { id: 'proposal-1', provenance: 'first_party' }
+  const { env, requests } = await fixture(t, () => one(result))
+  assert.equal((await cli(env, ['proposal', '--proposal-id', result.id])).code, 2)
+  assert.equal(requests.length, 0)
+  for (const locationId of ['demo-a', 'demo-b']) {
+    const reply = await cli(env, ['proposal', '--location-id', locationId, '--proposal-id', result.id])
+    assert.deepEqual(JSON.parse(reply.out), { data: result })
+  }
+  assert.deepEqual(requests.map(({ url }) => url), [
+    `${api}/locations/demo-a/proposals/proposal-1`,
+    `${api}/locations/demo-b/proposals/proposal-1`,
+  ])
 })

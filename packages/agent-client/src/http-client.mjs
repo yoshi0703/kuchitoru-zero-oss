@@ -49,17 +49,11 @@ function responseError(response, payload, token) {
 }
 
 function resultEnvelope(operation, payload) {
-  if (!isObject(payload) || !Object.hasOwn(payload, 'data') || Object.hasOwn(payload, 'error')) return undefined
-  if (operation.list) {
-    if (!Array.isArray(payload.data) ||
-        (payload.nextCursor !== null && typeof payload.nextCursor !== 'string')) return undefined
-    const data = payload.data.map((item) => validate(operation.output, item, true))
-    if (data.includes(undefined)) return undefined
-    return { data, nextCursor: payload.nextCursor }
+  if (!isObject(payload) || Object.hasOwn(payload, 'error')) return undefined
+  if (Object.hasOwn(payload, 'nextCursor') && !Object.hasOwn(operation.outputSchema.properties, 'nextCursor')) {
+    return undefined
   }
-  if (Object.hasOwn(payload, 'nextCursor')) return undefined
-  const data = validate(operation.output, payload.data, true)
-  return data === undefined ? undefined : { data }
+  return validate(operation.outputSchema, payload, true)
 }
 
 function containsCredential(value, token) {
@@ -80,7 +74,6 @@ export async function callDeveloperApi(loadCredentials, name, input) {
   }
   const url = new URL(apiPath + operation.path(args), origin)
   const headers = { accept: 'application/json', authorization: `Bearer ${token}` }
-  const { idempotencyKey, ...body } = args
   const options = {
     method: operation.method,
     headers,
@@ -88,6 +81,8 @@ export async function callDeveloperApi(loadCredentials, name, input) {
     signal: AbortSignal.timeout(30_000),
   }
   if (operation.method === 'POST') {
+    const { idempotencyKey, ...body } = args
+    delete body.locationId
     headers['content-type'] = 'application/json'
     headers['idempotency-key'] = idempotencyKey
     options.body = JSON.stringify(body)
