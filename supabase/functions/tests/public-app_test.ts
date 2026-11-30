@@ -1,3 +1,4 @@
+import { appError } from "../_shared/http.ts";
 import type { MiddlewareHandler } from "hono";
 import { SecretDeriver } from "../_shared/ai-credentials.ts";
 import {
@@ -16,15 +17,26 @@ const mutationKey = "22222222-2222-4222-8222-222222222222";
 const interviewToken = "a".repeat(43);
 const keyBase64 = btoa(String.fromCharCode(...new Array(32).fill(9)));
 
-const authMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
-  c.set("supabaseContext", {
-    userClaims: null,
-    jwtClaims: null,
-    supabase: {} as never,
-    supabaseAdmin: {} as never,
-  });
-  await next();
-};
+function fixtureAuth(
+  rpc: (name: string, input?: Record<string, unknown>) => unknown = (name) =>
+    name === "internal_reserve_byok_call_v1" ? "reserved" : true,
+): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    c.set("supabaseContext", {
+      userClaims: null,
+      jwtClaims: null,
+      supabase: {} as never,
+      supabaseAdmin: {
+        schema: () => ({
+          rpc: (name: string, input?: Record<string, unknown>) =>
+            Promise.resolve({ data: rpc(name, input), error: null }),
+        }),
+      } as unknown as AppEnv["Variables"]["supabaseContext"]["supabaseAdmin"],
+    });
+    await next();
+  };
+}
+const authMiddleware = fixtureAuth();
 
 const cipher = {
   encrypt: () => Promise.reject(new Error("unused")),
@@ -1332,4 +1344,138 @@ Deno.test("generation fails closed without the BYOK repository contract", async 
       ),
     "INVALID_BYOK_CREDENTIAL_REPOSITORY",
   );
+});
+
+Deno.test("review dispatch is fenced by its reservation and preserves safe recovery", async () => {
+  const operationId = crypto.randomUUID();
+  const storeId = crypto.randomUUID();
+  let reservation = "limit";
+  let providerFailure: Error | undefined;
+  let replay = false;
+  let dispatches = 0;
+  const outcomes: unknown[] = [];
+  const failures: string[] = [];
+  const app = createPublicInterviewApp({
+    allowedOrigins: new Set([origin]),
+    authMiddleware: fixtureAuth((name, input) => {
+      if (name === "internal_reserve_byok_call_v1") {
+        assertEquals(input?.p_operation_id, operationId);
+        assertEquals(input?.p_store_id, storeId);
+        assertEquals(input?.p_session_id, sessionId);
+        assertEquals(input?.p_scope, "review");
+        assert(/^[a-f0-9]{64}$/.test(String(input?.p_token_hash)));
+        return reservation;
+      }
+      assertEquals(name, "internal_settle_byok_call_v1");
+      outcomes.push([
+        input?.p_outcome,
+        input?.p_input_tokens,
+        input?.p_output_tokens,
+      ]);
+      return true;
+    }),
+    repository: () =>
+      ({
+        claimReview: () =>
+          Promise.resolve({
+            operation_id: operationId,
+            store_id: storeId,
+            replayed: replay,
+            review_text: "Synthetic draft",
+            remaining_rewrites: 2,
+            generation_source: "ai",
+          }),
+        completeReviewResult: () =>
+          Promise.resolve({
+            review_text: "Synthetic draft",
+            remaining_rewrites: 2,
+            generation_source: "ai",
+          }),
+        getActiveConnection: () =>
+          Promise.resolve({
+            storeId,
+            provider: "openai",
+            model: "openai-test-model",
+            ciphertext: "fixture",
+            iv: "fixture",
+            keyVersion: 1,
+            keyLast4: "test",
+          }),
+        getInterviewContext: () => Promise.resolve({ storeId, sessionId }),
+        failOperation: (_id: string, error: string) => {
+          failures.push(error);
+          return Promise.resolve();
+        },
+      }) as never,
+    credentialCipher: {
+      ...cipher,
+      decrypt: () => Promise.resolve("synthetic fixture"),
+    },
+    secretDeriver: await SecretDeriver.create(keyBase64, keyBase64),
+    turnstile: { verify: () => Promise.resolve(true) },
+    models,
+    providerFactory: () =>
+      ({
+        generateReview: () => {
+          assertEquals(reservation, "reserved");
+          dispatches++;
+          return providerFailure
+            ? Promise.reject(providerFailure)
+            : Promise.resolve({
+              text: "Synthetic draft",
+              provider: "openai",
+              model: "openai-test-model",
+              inputTokens: 12,
+              outputTokens: null,
+              generatedCharacters: 15,
+              providerRequestId: null,
+            });
+        },
+      }) as never,
+  });
+  const review = () =>
+    app.request(`/public-interview/sessions/${sessionId}/review`, {
+      method: "POST",
+      headers: {
+        "Idempotency-Key": crypto.randomUUID(),
+        "X-Interview-Token": interviewToken,
+      },
+    });
+
+  const limited = await review();
+  assertEquals(limited.status, 429);
+  assertEquals((await limited.json()).data.answerSaved, true);
+  assertEquals(dispatches, 0);
+  assertEquals(failures, ["AI_BYOK_DAILY_LIMIT_REACHED"]);
+
+  reservation = "reserved";
+  providerFailure = appError(
+    "AI_PROVIDER_RATE_LIMITED",
+    "synthetic congestion",
+    429,
+  );
+  const throttled = await review();
+  assertEquals(throttled.status, 429);
+  assertEquals(throttled.headers.get("Retry-After"), "60");
+  assertEquals((await throttled.json()).data.answerSaved, true);
+  assertEquals(dispatches, 1);
+  assertEquals(outcomes[0], ["failed", null, null]);
+
+  providerFailure = appError("AI_PROVIDER_TIMEOUT", "synthetic timeout", 504);
+  assertEquals((await review()).status, 503);
+  assertEquals(dispatches, 2);
+  assertEquals(outcomes[1], ["attention_required", null, null]);
+
+  reservation = "duplicate";
+  assertEquals((await review()).status, 503);
+  assertEquals(dispatches, 2);
+
+  reservation = "reserved";
+  providerFailure = undefined;
+  assertEquals((await review()).status, 200);
+  assertEquals(outcomes[2], ["succeeded", 12, null]);
+  assertEquals(dispatches, 3);
+  replay = true;
+  assertEquals((await review()).status, 200);
+  assertEquals(dispatches, 3);
 });

@@ -1,3 +1,4 @@
+import { runByokProviderCall } from "../_shared/byok-daily-calls.ts";
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import type {
@@ -370,6 +371,25 @@ async function rejectGeneration(
   // Each client retry uses a fresh operation id, so this private operation
   // ledger retains every failed attempt and its specific internal reason.
   await repository.failOperation(operationId, errorCode).catch(() => undefined);
+  if (errorCode === "AI_BYOK_DAILY_LIMIT_REACHED") {
+    throw appError(
+      errorCode,
+      "口コミ文の作成は1日の上限に達しました。",
+      429,
+      false,
+      true,
+    );
+  }
+  if (errorCode === "AI_PROVIDER_RATE_LIMITED") {
+    throw new AppError({
+      code: errorCode,
+      message: "AIの利用が集中しています。時間をおいてお試しください。",
+      status: 429,
+      retryable: true,
+      retryAfter: 60,
+      answerSaved: true,
+    });
+  }
   throw publicGenerationError();
 }
 
@@ -890,7 +910,19 @@ export function createPublicInterviewApp(
         sessionId,
         operation: "review_generation",
         requestId: c.get("requestId"),
-      });
+      }, (dispatch) =>
+        runByokProviderCall(
+          c.var.supabaseContext,
+          storeId,
+          operationId,
+          {
+            scope: "review",
+            sessionId,
+            tokenHash: authentication.hash,
+            credential: resolvedGeneration.credential.value,
+          },
+          dispatch,
+        ));
       return success(
         c,
         reviewResponse(
@@ -1025,7 +1057,19 @@ export function createPublicInterviewApp(
         operation: "review_rewrite",
         requestId: c.get("requestId"),
         currentReview,
-      });
+      }, (dispatch) =>
+        runByokProviderCall(
+          c.var.supabaseContext,
+          storeId,
+          operationId,
+          {
+            scope: "rewrite",
+            sessionId,
+            tokenHash: authentication.hash,
+            credential: resolvedGeneration.credential.value,
+          },
+          dispatch,
+        ));
       return success(
         c,
         reviewResponse(

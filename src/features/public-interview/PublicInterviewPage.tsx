@@ -93,6 +93,14 @@ function isSurveyAnswerComplete(
   return typeof value === 'string' && value !== 'other:' && value.trim().length > 0
 }
 
+function publicReviewError(error: unknown, copy: { dailyCallLimit: string; rateLimited: string; generationError: string }) {
+  if (error instanceof ApiError) {
+    if (error.code === 'AI_BYOK_DAILY_LIMIT_REACHED') return copy.dailyCallLimit
+    if (error.code === 'AI_PROVIDER_RATE_LIMITED') return copy.rateLimited
+  }
+  return copy.generationError
+}
+
 export function PublicInterviewPage() {
   const { publicSlug = '' } = useParams()
   const { locale } = useI18n()
@@ -234,8 +242,8 @@ export function PublicInterviewPage() {
         reviewKeyRef.current=createIdempotencyKey()
         const reviewResult=await generateReview({sessionId:state.session.sessionId,sessionToken:state.session.sessionToken,idempotencyKey:attemptKey,locale:state.session.locale})
         dispatch({type:'REVIEW_READY',review:reviewResult.review,remainingRewrites:reviewResult.remainingRewrites})
-      } catch {
-        dispatch({type:'REVIEW_FAILED',message:c.generationError})
+      } catch (error) {
+        dispatch({type:'REVIEW_FAILED', message:publicReviewError(error, c)})
       }
     } catch(caught){
       const error = caught instanceof ApiError
@@ -250,8 +258,8 @@ export function PublicInterviewPage() {
     const attemptKey=reviewKeyRef.current
     reviewKeyRef.current=createIdempotencyKey()
     try { const result=await generateReview({sessionId:session.sessionId,sessionToken:session.sessionToken,idempotencyKey:attemptKey,locale:session.locale});dispatch({type:'REVIEW_READY',review:result.review,remainingRewrites:result.remainingRewrites}) }
-    catch{dispatch({type:'REVIEW_FAILED',message:c.generationError})}
-  },[c.generationError])
+    catch(error){dispatch({type:'REVIEW_FAILED', message:publicReviewError(error, c)})}
+  },[c])
 
   const resume = async () => {
     if (state.phase !== 'resume-offer') return
@@ -333,7 +341,7 @@ export function PublicInterviewPage() {
   if(state.phase==='review-generating') return <InterviewShell name={state.store.name} progress={c.reviewPreparing}><div className="interview-centered">{state.status==='loading'?<LoadingState label={c.generating} />:<><Notice tone="error">{state.error}</Notice><p>{c.answersSaved}</p><Button onClick={()=>void createReview(state.session)}>{c.retry}</Button></>}{sharingReceipts}</div></InterviewShell>
   if(state.phase==='review-editing') {
     const save=async()=>{dispatch({type:'REVIEW_STATUS',status:'saving'});try{const result=await saveReviewEdit({sessionId:state.session.sessionId,sessionToken:state.session.sessionToken,review:state.review,idempotencyKey:saveReviewKeyRef.current});saveReviewKeyRef.current=createIdempotencyKey();copyHandoffKeyRef.current=createIdempotencyKey();googleHandoffKeyRef.current=createIdempotencyKey();dispatch({type:'REVIEW_READY',review:result.review,remainingRewrites:result.remainingRewrites});dispatch({type:'REVIEW_STATUS',status:'idle',message:c.saved})}catch{dispatch({type:'REVIEW_STATUS',status:'idle',error:c.saveError})}}
-    const rewrite=async()=>{dispatch({type:'REVIEW_STATUS',status:'rewriting'});const attemptKey=rewriteKeyRef.current;rewriteKeyRef.current=createIdempotencyKey();try{const result=await rewriteReview({sessionId:state.session.sessionId,sessionToken:state.session.sessionToken,idempotencyKey:attemptKey,locale:state.session.locale});saveReviewKeyRef.current=createIdempotencyKey();copyHandoffKeyRef.current=createIdempotencyKey();googleHandoffKeyRef.current=createIdempotencyKey();dispatch({type:'REVIEW_READY',review:result.review,remainingRewrites:result.remainingRewrites})}catch{dispatch({type:'REVIEW_STATUS',status:'idle',error:c.generationError})}}
+    const rewrite=async()=>{dispatch({type:'REVIEW_STATUS',status:'rewriting'});const attemptKey=rewriteKeyRef.current;rewriteKeyRef.current=createIdempotencyKey();try{const result=await rewriteReview({sessionId:state.session.sessionId,sessionToken:state.session.sessionToken,idempotencyKey:attemptKey,locale:state.session.locale});saveReviewKeyRef.current=createIdempotencyKey();copyHandoffKeyRef.current=createIdempotencyKey();googleHandoffKeyRef.current=createIdempotencyKey();dispatch({type:'REVIEW_READY',review:result.review,remainingRewrites:result.remainingRewrites})}catch(error){dispatch({type:'REVIEW_STATUS',status:'idle',error:publicReviewError(error, c)})}}
     const selectReviewText=()=>{reviewEditorRef.current?.focus();reviewEditorRef.current?.select()}
     const copy=async(source:'editor'|'dialog')=>{dispatch({type:'REVIEW_STATUS',status:'copying'});try{const copied=await copyText(state.review);if(!copied)throw new Error(source === 'editor' ? c.copyEditorFallback : c.copyDialogFallback);await recordReviewHandoff({sessionId:state.session.sessionId,sessionToken:state.session.sessionToken,eventType:'review_text_copied',editedReview:state.review,idempotencyKey:copyHandoffKeyRef.current});copyHandoffKeyRef.current=createIdempotencyKey();dispatch({type:'REVIEW_STATUS',status:'idle',message:c.copied})}catch{selectReviewText();dispatch({type:'REVIEW_STATUS',status:'idle',error:source === 'editor' ? c.copyEditorFallback : c.copyDialogFallback})}}
     // Only the confirmation dialog's primary button reaches this: the blank tab must open inside that synchronous click.
