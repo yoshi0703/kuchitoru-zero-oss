@@ -72,6 +72,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # Community policies use auth.jwt(), which GoTrue creates before serving /health.
+      auth:
+        condition: service_healthy
     environment:
       PGHOST: db
       PGPORT: ${POSTGRES_PORT}

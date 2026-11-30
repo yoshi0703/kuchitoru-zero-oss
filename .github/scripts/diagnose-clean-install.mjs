@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 if (process.env.RUNNER_ENVIRONMENT !== 'github-hosted'
@@ -8,6 +9,7 @@ if (process.env.RUNNER_ENVIRONMENT !== 'github-hosted'
 }
 
 const bundle = fileURLToPath(new URL('../../deploy/self-hosted/supabase/', import.meta.url))
+const migrationFiles = new Set(readdirSync(new URL('../../supabase/migrations/', import.meta.url)))
 const compose = ['compose', '--env-file', '.env', '-f', 'docker-compose.yml', '-f', '../community.compose.yml']
 const services = ['db', 'supavisor', 'auth', 'rest', 'functions', 'api-gw', 'community-migrate', 'web']
 const containerStates = new Set(['created', 'running', 'restarting', 'paused', 'exited', 'dead', 'removing'])
@@ -82,6 +84,19 @@ function labels(content) {
   }
 }
 
+function migrationFailure(content) {
+  const pattern = /^psql:\/community\/migrations\/([0-9]{14}_[A-Za-z0-9_-]{1,100}\.sql):([1-9][0-9]{0,6}): (?:ERROR|FATAL):[ \t]+([^\r\n]*)/gm
+  for (const [, file, line, message] of content.matchAll(pattern)) {
+    if (!migrationFiles.has(file)) continue
+    const reportedState = /^([0-9A-Z]{5}):[ \t]/.exec(message)?.[1]
+    if (/^(?:42883:[ \t]+)?function auth\.jwt\(\) does not exist[ \t]*$/.test(message)) {
+      return { file, line: Number(line), sqlstate: '42883', classification: 'AUTH_JWT_FUNCTION_MISSING' }
+    }
+    const sqlstate = sqlstates.some(([code]) => code === reportedState) ? reportedState : undefined
+    return { file, line: Number(line), sqlstate }
+  }
+}
+
 const containers = new Map()
 for (const service of services) {
   const id = docker([...compose, 'ps', '-a', '-q', service]).out.trim()
@@ -95,11 +110,14 @@ for (const service of services) {
     id])
   const [status, health, exit, oom, stateError] = state.out.trim().split('|')
   const log = docker(['logs', '--tail', '180', id])
+  const migration = service === 'community-migrate' ? migrationFailure(log.err + '\n' + log.out) : undefined
+  const reason = service === 'community-migrate' && exit === '3' ? 'migration-statement-failed' : exitReasons.get(exit)
   console.log(JSON.stringify({
     service,
     state: containerStates.has(status) ? status : 'unknown',
     health: healthStates.has(health) ? health : 'unknown',
-    process: oom === 'true' ? 'out-of-memory' : (exitReasons.get(exit) ?? 'other-exit'),
+    process: oom === 'true' ? 'out-of-memory' : (reason ?? 'other-exit'),
+    ...(migration ? { migration } : {}),
     ...labels([log.out, log.err, stateError].join('\n')),
   }))
 }
