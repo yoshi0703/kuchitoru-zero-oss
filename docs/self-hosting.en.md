@@ -59,6 +59,8 @@ INSTAGRAM_REDIRECT_URI=https://supabase.example.com/functions/v1/meo-api/oauth/i
 INSTAGRAM_API_VERSION=v25.0
 ```
 
+For key rotation on a running deployment, follow the [credential rotation guide](credential-rotation.en.md).
+
 Background jobs default to `MEO_JOBS_ENABLED=false`. Enable them only when a scheduler calls `meo-jobs`, using the generated `MEO_JOBS_TOKEN` as its bearer token.
 
 ## 4. Start

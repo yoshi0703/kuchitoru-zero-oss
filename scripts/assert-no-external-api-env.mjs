@@ -2,8 +2,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const forbiddenEnvironmentVariables = [
-  'AI_CREDENTIALS_MASTER_KEY_V1',
-  'AI_CREDENTIALS_MASTER_KEY_V2',
+  'AI_CREDENTIALS_MASTER_KEYS',
   'ANTHROPIC_API_KEY',
   'DEEPSEEK_API_KEY',
   'DATAFORSEO_LOGIN',
@@ -20,7 +19,10 @@ const forbiddenEnvironmentVariables = [
 ]
 
 export function populatedExternalSecretNames(environment = process.env) {
-  return forbiddenEnvironmentVariables.filter((name) => {
+  const versionedCredentialKeys = Object.keys(environment).filter((name) =>
+    /^AI_CREDENTIALS_MASTER_KEY_V[1-9][0-9]*$/.test(name),
+  )
+  return [...versionedCredentialKeys, ...forbiddenEnvironmentVariables].filter((name) => {
     const value = environment[name]
     return typeof value === 'string' && value.trim().length > 0
   })

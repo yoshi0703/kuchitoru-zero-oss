@@ -18,7 +18,8 @@ services:
       VERIFY_JWT: "false"
       ALLOWED_ORIGINS: ${SITE_URL}
       MEO_APP_ORIGIN: ${SITE_URL}
-      AI_CREDENTIALS_MASTER_KEY_V1: ${AI_CREDENTIALS_MASTER_KEY_V1}
+      AI_CREDENTIALS_MASTER_KEY_V1: ${AI_CREDENTIALS_MASTER_KEY_V1:-}
+      AI_CREDENTIALS_MASTER_KEYS: ${AI_CREDENTIALS_MASTER_KEYS:-}
       AI_CREDENTIALS_ACTIVE_KEY_VERSION: ${AI_CREDENTIALS_ACTIVE_KEY_VERSION:-1}
       SESSION_TOKEN_DERIVATION_KEY: ${SESSION_TOKEN_DERIVATION_KEY}
       RATE_LIMIT_HMAC_KEY: ${RATE_LIMIT_HMAC_KEY}
@@ -72,6 +73,26 @@ services:
       - ../../../supabase/migrations:/community/migrations:ro
       - ../migrate.sh:/community/migrate.sh:ro
     entrypoint: ["/bin/sh", "/community/migrate.sh"]
+
+  community-credentials:
+    build:
+      context: ../../..
+      dockerfile: deploy/self-hosted/credentials.Dockerfile
+    profiles: ["credentials"]
+    restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      DENO_DIR: /tmp/deno-cache
+      PGHOST: db
+      PGPORT: ${POSTGRES_PORT}
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      AI_CREDENTIALS_MASTER_KEY_V1: ${AI_CREDENTIALS_MASTER_KEY_V1:-}
+      AI_CREDENTIALS_MASTER_KEYS: ${AI_CREDENTIALS_MASTER_KEYS:-}
+      AI_CREDENTIALS_ACTIVE_KEY_VERSION: ${AI_CREDENTIALS_ACTIVE_KEY_VERSION:-1}
 
   community-seed:
     image: supabase/postgres:17.6.1.136

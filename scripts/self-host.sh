@@ -125,8 +125,19 @@ case "${1:-}" in
   seed)
     compose run --rm community-seed
     ;;
+  credentials)
+    if [ "$#" -ne 2 ] || { [ "$2" != "check" ] && [ "$2" != "rotate" ]; }; then
+      printf 'Usage: %s credentials {check|rotate}\n' "$0" >&2
+      exit 2
+    fi
+    [ -f "$BUNDLE_DIR/.env" ] || {
+      printf 'Prepare the self-hosted Compose bundle before rotating credentials.\n' >&2
+      exit 1
+    }
+    compose run --build --rm --no-deps -T community-credentials "$2"
+    ;;
   *)
-    printf 'Usage: %s {bootstrap|up|down|status|logs [service]|config|seed}\n' "$0" >&2
+    printf 'Usage: %s {bootstrap|up|down|status|logs [service]|config|seed|credentials {check|rotate}}\n' "$0" >&2
     exit 2
     ;;
 esac

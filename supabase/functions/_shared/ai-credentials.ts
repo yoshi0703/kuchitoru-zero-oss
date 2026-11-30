@@ -2,6 +2,11 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
+const MAX_KEY_VERSION = 32_767; // Both credential tables use a PostgreSQL smallint.
+
+function isKeyVersion(version: number): boolean {
+  return Number.isInteger(version) && version > 0 && version <= MAX_KEY_VERSION;
+}
 
 function decodeBase64(value: string): Uint8Array {
   const compact = value.trim();
@@ -74,21 +79,30 @@ export class VersionedCredentialCipher implements CredentialCipher {
     this.#activeVersion = activeVersion;
   }
 
+  get activeVersion(): number {
+    return this.#activeVersion;
+  }
+
   static async fromBase64Keys(
     keys: ReadonlyMap<number, string>,
     activeVersion: number,
   ): Promise<VersionedCredentialCipher> {
     if (
-      !Number.isSafeInteger(activeVersion) || activeVersion <= 0 ||
-      !keys.has(activeVersion)
+      !isKeyVersion(activeVersion) || !keys.has(activeVersion)
     ) throw new Error("INVALID_ACTIVE_KEY_VERSION");
     const imported = new Map<number, CryptoKey>();
+    const keyMaterial = new Set<string>();
     for (const [version, encoded] of keys) {
-      if (!Number.isSafeInteger(version) || version <= 0) {
+      if (!isKeyVersion(version)) {
         throw new Error("INVALID_KEY_VERSION");
       }
       const raw = decodeBase64(encoded);
       if (raw.byteLength !== 32) throw new Error("INVALID_MASTER_KEY_LENGTH");
+      const canonicalKey = encodeBase64Url(raw);
+      if (keyMaterial.has(canonicalKey)) {
+        throw new Error("DUPLICATE_MASTER_KEY");
+      }
+      keyMaterial.add(canonicalKey);
       imported.set(
         version,
         await crypto.subtle.importKey(
@@ -111,6 +125,18 @@ export class VersionedCredentialCipher implements CredentialCipher {
     for (const [name, value] of Object.entries(env)) {
       const match = /^AI_CREDENTIALS_MASTER_KEY_V([1-9][0-9]*)$/.exec(name);
       if (match && value) keys.set(Number(match[1]), value);
+    }
+    const keyRing = env.AI_CREDENTIALS_MASTER_KEYS?.trim();
+    if (keyRing) {
+      for (const entry of keyRing.split(",")) {
+        const match = /^([1-9][0-9]*)=([A-Za-z0-9+/]+={0,2})$/.exec(
+          entry.trim(),
+        );
+        if (!match) throw new Error("INVALID_MASTER_KEY_RING");
+        const version = Number(match[1]);
+        if (keys.has(version)) throw new Error("DUPLICATE_KEY_VERSION");
+        keys.set(version, match[2]);
+      }
     }
     return await VersionedCredentialCipher.fromBase64Keys(keys, activeVersion);
   }
