@@ -208,10 +208,12 @@ test('cached citations suppress exact Google review links while retaining search
   api.list.mockResolvedValueOnce({ items: [
     { id: 'review-fixture', source_name: 'Custom review fixture', url: 'https://search.google.com/local/writereview?placeid=abc123' },
     { id: 'search-fixture', source_name: 'Independent search fixture', url: 'https://search.google.com/search?q=opening+hours' },
+    { id: 'maps-search-fixture', source_name: 'Google Maps', url: 'https://www.google.com/maps/search/ramen' },
   ], nextCursor: null })
   renderPage(<AioWorkspacePage />, 'aio')
   fireEvent.click(await screen.findByRole('tab', { name: /サイテーション台帳/ }))
   expect(await screen.findByText('Independent search fixture')).toBeVisible()
+  expect(await screen.findByText('Google Maps', { exact: true })).toBeVisible()
   expect(screen.queryByText('Custom review fixture')).not.toBeInTheDocument()
 })
 
@@ -230,6 +232,7 @@ test('manual JSON-LD address and allowed links appear identically in preview and
   fireEvent.change(screen.getByLabelText('Image URL'), { target: { value: 'https://example.test/photo.png' } })
   fireEvent.change(screen.getByLabelText(/sameAs URLs/), { target: { value: [
     'https://example.test/about, https://search.google.com/search?q=fixture',
+    'https://www.google.com/maps/search/ramen',
     'https://search.google.com/local/writereview?placeid=abc123',
     'https://maps.app.goo.gl/example',
     'https://user:password@example.test/other',
@@ -243,7 +246,7 @@ test('manual JSON-LD address and allowed links appear identically in preview and
     address: { '@type': 'PostalAddress', streetAddress: '123 Manual Street',
       addressLocality: 'Sample City', addressRegion: 'Sample Region', postalCode: '12345' },
     image: 'https://example.test/photo.png',
-    sameAs: ['https://example.test/about', 'https://search.google.com/search?q=fixture'],
+    sameAs: ['https://example.test/about', 'https://search.google.com/search?q=fixture', 'https://www.google.com/maps/search/ramen'],
   })
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   try {

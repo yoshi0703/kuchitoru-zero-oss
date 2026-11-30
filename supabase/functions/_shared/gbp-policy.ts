@@ -1,4 +1,4 @@
-import { isGbpSourceUrl } from "./google-review-link.ts";
+import { isGbpCitationName, isGbpSourceUrl } from "./google-review-link.ts";
 import { appError } from "./http.ts";
 
 export const GBP_POLICY_DISABLED = "GBP_POLICY_DISABLED";
@@ -11,9 +11,6 @@ export function denyGbp(): void {
   );
 }
 
-const GBP_SOURCE_NAME =
-  /(?:\bgbp\b|google[-_\s]*(?:business|my[-_\s]+business|maps?|ビジネスプロフィール)|グーグル(?:ビジネスプロフィール|マップ))/i;
 export function isGbpCitation(name: unknown, url: unknown): boolean {
-  return (typeof name === "string" && GBP_SOURCE_NAME.test(name)) ||
-    isGbpSourceUrl(url);
+  return isGbpCitationName(name) || isGbpSourceUrl(url);
 }

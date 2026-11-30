@@ -1,4 +1,4 @@
-import { isGbpSourceUrl } from '../../../supabase/functions/_shared/google-review-link'
+import { isGbpCitationName, isGbpSourceUrl } from '../../../supabase/functions/_shared/google-review-link'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, FileJson, Upload } from 'lucide-react'
 import { useMemo, useState, type ChangeEvent } from 'react'
@@ -397,7 +397,7 @@ const emptyCitation = (): CitationDraft => ({
 
 function sourceFromLabel(label: string): CitationSource {
   const lower = label.toLowerCase()
-  if (/(?:\bgbp\b|google[-_\s]*(?:business|my[-_\s]+business|maps?|ビジネスプロフィール)|グーグル(?:ビジネスプロフィール|マップ))/i.test(label)) return 'google-business-profile'
+  if (isGbpCitationName(label)) return 'google-business-profile'
   if (lower.includes('apple')) return 'apple-business-connect'
   if (lower.includes('yahoo') || lower.includes('line')) return 'yahoo-line-place'
   if (lower.includes('bing')) return 'bing-places'

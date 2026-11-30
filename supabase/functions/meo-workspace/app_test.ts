@@ -1083,6 +1083,9 @@ Deno.test("workspace policy blocks dedicated and generic routes, including manua
 const googleReviewLink =
   "https://SEARCH.GOOGLE.COM:443/local/writereview/?x=1&place%69d=abc%2B123#review";
 const unrelatedSearchLink = "https://search.google.com/search?q=opening+hours";
+const unrelatedMapsSearch = "https://www.google.com/maps/search/ramen";
+const encodedReviewLink =
+  "https://search.google.com/local/cache/%2E%2e/writ%65review?placeid=%C2%A0abc123";
 
 Deno.test("specific Google review links are gated on citation, observation, and request writes", async () => {
   const writes: WorkspaceMutationInput[] = [];
@@ -1103,7 +1106,7 @@ Deno.test("specific Google review links are gated on citation, observation, and 
     engine: "other",
     mentioned: true,
     observedAt: "2026-08-13T13:00:00Z",
-    citedUrls: [unrelatedSearchLink, googleReviewLink],
+    citedUrls: [unrelatedSearchLink, googleReviewLink, encodedReviewLink],
   };
   const nested = {
     resource: "aio_observations",
@@ -1113,6 +1116,10 @@ Deno.test("specific Google review links are gated on citation, observation, and 
   for (
     const [path, method, data] of [
       ["/aio/citations", "POST", citation],
+      ["/aio/citations", "POST", {
+        ...citation,
+        listingUrl: encodedReviewLink,
+      }],
       ["/aio/citations", "POST", {
         ...citation,
         listingUrl: unrelatedSearchLink,
@@ -1147,8 +1154,20 @@ Deno.test("specific Google review links are gated on citation, observation, and 
     )).status,
     201,
   );
+  assertEquals(
+    (await server.request(
+      base + "/aio/citations",
+      json("POST", {
+        ...citation,
+        directory: "Google Maps",
+        listingUrl: unrelatedMapsSearch,
+      }),
+    )).status,
+    201,
+  );
   assertEquals(writes[0].payload.url, unrelatedSearchLink);
   assertEquals(writes[1].payload.cited_urls, [unrelatedSearchLink]);
+  assertEquals(writes[2].payload.url, unrelatedMapsSearch);
 });
 
 Deno.test("workspace readback withholds review URLs and retains unrelated observation fields", async () => {
@@ -1157,13 +1176,15 @@ Deno.test("workspace readback withholds review URLs and retains unrelated observ
     notes: "Keep the note",
     cited_urls: [
       googleReviewLink,
+      encodedReviewLink,
       unrelatedSearchLink,
+      unrelatedMapsSearch,
       "https://example.test/page",
     ],
   };
   const filtered = {
     ...observation,
-    cited_urls: observation.cited_urls.slice(1),
+    cited_urls: observation.cited_urls.slice(2),
   };
   const changeRequest = {
     resource: "aio_observations",
