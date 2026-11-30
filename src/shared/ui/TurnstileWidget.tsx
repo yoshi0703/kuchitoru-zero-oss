@@ -3,6 +3,8 @@ import { runtimeConfig } from '../config/runtime'
 import { useI18n } from '../i18n'
 import { Notice } from './ui'
 
+const isE2ETestMode = import.meta.env.DEV && runtimeConfig.isE2ETestMode
+
 declare global {
   interface Window {
     turnstile?: {
@@ -23,7 +25,7 @@ export function TurnstileWidget({
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (runtimeConfig.isE2ETestMode) {
+    if (isE2ETestMode) {
       onToken('e2e-turnstile-token')
       return
     }
@@ -61,7 +63,7 @@ export function TurnstileWidget({
     }
   }, [action, onToken])
 
-  if (!runtimeConfig.isE2ETestMode && !runtimeConfig.turnstileSiteKey) {
+  if (!isE2ETestMode && !runtimeConfig.turnstileSiteKey) {
     return <Notice tone="error">{text({ ja: 'セキュリティ確認を読み込めませんでした。', en: 'Could not load the security check.' })}</Notice>
   }
   return <div className="turnstile-box" ref={ref} aria-label={text({ ja: 'セキュリティ確認', en: 'Security check' })} />
