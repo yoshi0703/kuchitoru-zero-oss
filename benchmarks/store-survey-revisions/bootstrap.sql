@@ -1,4 +1,5 @@
 -- Standalone fixtures for the Supabase objects referenced by the Community migration.
+CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
 CREATE ROLE service_role LOGIN BYPASSRLS;
 CREATE SCHEMA auth;
