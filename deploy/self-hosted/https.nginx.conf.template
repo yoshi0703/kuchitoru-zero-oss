@@ -3,11 +3,14 @@ map $http_upgrade $community_connection {
     '' close;
 }
 
+log_format community_proxy 'nginx status=$status duration_s=$request_time';
+
 server {
     listen 8443 ssl;
     ssl_certificate /etc/nginx/tls/fullchain.pem;
     ssl_certificate_key /etc/nginx/tls/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
+    access_log /dev/stdout community_proxy;
 
     if ($http_host != "${KUCHITORU_HTTPS_AUTHORITY}") { return 421; }
 

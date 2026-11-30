@@ -2,8 +2,6 @@ services:
   api-gw:
     ports:
       - "${KUCHITORU_HTTPS_BIND}:${KUCHITORU_HTTPS_PORT}:8443/tcp"
-    volumes:
-      - ./community-lds.template.yaml:/etc/envoy/lds.template.yaml:ro
 
   functions:
     environment:

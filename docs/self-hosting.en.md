@@ -71,7 +71,7 @@ Development mode publishes the app, API gateway, and pooler only on Docker's IPv
 ./scripts/self-host.sh --dev status
 ```
 
-The app defaults to <http://127.0.0.1:3000> and the gateway to <http://127.0.0.1:8000>. Keep Docker's default private bridge networking and do not forward these ports to another host. If you previously published any plaintext ports, stop that stack before starting the updated configuration. Use `pnpm supabase:start` for the separate Supabase CLI development stack so its bridge defaults to loopback too.
+Fresh bundles use <http://127.0.0.1:3000> for the app and <http://127.0.0.1:8000> for the gateway. If an existing bundle still uses `localhost` and you want to switch to `127.0.0.1`, update `SITE_URL`, `SUPABASE_PUBLIC_URL`, `API_EXTERNAL_URL`, and any configured callback URLs together. The browser must use the exact `SITE_URL` origin. Keep Docker's default private bridge networking and do not forward these ports to another host. If you previously published any plaintext ports, stop that stack before starting the updated configuration. Use `pnpm supabase:start` for the separate Supabase CLI development stack so its bridge defaults to loopback too.
 
 For local evaluation only, explicitly load the fictional account and store. Never run this command in production.
 
@@ -83,7 +83,9 @@ Only this command starts the `community-seed` profile and applies `supabase/seed
 
 ### Same-origin HTTPS
 
-The app and browser-facing Supabase routes share one HTTPS origin. Only the nginx TLS port is published. The gateway, web server, Edge Runtime, and pooler have no published plaintext ports. nginx replaces client-supplied forwarding metadata before routing to Envoy's loopback-only listener in their shared network namespace. Keep both Envoy's ordinary port 8000 and the trusted listener on port 8001 private. Use the defaults for the Compose network and do not attach unrelated workloads to it.
+The app and browser-facing Supabase routes share one HTTPS origin. Only the nginx TLS port is published. nginx replaces client-supplied forwarding metadata before routing to Envoy's loopback-only listener in their shared network namespace. Edge Runtime is on a separate Docker bridge shared only with Envoy. Keep Envoy ports 8000 and 8001 and Edge port 9000 private. Use the supplied Compose network settings and keep unrelated workloads off the Edge bridge.
+
+nginx and both Envoy listeners record only HTTP status and duration in their access logs. GoTrue, Edge Runtime, and other components have separate logging settings. Review their logs independently before enabling export or broad access.
 
 ```bash
 export KUCHITORU_HTTPS_HOST=community.example.invalid
