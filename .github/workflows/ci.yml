@@ -75,6 +75,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
+      # The local project's fixed service ports are inside Linux's ephemeral
+      # range. Reserve them before downloads can claim one for an outbound socket.
+      - name: Reserve local Supabase ports on this disposable runner
+        shell: bash
+        run: |
+          current_ports="$(sysctl -n net.ipv4.ip_local_reserved_ports)"
+          sudo sysctl -w "net.ipv4.ip_local_reserved_ports=${current_ports:+$current_ports,}56320-56329,58084"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
         with:
