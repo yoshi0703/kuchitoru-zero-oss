@@ -1,0 +1,141 @@
+name: Release Actions assessment
+on:
+  push:
+    branches:
+      - codex/release-actions-assessment-f32d2d0
+
+permissions: {}
+
+jobs:
+  registry:
+    name: Registry fixture (${{ matrix.variant }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [base, build-push, login, setup-buildx, combined]
+    env:
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
+      DOCKER_BUILD_SUMMARY: 'false'
+    steps:
+      - name: Check out public fixture
+        run: |
+          git init -q
+          git fetch -q --depth=1 --no-tags https://github.com/yoshi0703/kuchitoru-zero-oss.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - name: Start authenticated loopback registry
+        run: bash .github/release-actions-assessment/registry.sh
+      - name: Log in to the fixture registry (base)
+        if: matrix.variant != 'login' && matrix.variant != 'combined'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: 127.0.0.1:5000
+          username: fixture
+          password: fixture-password
+      - name: Log in to the fixture registry (candidate)
+        if: matrix.variant == 'login' || matrix.variant == 'combined'
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
+        with:
+          registry: 127.0.0.1:5000
+          username: fixture
+          password: fixture-password
+      - name: Start Buildx Docker container builder (base)
+        if: matrix.variant != 'setup-buildx' && matrix.variant != 'combined'
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+        with:
+          driver-opts: |
+            image=127.0.0.1:5000/codex-fixture/buildkit:local
+            network=host
+          buildkitd-flags: --oci-worker-net=host
+          buildkitd-config-inline: |
+            [registry."127.0.0.1:5000"]
+              http = true
+      - name: Start Buildx Docker container builder (candidate)
+        if: matrix.variant == 'setup-buildx' || matrix.variant == 'combined'
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
+        with:
+          driver-opts: |
+            image=127.0.0.1:5000/codex-fixture/buildkit:local
+            network=host
+          buildkitd-flags: --oci-worker-net=host
+          buildkitd-config-inline: |
+            [registry."127.0.0.1:5000"]
+              http = true
+      - name: Build and load the CI fixture (base)
+        if: matrix.variant != 'build-push' && matrix.variant != 'combined'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: ${{ env.FIXTURE_DIR }}/context
+          load: true
+          push: false
+          tags: codex-fixture:ci
+          build-args: FIXTURE_REVISION=${{ github.sha }}
+          github-token: ''
+      - name: Push the release fixture (base)
+        id: push_base
+        if: matrix.variant != 'build-push' && matrix.variant != 'combined'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: ${{ env.FIXTURE_DIR }}/context
+          push: true
+          provenance: mode=max
+          sbom: generator=127.0.0.1:5000/codex-fixture/scanner:local
+          tags: |
+            127.0.0.1:5000/codex-fixture/image:v0.0.0-fixture
+            127.0.0.1:5000/codex-fixture/image:latest
+          build-args: FIXTURE_REVISION=${{ github.sha }}
+          github-token: ''
+      - name: Build and load the CI fixture (candidate)
+        if: matrix.variant == 'build-push' || matrix.variant == 'combined'
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
+        with:
+          context: ${{ env.FIXTURE_DIR }}/context
+          load: true
+          push: false
+          tags: codex-fixture:ci
+          build-args: FIXTURE_REVISION=${{ github.sha }}
+          github-token: ''
+      - name: Push the release fixture (candidate)
+        id: push_candidate
+        if: matrix.variant == 'build-push' || matrix.variant == 'combined'
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
+        with:
+          context: ${{ env.FIXTURE_DIR }}/context
+          push: true
+          provenance: mode=max
+          sbom: generator=127.0.0.1:5000/codex-fixture/scanner:local
+          tags: |
+            127.0.0.1:5000/codex-fixture/image:v0.0.0-fixture
+            127.0.0.1:5000/codex-fixture/image:latest
+          build-args: FIXTURE_REVISION=${{ github.sha }}
+          github-token: ''
+      - name: Verify tags, attestations and local signature
+        env:
+          IMAGE_DIGEST: ${{ steps.push_candidate.outputs.digest || steps.push_base.outputs.digest }}
+        run: bash .github/release-actions-assessment/verify-image.sh
+
+  release-api:
+    name: Release API substitute
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out public fixture
+        run: |
+          git init -q
+          git fetch -q --depth=1 --no-tags https://github.com/yoshi0703/kuchitoru-zero-oss.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.19.0
+      - name: Run the pinned Node 24 bundle in a loopback-only network namespace
+        run: |
+          work="$RUNNER_TEMP/softprops-fixture"
+          mkdir -p "$work"/{upstream,test}
+          git -C "$work/upstream" init -q
+          git -C "$work/upstream" fetch -q --depth=1 --no-tags https://github.com/softprops/action-gh-release.git efb35369e0ad2afab669f228072c1b0d510eae64
+          test "$(git -C "$work/upstream" rev-parse FETCH_HEAD)" = efb35369e0ad2afab669f228072c1b0d510eae64
+          git -C "$work/upstream" show FETCH_HEAD:dist/index.js > "$work/release.cjs"
+          fixture="$PWD/.github/release-actions-assessment/softprops.py"
+          cd "$work/test"
+          sudo unshare --net bash -euc 'ip link set lo up; exec python3 "$@"' fixture "$fixture" "$(command -v node)" "$work/release.cjs"
