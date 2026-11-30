@@ -465,7 +465,7 @@ export function createOwnerApp(
         available: providerModelsConfigured(dependencies.models, provider),
       })),
       integrations: {
-        googleBusiness: true,
+        googleBusiness: false,
         instagram: true,
         dataForSeo: true,
       },
