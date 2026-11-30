@@ -236,10 +236,10 @@ Deno.test("audit excludes quarantined sources and reports first-party provenance
         name: "Ｓｙｎｔｈｅｔｉｃ",
         telephone: "03-0000-0101",
       },
-      settingsVerified: true,
-      verifiedSettings: { website: "https://verified.example.test/" },
+      settingsAttested: true,
+      attestedSettings: { website: "https://verified.example.test/" },
       provenance: {
-        firstParty: true,
+        basis: "owner_attestation",
         source: "owner_attested_audit",
         timestamp: evaluatedAt,
         unknown: false,
@@ -253,22 +253,41 @@ Deno.test("audit excludes quarantined sources and reports first-party provenance
     "missing",
   ]);
   assertEquals(report.checks[0]?.owned?.provenance, {
-    firstParty: true,
+    basis: "owner_attestation",
     source: "owner_entered_nap",
     timestamp: evaluatedAt,
     unknown: false,
   });
   assertEquals(
     report.checks[3]?.owned?.provenance.source,
-    "owner_verified_store_settings",
+    "owner_attested_store_settings",
   );
   assertEquals(report.snapshot?.provenance.source, "owner_supplied_jsonld");
   assert(
     report.externalChecks.every(({ status, provenance }) =>
-      status === "unknown" && provenance.unknown && !provenance.firstParty
+      status === "unknown" && provenance.unknown && provenance.basis === null
     ),
   );
   assert(!JSON.stringify(report).includes("QUARANTINED"));
+  assert(!JSON.stringify(report).includes("firstParty"));
+  const exactSettings = {
+    name: "  Synthetic  ",
+    address: "Unit  2\nSynthetic Street",
+    website: null,
+  };
+  assertEquals(
+    auditLocalEvidence(
+      { canEdit: true, settingsToConfirm: exactSettings },
+      evaluatedAt,
+    ).editor?.settingsToConfirm,
+    exactSettings,
+  );
+  const nonOwner = auditLocalEvidence({
+    canEdit: false,
+    settingsToConfirm: exactSettings,
+  }, evaluatedAt);
+  assertEquals(nonOwner.editor, null);
+  assert(nonOwner.checks.every(({ owned }) => owned === null));
 });
 
 Deno.test("owner audit route requires explicit attestation and rejects caller-supplied provenance", async () => {
@@ -391,7 +410,7 @@ Deno.test("strict grid provider parsing ignores ads and refuses unknown ranks or
   }
 });
 
-Deno.test("grid worker reschedules a confirmed 429, never submits on an ambiguous write, and stores null for unobserved ranks", async () => {
+Deno.test("grid worker stops after a submit 429 and retries a read-only poll 429", async () => {
   const cipher = await VersionedCredentialCipher.fromEnvironment({
     AI_CREDENTIALS_MASTER_KEY_V1: btoa(
       String.fromCharCode(...new Uint8Array(32).fill(9)),
@@ -407,6 +426,8 @@ Deno.test("grid worker reschedules a confirmed 429, never submits on an ambiguou
   };
   const settlements: JsonObject[] = [];
   let submitResult = "throttled";
+  let pollThrottle = true;
+  let submitCalls = 0;
   const worker = createGeoGridWorker({
     credentialCipher: cipher,
     tariff: gridTariff(env),
@@ -425,6 +446,7 @@ Deno.test("grid worker reschedules a confirmed 429, never submits on an ambiguou
     },
     client: () => ({
       submitMapsTask: async () => {
+        submitCalls++;
         if (submitResult === "throttled") {
           throw Object.assign(new Error("throttled"), {
             httpStatus: 429,
@@ -433,15 +455,23 @@ Deno.test("grid worker reschedules a confirmed 429, never submits on an ambiguou
         }
         throw new Error("PROVIDER_TIMEOUT");
       },
-      mapsTask: async () => ({
-        ready: true,
-        results: [{
-          position: 1,
-          placeId: "AnotherSyntheticPlace",
-          cid: null,
-          title: null,
-        }],
-      }),
+      mapsTask: async () => {
+        if (pollThrottle) {
+          throw Object.assign(new Error("poll throttle"), {
+            httpStatus: 429,
+            retryAfter: "120",
+          });
+        }
+        return {
+          ready: true,
+          results: [{
+            position: 1,
+            placeId: "AnotherSyntheticPlace",
+            cid: null,
+            title: null,
+          }],
+        };
+      },
     }),
   });
   const job = {
@@ -459,7 +489,13 @@ Deno.test("grid worker reschedules a confirmed 429, never submits on an ambiguou
       target_place_id: placeId,
     },
   };
-  assertEquals(await worker.process(job), "retried");
+  assertEquals(await worker.process(job), "attentionRequired");
+  assertEquals(settlements.at(-1)?.p_state, "attention_required");
+  assertEquals(
+    settlements.at(-1)?.p_error,
+    "GRID_SUBMISSION_THROTTLED_UNKNOWN",
+  );
+  assertEquals(submitCalls, 1);
   assertEquals(
     settlements.at(-1)?.p_retry_at,
     new Date(now + 120_000).toISOString(),
@@ -467,10 +503,16 @@ Deno.test("grid worker reschedules a confirmed 429, never submits on an ambiguou
   submitResult = "timeout";
   assertEquals(await worker.process(job), "attentionRequired");
   assertEquals(settlements.at(-1)?.p_error, "GRID_SUBMISSION_UNKNOWN");
+  const poll = { ...job, stage: "poll" as const, provider_task_id: taskId };
+  assertEquals(await worker.process(poll), "retried");
+  assertEquals(settlements.at(-1)?.p_error, "GRID_PROVIDER_THROTTLED");
   assertEquals(
-    await worker.process({ ...job, stage: "poll", provider_task_id: taskId }),
-    "completed",
+    settlements.at(-1)?.p_retry_at,
+    new Date(now + 120_000).toISOString(),
   );
+  pollThrottle = false;
+  assertEquals(await worker.process(poll), "completed");
+  assertEquals(submitCalls, 2);
   assertEquals(settlements.at(-1)?.p_position, null);
   assertEquals(settlements.at(-1)?.p_competitor_position, 1);
   assertEquals(settlements.at(-1)?.p_organic_results, 1);

@@ -66,8 +66,9 @@ export type GridPoint = {
 export type GridRunDetail = GridRun & { previousRun: GridRun | null; points: GridPoint[] }
 
 type AuditField = 'name' | 'address' | 'phone' | 'website'
-type FirstPartySource = 'owner_entered_nap' | 'owner_verified_store_settings' | 'owner_supplied_jsonld'
-type FirstPartyProvenance = { firstParty: true; source: FirstPartySource; timestamp: string; unknown: false }
+type SettingsToConfirm = Record<'name' | 'address' | 'website', string | null>
+type AttestedSource = 'owner_entered_nap' | 'owner_attested_store_settings' | 'owner_supplied_jsonld'
+type AttestedProvenance = { basis: 'owner_attestation'; source: AttestedSource; timestamp: string; unknown: false }
 
 export type AuditInput = {
   nap: Partial<Record<AuditField, string>>
@@ -77,18 +78,22 @@ export type AuditInput = {
 export type LocalAudit = {
   evaluatedAt: string
   canEdit: boolean
-  editor: (AuditInput & { revision: string | null; settingsVersion: string | null }) | null
-  snapshot: { recordId: string; schemaType: string | null; provenance: FirstPartyProvenance } | null
+  editor: (AuditInput & {
+    revision: string | null
+    settingsVersion: string | null
+    settingsToConfirm: SettingsToConfirm | null
+  }) | null
+  snapshot: { recordId: string; schemaType: string | null; provenance: AttestedProvenance } | null
   checks: Array<{
     field: AuditField
-    owned: { value: string; provenance: FirstPartyProvenance } | null
+    owned: { value: string; provenance: AttestedProvenance } | null
     jsonLdValue: string | null
     status: 'match' | 'differs' | 'missing' | 'invalid' | 'unknown'
   }>
   externalChecks: Array<{
     check: 'live_website_jsonld' | 'search_indexing' | 'external_citations' | 'ai_visibility'
     status: 'unknown'
-    provenance: { firstParty: false; source: null; timestamp: null; unknown: true }
+    provenance: { basis: null; source: null; timestamp: null; unknown: true }
   }>
 }
 

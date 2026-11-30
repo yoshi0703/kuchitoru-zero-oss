@@ -31,12 +31,13 @@ const checks = {
 } as const
 
 const sources = {
-  owner_entered_nap: ['所有者が入力した情報', 'Owner-entered details'],
-  owner_verified_store_settings: ['所有者が確認した店舗設定', 'Owner-verified store settings'],
-  owner_supplied_jsonld: ['所有者が入力した JSON-LD', 'Owner-supplied JSON-LD'],
+  owner_entered_nap: ['所有者が申告した情報', 'Owner-attested details'],
+  owner_attested_store_settings: ['所有者が申告した店舗設定', 'Owner-attested store settings'],
+  owner_supplied_jsonld: ['所有者が申告した JSON-LD', 'Owner-attested JSON-LD'],
 } as const
 
 const auditFields = ['name', 'address', 'phone', 'website'] as const
+const settingsFields = ['name', 'address', 'website'] as const
 
 function LocalAuditEditor({ storeId, initial }: { storeId: string; initial: NonNullable<LocalAudit['editor']> }) {
   const { locale } = useI18n()
@@ -44,6 +45,9 @@ function LocalAuditEditor({ storeId, initial }: { storeId: string; initial: NonN
   const client = useQueryClient()
   const [attested, setAttested] = useState(false)
   const [invalidJson, setInvalidJson] = useState(false)
+  const [confirmedSettingsVersion, setConfirmedSettingsVersion] = useState<string | null>(null)
+  const settingsConfirmed = Boolean(initial.settingsToConfirm && initial.settingsVersion &&
+    confirmedSettingsVersion === initial.settingsVersion)
   const save = useMutation({
     mutationFn: (input: AuditInput) => saveLocalAudit(storeId, {
       ...input, expectedRevision: initial.revision, attested,
@@ -77,14 +81,14 @@ function LocalAuditEditor({ storeId, initial }: { storeId: string; initial: NonN
       }
     }
     setInvalidJson(false)
-    save.mutate({ nap, jsonLd, verifySettings: form.has('verifySettings') })
+    save.mutate({ nap, jsonLd, verifySettings: settingsConfirmed })
   }
 
   return (
     <form className="local-evidence-editor" onSubmit={submit}>
       <fieldset disabled={save.isPending}>
-        <legend>{t('監査に使う自社データ', 'First-party audit inputs')}</legend>
-        <p>{t('店舗が直接管理する情報だけを入力してください。空欄の項目は確認済みの店舗設定がなければ不明になります。', 'Enter details your business controls. Blank fields stay unknown unless covered by verified store settings.')}</p>
+        <legend>{t('所有者申告の監査データ', 'Owner-attested audit inputs')}</legend>
+        <p>{t('店舗が直接管理する情報だけを入力してください。空欄の項目は確認済みの店舗設定がなければ不明になります。', 'Enter details your business controls. Blank fields stay unknown unless covered by store settings you attest to below.')}</p>
         <div className="meo-form-grid">
           {auditFields.map((field) => (
             <label key={field}>{t(fields[field][0], fields[field][1])}
@@ -96,11 +100,23 @@ function LocalAuditEditor({ storeId, initial }: { storeId: string; initial: NonN
           <textarea name="jsonLd" rows={6} maxLength={40000} defaultValue={initial.jsonLd ? JSON.stringify(initial.jsonLd, null, 2) : ''} />
         </label>
         <p><Link to={ownerStorePath(storeId, '/store')}>{t('現在の店舗設定を確認', 'Review current store settings')}</Link></p>
-        <label className="local-evidence-check">
-          <input type="checkbox" name="verifySettings" />
-          {t('現在の店舗設定の名称・住所・Webサイトは自社で管理する情報です。空欄の項目に使うことを確認しました。', 'I verified that the current store name, address, and website are first-party and may fill blank fields.')}
-        </label>
-        {initial.verifySettings ? <p>{t('今回も店舗設定を使う場合は、確認欄を選択してください。', 'Confirm the current store settings again to keep using them after this save.')}</p> : null}
+        {initial.settingsToConfirm && initial.settingsVersion ? <div className="local-evidence-settings">
+          <p>{t('申告対象となる現在の店舗設定', 'Store settings to attest to')}</p>
+          <dl>
+            {settingsFields.map((field) => (
+              <div key={field}>
+                <dt>{t(fields[field][0], fields[field][1])}</dt>
+                <dd>{initial.settingsToConfirm?.[field] ?? t('未設定', 'Not set')}</dd>
+              </div>
+            ))}
+          </dl>
+          <label className="local-evidence-check">
+            <input type="checkbox" name="verifySettings" checked={settingsConfirmed}
+              onChange={(event) => setConfirmedSettingsVersion(event.target.checked ? initial.settingsVersion : null)} />
+            {t('上記の値は自社で管理する情報です。空欄の項目に使うことを申告します。', 'I attest that my business controls the values shown above and authorize their use for blank fields.')}
+          </label>
+          {initial.verifySettings ? <p>{t('今回も店舗設定を使う場合は、表示された値を再度確認して申告してください。', 'To keep using store settings after saving, attest to the values shown again.')}</p> : null}
+        </div> : null}
         <label className="local-evidence-check">
           <input type="checkbox" name="attested" required checked={attested} onChange={(event) => setAttested(event.target.checked)} />
           {t('入力した情報と JSON-LD は自社が管理しています。外部のプロフィールや CSV から転記していません。', 'I attest that my business controls these inputs and JSON-LD and that I did not copy them from an external profile or CSV.')}
@@ -138,10 +154,11 @@ export function LocalAuditPanel({ storeId }: { storeId: string }) {
       {audit.data ? <>
         {audit.data.editor ? <LocalAuditEditor key={`${storeId}-${audit.data.editor.revision ?? 'new'}`} storeId={storeId} initial={audit.data.editor} /> : null}
         <h2>{t('監査結果', 'Audit findings')}</h2>
+        <p>{t('比較は所有者の申告値に基づきます。公開情報の確認には別途証跡が必要です。', 'Comparisons use owner-attested values. Public information requires separate evidence.')}</p>
         <p>{t('確認時刻', 'Evaluated at')} {stamp(audit.data.evaluatedAt)}</p>
         {audit.data.snapshot ? (
           <p>{local(sources[audit.data.snapshot.provenance.source])} · {stamp(audit.data.snapshot.provenance.timestamp)} · {t('型', 'Type')} {audit.data.snapshot.schemaType ?? t('不明', 'Unknown')}</p>
-        ) : <p>{t('所有者が入力した JSON-LD はありません。', 'Owner-supplied JSON-LD is unknown.')}</p>}
+        ) : <p>{t('所有者が入力した JSON-LD はありません。', 'Owner-attested JSON-LD is unknown.')}</p>}
         <dl>
           {audit.data.checks.map((check) => (
             <div key={check.field}>
@@ -157,7 +174,6 @@ export function LocalAuditPanel({ storeId }: { storeId: string }) {
         <ul>{audit.data.externalChecks.map(({ check, status }) => (
           <li key={check}>{local(checks[check])} · {local(statuses[status])}</li>
         ))}</ul>
-        <p>{t('公開情報の確認には別途証跡が必要です。', 'External checks require separate evidence.')}</p>
       </> : null}
     </Panel>
   )

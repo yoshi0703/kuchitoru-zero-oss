@@ -147,10 +147,10 @@ export function parseAuditInputs(body: JsonObject) {
 }
 
 function evidenceProvenance(source: string, timestamp: string) {
-  return { firstParty: true, source, timestamp, unknown: false };
+  return { basis: "owner_attestation", source, timestamp, unknown: false };
 }
 const unknownProvenance = {
-  firstParty: false,
+  basis: null,
   source: null,
   timestamp: null,
   unknown: true,
@@ -163,7 +163,7 @@ export function auditLocalEvidence(input: JsonObject, evaluatedAt: string) {
   const timestamp = text(provenance?.timestamp);
   const record =
     revision && timestamp && Number.isFinite(Date.parse(timestamp)) &&
-      provenance?.firstParty === true &&
+      provenance?.basis === "owner_attestation" &&
       provenance.source === "owner_attested_audit" &&
       provenance.unknown === false
       ? {
@@ -171,12 +171,17 @@ export function auditLocalEvidence(input: JsonObject, evaluatedAt: string) {
         timestamp,
         nap: object(stored?.nap) ?? {},
         jsonLd: object(stored?.jsonLd),
-        settings: object(stored?.verifiedSettings) ?? {},
-        settingsVerified: stored?.settingsVerified === true,
+        settings: object(stored?.attestedSettings) ?? {},
+        settingsAttested: stored?.settingsAttested === true,
       }
       : null;
   const canEdit = input.canEdit === true;
   const jsonLd = record?.jsonLd;
+  const settingsToConfirm = object(input.settingsToConfirm);
+  const exactSetting = (key: string) => {
+    const value = settingsToConfirm?.[key];
+    return typeof value === "string" ? value : null;
+  };
   const schemaValues = {
     name: text(jsonLd?.name),
     address: schemaAddress(jsonLd?.address),
@@ -196,9 +201,16 @@ export function auditLocalEvidence(input: JsonObject, evaluatedAt: string) {
       ? {
         revision: record?.revision ?? null,
         settingsVersion: text(input.settingsVersion),
+        settingsToConfirm: settingsToConfirm
+          ? {
+            name: exactSetting("name"),
+            address: exactSetting("address"),
+            website: exactSetting("website"),
+          }
+          : null,
         nap: record?.nap ?? {},
         jsonLd: jsonLd ?? null,
-        verifySettings: record?.settingsVerified ?? false,
+        verifySettings: record?.settingsAttested ?? false,
       }
       : null,
     snapshot: record && jsonLd
@@ -213,7 +225,7 @@ export function auditLocalEvidence(input: JsonObject, evaluatedAt: string) {
       : null,
     checks: fields.map((field) => {
       const manual = text(record?.nap[field]);
-      const settings = record?.settingsVerified && field !== "phone"
+      const settings = record?.settingsAttested && field !== "phone"
         ? text(record.settings[field])
         : null;
       const ownedValue = manual ?? settings;
@@ -225,7 +237,7 @@ export function auditLocalEvidence(input: JsonObject, evaluatedAt: string) {
           ? {
             value: ownedValue,
             provenance: evidenceProvenance(
-              manual ? "owner_entered_nap" : "owner_verified_store_settings",
+              manual ? "owner_entered_nap" : "owner_attested_store_settings",
               record.timestamp,
             ),
           }

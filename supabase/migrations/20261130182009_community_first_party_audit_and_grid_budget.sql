@@ -30,18 +30,21 @@ begin
     select jsonb_build_object(
       'canEdit', store.owner_id = p_actor_id,
       'settingsVersion', case when store.owner_id = p_actor_id then store.updated_at end,
+      'settingsToConfirm', case when store.owner_id = p_actor_id then jsonb_build_object(
+        'name', store.name, 'address', store.address, 'website', store.website_url
+      ) end,
       'record', case when evidence.revision is not null then jsonb_build_object(
         'revision', evidence.revision,
         'nap', evidence.nap,
         'jsonLd', evidence.jsonld,
-        'settingsVerified', evidence.settings_verified,
-        'verifiedSettings', jsonb_strip_nulls(jsonb_build_object(
+        'settingsAttested', evidence.settings_verified,
+        'attestedSettings', jsonb_strip_nulls(jsonb_build_object(
           'name', case when store.name = evidence.settings_snapshot ->> 'name' then store.name end,
           'address', case when store.address = evidence.settings_snapshot ->> 'address' then store.address end,
           'website', case when store.website_url = evidence.settings_snapshot ->> 'website' then store.website_url end
         )),
         'provenance', jsonb_build_object(
-          'firstParty', true, 'source', 'owner_attested_audit', 'timestamp', evidence.attested_at, 'unknown', false
+          'basis', 'owner_attestation', 'source', 'owner_attested_audit', 'timestamp', evidence.attested_at, 'unknown', false
         )
       ) end
     )
@@ -52,6 +55,10 @@ begin
   );
 end;
 $$;
+
+-- The first migration deliberately has no audit reader on a fresh install.
+revoke execute on function api.internal_meo_local_audit_inputs(uuid, uuid) from public, anon, authenticated;
+grant execute on function api.internal_meo_local_audit_inputs(uuid, uuid) to service_role;
 
 create function api.internal_meo_local_audit_save(
   p_actor_id uuid, p_store_id uuid, p_expected_revision uuid, p_nap jsonb, p_jsonld jsonb,

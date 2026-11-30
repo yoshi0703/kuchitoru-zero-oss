@@ -180,10 +180,17 @@ export function createGeoGridWorker(deps: {
             backoff ? Date.parse(backoff) : time + 30_000,
             Number.isNaN(until) ? time : Math.min(until, latest),
           );
-          return await retry(
-            "GRID_PROVIDER_THROTTLED",
-            new Date(retryAt).toISOString(),
-          );
+          const retryAfter = new Date(retryAt).toISOString();
+          if (job.stage === "submit") {
+            // Throttling alone does not establish whether the paid POST was accepted.
+            await settle({
+              p_state: "attention_required",
+              p_error: "GRID_SUBMISSION_THROTTLED_UNKNOWN",
+              p_retry_at: retryAfter,
+            });
+            return "attentionRequired";
+          }
+          return await retry("GRID_PROVIDER_THROTTLED", retryAfter);
         }
         if (job.stage === "submit") {
           await settle({

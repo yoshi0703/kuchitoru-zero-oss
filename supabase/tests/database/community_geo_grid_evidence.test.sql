@@ -88,10 +88,14 @@ select throws_ok($$select api.internal_meo_local_audit_inputs(
   'P0001', 'STORE_ACCESS_DENIED', 'outsider cannot read owned audit sources');
 select is(api.internal_meo_local_audit_inputs(
   'fd000000-0000-4000-8000-000000000002', 'fd000000-0000-4000-8000-000000000010'),
-  '{"canEdit":false,"record":null,"settingsVersion":null}'::jsonb, 'quarantined GBP and JSON-LD are invisible before first-party entry');
+  '{"canEdit":false,"record":null,"settingsVersion":null,"settingsToConfirm":null}'::jsonb, 'quarantined GBP and JSON-LD are invisible before first-party entry');
 select is(api.internal_meo_local_audit_inputs(
   'fd000000-0000-4000-8000-000000000003', 'fd000000-0000-4000-8000-000000000020')->>'record',
   null::text, 'a manual label in the other store does not establish provenance');
+select is(api.internal_meo_local_audit_inputs(
+  'fd000000-0000-4000-8000-000000000001', 'fd000000-0000-4000-8000-000000000010')->'settingsToConfirm',
+  '{"name":"Unverified store settings","address":null,"website":null}'::jsonb,
+  'only the owner receives the exact store settings to attest to');
 select throws_ok($$select pg_temp.save_audit(p_actor => 'fd000000-0000-4000-8000-000000000002')$$,
   'P0001', 'AUDIT_OWNER_REQUIRED', 'analysts cannot attest first-party evidence');
 select throws_ok($$select pg_temp.save_audit(p_store => 'fd000000-0000-4000-8000-000000000020')$$,
@@ -103,9 +107,10 @@ select is((select result #>> '{record,nap,phone}' from audit_first),
   '0300009876', 'new owner-entered NAP persists');
 select is((select result #>> '{record,jsonLd,telephone}' from audit_first),
   '0300009876', 'new owner-supplied JSON-LD persists');
-select is((select result #> '{record,verifiedSettings}' from audit_first),
+select is((select result #> '{record,attestedSettings}' from audit_first),
   '{}'::jsonb, 'unverified store fields do not enter the audit');
-select ok((select result #>> '{record,provenance,firstParty}' = 'true'
+select ok((select result #>> '{record,provenance,basis}' = 'owner_attestation'
+  and result #>> '{record,provenance,firstParty}' is null
   and result #>> '{record,provenance,source}' = 'owner_attested_audit'
   and result #>> '{record,provenance,timestamp}' is not null from audit_first),
   'database generates provenance for the attested input');
@@ -120,11 +125,11 @@ select throws_ok($$select pg_temp.save_audit(p_verified => true, p_key => 'c',
   p_settings_version => '2000-01-01 UTC')$$,
   'P0001', 'AUDIT_SETTINGS_CHANGED', 'stale settings cannot be attested by a saved form');
 select is(pg_temp.save_audit(p_verified => true, p_key => 'c',
-  p_revision => (select (result #>> '{record,revision}')::uuid from audit_first)) #>> '{record,verifiedSettings,name}',
+  p_revision => (select (result #>> '{record,revision}')::uuid from audit_first)) #>> '{record,attestedSettings,name}',
   'Unverified store settings', 'store fields only enter after explicit owner verification');
 update api.stores set name = 'New store settings' where id = 'fd000000-0000-4000-8000-000000000010';
 select is(api.internal_meo_local_audit_inputs(
-  'fd000000-0000-4000-8000-000000000002', 'fd000000-0000-4000-8000-000000000010') #> '{record,verifiedSettings}',
+  'fd000000-0000-4000-8000-000000000002', 'fd000000-0000-4000-8000-000000000010') #> '{record,attestedSettings}',
   '{}'::jsonb, 'changing a verified value invalidates that value');
 select is(api.internal_meo_local_audit_inputs(
   'fd000000-0000-4000-8000-000000000003', 'fd000000-0000-4000-8000-000000000020')->>'record',
@@ -174,9 +179,15 @@ select ok((select api.internal_meo_geo_grid_prepare(id, token, 1234, 'Synthetic 
   from geo_ordered where n = 1), 'worker acquires the owner BYOK connection and records dispatch');
 select is((select api.internal_meo_geo_grid_prepare(id, token, 1234, 'Synthetic modeled tariff')->>'reason'
   from geo_ordered where n = 1), 'GRID_SUBMISSION_UNKNOWN', 'same paid claim cannot dispatch twice');
-select is((select api.internal_meo_geo_grid_settle(id, token, 'retry_scheduled', 'GRID_PROVIDER_THROTTLED',
+select throws_ok($$select api.internal_meo_geo_grid_settle(id, token, 'retry_scheduled', 'GRID_PROVIDER_THROTTLED',
+  statement_timestamp() + interval '2 minutes') from geo_ordered where n = 1$$,
+  'P0001', 'INVALID_GRID_RETRY', 'database rejects a retry of a potentially charged POST after 429');
+select is((select api.internal_meo_geo_grid_settle(id, token, 'attention_required', 'GRID_SUBMISSION_THROTTLED_UNKNOWN',
   statement_timestamp() + interval '2 minutes') from geo_ordered where n = 1),
-  'retry_scheduled', 'a confirmed throttle can safely retry');
+  'attention_required', 'submit throttle is terminal and gives the run a cooldown');
+select ok((select dispatch_started_at is not null from private.meo_geo_grid_points point
+  join geo_ordered on point.job_id = geo_ordered.id where n = 1),
+  'ambiguous paid dispatch keeps its marker');
 select is((select api.internal_meo_geo_grid_prepare(id, token, 1234, 'Synthetic modeled tariff')->>'reason'
   from geo_ordered where n = 2), 'GRID_COOLDOWN_ACTIVE', 'other points honor the run cooldown');
 select is(jsonb_array_length(api.internal_meo_geo_grid_claim(4, 'synthetic-grid-worker', 30)), 0,
@@ -201,6 +212,19 @@ select is((select status from private.integration_jobs join geo_ordered on integ
   'retry_scheduled', 'unstarted expired claim can retry safely');
 select ok((select api.internal_meo_geo_grid_prepare((job->>'job_id')::uuid, (job->>'claim_token')::uuid, null, null)
   ? 'connection' from poll_claim), 'a previously paid task can be polled after removing the tariff');
+select is((select api.internal_meo_geo_grid_settle((job->>'job_id')::uuid, (job->>'claim_token')::uuid,
+  'retry_scheduled', 'GRID_PROVIDER_THROTTLED', statement_timestamp() + interval '2 minutes') from poll_claim),
+  'retry_scheduled', 'a 429 on the read-only poll can retry');
+update private.meo_geo_grid_runs set blocked_until = null;
+update private.integration_jobs set available_at = statement_timestamp() - interval '1 second'
+where provider_task_id = 'synthetic-task-02';
+truncate poll_claim;
+insert into poll_claim
+select value from jsonb_array_elements(api.internal_meo_geo_grid_claim(1, 'synthetic-grid-worker', 30));
+select is((select job->>'provider_task_id' from poll_claim), 'synthetic-task-02',
+  'poll retry uses the same provider task ID');
+select is((select status from private.integration_jobs join geo_ordered on integration_jobs.id = geo_ordered.id where n = 1),
+  'attention_required', 'an ambiguous POST is still terminal after the cooldown');
 select is((select api.internal_meo_geo_grid_complete((job->>'job_id')::uuid, (job->>'claim_token')::uuid,
    null, 7, 4) from poll_claim), 'completed', 'empty rank records the poll observation');
 select ok((select observed_at is not null and position is null and organic_results = 4

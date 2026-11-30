@@ -67,3 +67,7 @@
   width: auto;
   flex: 0 0 auto;
 }
+
+.local-evidence-settings dd {
+  white-space: pre-wrap;
+}

@@ -354,22 +354,27 @@ begin
       observed_at = statement_timestamp(), position = p_position, organic_results = p_organic_results
     where job_id = p_job_id;
   elsif p_state = 'retry_scheduled' then
-    if p_retry_at is null or (
-      v_job.processing_stage = 'submit' and v_point.dispatch_started_at is not null
-      and p_error is distinct from 'GRID_PROVIDER_THROTTLED'
-    ) then
+    -- A paid POST may already have been accepted even if the response is 429.
+    if p_retry_at is null
+      or (v_job.processing_stage = 'submit' and v_point.dispatch_started_at is not null)
+      or (v_job.processing_stage <> 'poll' and p_error = 'GRID_PROVIDER_THROTTLED')
+    then
       raise exception 'INVALID_GRID_RETRY';
-    end if;
-    if p_error = 'GRID_PROVIDER_THROTTLED' then
-      update private.meo_geo_grid_runs set blocked_until = greatest(blocked_until, p_retry_at)
-      where id = v_point.run_id;
     end if;
     if p_error is distinct from 'GRID_COOLDOWN_ACTIVE' and v_job.attempt_count >= v_job.max_attempts then
       v_state := 'dead_letter';
     end if;
-    update private.meo_geo_grid_points set dispatch_started_at = null where job_id = p_job_id;
   elsif p_state is null or p_state not in ('failed', 'attention_required', 'dead_letter') then
     raise exception 'INVALID_GRID_SETTLEMENT';
+  end if;
+
+  -- A throttle can delay the rest of the run without retrying the paid POST.
+  if (p_state = 'retry_scheduled' and p_error = 'GRID_PROVIDER_THROTTLED')
+    or (p_state = 'attention_required' and p_error = 'GRID_SUBMISSION_THROTTLED_UNKNOWN'
+      and v_job.processing_stage = 'submit' and v_point.dispatch_started_at is not null)
+  then
+    update private.meo_geo_grid_runs set blocked_until = greatest(blocked_until, p_retry_at)
+    where id = v_point.run_id;
   end if;
 
   update private.integration_jobs set
@@ -465,35 +470,6 @@ begin
 end;
 $$;
 
-grant select (store_id, profile, source, updated_at) on private.meo_gbp_profiles to service_role;
-grant select (id, store_id, document, status, validation_errors, created_at, updated_at)
-  on private.meo_aio_jsonld_snapshots to service_role;
-
-create function api.internal_meo_local_audit_inputs(p_actor_id uuid, p_store_id uuid)
-returns jsonb language plpgsql stable set search_path = '' as $$
-begin
-  perform api.internal_zero_meo_workspace_authorize(p_actor_id, p_store_id);
-  return (
-    select jsonb_build_object(
-      'store', jsonb_build_object(
-        'name', store.name, 'address', store.address, 'website_url', store.website_url, 'updated_at', store.updated_at
-      ),
-      'profile', (
-        select jsonb_build_object('document', profile.profile, 'source', profile.source, 'updated_at', profile.updated_at)
-        from private.meo_gbp_profiles profile where profile.store_id = store.id
-      ),
-      'jsonLd', (
-        select jsonb_build_object(
-          'id', snapshot.id, 'document', snapshot.document, 'status', snapshot.status,
-          'validation_errors', snapshot.validation_errors, 'created_at', snapshot.created_at, 'updated_at', snapshot.updated_at
-        ) from private.meo_aio_jsonld_snapshots snapshot
-        where snapshot.store_id = store.id order by snapshot.created_at desc, snapshot.id desc limit 1
-      )
-    ) from api.stores store where store.id = p_store_id
-  );
-end;
-$$;
-
 revoke execute on function
   api.internal_meo_geo_grid_access(uuid, uuid),
   api.internal_meo_geo_grid_enqueue(uuid, uuid, text, text, jsonb, jsonb, text, text, text, integer, text, boolean),
@@ -502,8 +478,7 @@ revoke execute on function
   api.internal_meo_geo_grid_settle(uuid, uuid, text, text, timestamptz, text, integer, integer),
   api.internal_meo_geo_grid_list(uuid, uuid),
   api.internal_meo_geo_grid_detail(uuid, uuid, uuid),
-  private.meo_geo_grid_summary(private.meo_geo_grid_runs),
-  api.internal_meo_local_audit_inputs(uuid, uuid)
+  private.meo_geo_grid_summary(private.meo_geo_grid_runs)
 from public, anon, authenticated;
 grant execute on function
   api.internal_meo_geo_grid_access(uuid, uuid),
@@ -513,6 +488,5 @@ grant execute on function
   api.internal_meo_geo_grid_settle(uuid, uuid, text, text, timestamptz, text, integer, integer),
   api.internal_meo_geo_grid_list(uuid, uuid),
   api.internal_meo_geo_grid_detail(uuid, uuid, uuid),
-  private.meo_geo_grid_summary(private.meo_geo_grid_runs),
-  api.internal_meo_local_audit_inputs(uuid, uuid)
+  private.meo_geo_grid_summary(private.meo_geo_grid_runs)
 to service_role;
