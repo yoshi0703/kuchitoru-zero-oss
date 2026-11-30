@@ -5,6 +5,11 @@ import { copyText } from '../../shared/lib/clipboard'
 import { Button, Notice } from '../../shared/ui/ui'
 import { surveySharingPaths, withdrawSurveySharing, type ConsentChoice, type FeedbackWebhookDisclosure, type SurveySharingPurpose } from './public-interview-api'
 
+const webhookWithdrawalTiming = {
+  ja: '取り消し前に送信の許可が確認された通知は、取り消し後に届くことがあります。すでに届いた通知は取り消せません。',
+  en: 'A notice already cleared for delivery may still arrive after you withdraw. Notices already delivered cannot be recalled.',
+} as const
+
 export function SurveySharingChoice({ choice, onChange, answers, disabled }: {
   choice: ConsentChoice | null
   onChange: (choice: ConsentChoice | null) => void
@@ -64,6 +69,7 @@ export function FeedbackWebhookChoice({ disclosure, checked, disabled, onChange 
       ja: '通知には識別番号と日時などが含まれます。回答内容や評価は送信されません。同意は送信後に取り消せます。',
       en: 'The notice includes identifiers and a timestamp. It contains no answers or ratings. You can withdraw after submitting.',
     })} {text({ ja: '説明の版', en: 'Disclosure version' })} {disclosure.version}</p>
+    <p className="field-help">{text(webhookWithdrawalTiming)}</p>
     <label><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />{' '}
       {text({ ja: '上記の通知先への受信通知に同意する', en: 'I agree to notify the destination listed above' })}
     </label>
@@ -84,7 +90,7 @@ const withdrawalCopy = {
     title: { ja: '受信通知の設定', en: 'Survey notification settings' },
     receipt: { ja: '通知への同意を取り消すときのために、このリンクを保存してください。', en: 'Save this link to withdraw notification consent later.' },
     scope: { ja: 'この回答について、今後の通知を停止します。', en: 'Stop unsent notices about this submission.' },
-    success: { ja: '受信通知への同意を取り消しました。すでに送信された通知は取り消せません。', en: 'Notification consent was withdrawn. Notices already sent cannot be recalled.' },
+    success: { ja: '受信通知への同意を取り消しました。', en: 'Notification consent was withdrawn.' },
     action: { ja: '通知への同意を取り消す', en: 'Withdraw notification consent' },
     invalid: { ja: '有効な受信通知の設定リンクを開いてください。', en: 'Open a valid survey notification settings link.' },
     failed: { ja: '同意を取り消せませんでした。もう一度お試しください。', en: 'Could not withdraw consent. Try again.' },
@@ -153,5 +159,6 @@ function SurveyWithdrawalForm({ purpose, receipt }: { purpose: SurveySharingPurp
         {status === 'failed' && <Notice tone="error">{text(copy.failed)}</Notice>}
         <Button type="button" busy={status === 'working'} onClick={() => void withdraw()}>{text(copy.action)}</Button>
       </>}
+    {purpose === 'webhook' && valid && status !== 'invalid' && <p>{text(webhookWithdrawalTiming)}</p>}
   </main>
 }
