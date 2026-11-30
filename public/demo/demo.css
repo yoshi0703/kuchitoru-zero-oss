@@ -13,7 +13,7 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; }
-h1, h2, p, dl, dd, blockquote { margin: 0; }
+h1, h2, h3, p, dl, dd, blockquote { margin: 0; }
 
 .wrap {
   width: min(100% - 2rem, 68rem);
@@ -82,7 +82,7 @@ button {
 
 .intro {
   max-width: 48rem;
-  margin-block: clamp(2rem, 5vw, 4rem) 2rem;
+  margin-block: clamp(2rem, 5vw, 4rem) 1.25rem;
 }
 
 .badge {
@@ -108,6 +108,25 @@ h1 {
   color: var(--muted);
   font-size: 1.05rem;
 }
+
+.example-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-bottom: 1.5rem;
+}
+
+.example-nav a {
+  padding: .45rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  background: #fff;
+  color: var(--teal);
+  font-size: .925rem;
+  font-weight: 650;
+}
+
+.example-nav a:hover { background: #e6f3eb; }
 
 .demo-grid {
   display: grid;
@@ -220,8 +239,65 @@ blockquote {
 }
 
 .history-footer button { margin-top: .6rem; }
+
+.example-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  align-items: start;
+  gap: 1.25rem;
+  padding-bottom: 2.5rem;
+}
+
+.example, .demo-grid { scroll-margin-top: 1rem; }
+.example { padding: clamp(1rem, 3vw, 1.65rem); }
+.example h2 { margin-top: .6rem; }
+.example-detail { margin-top: .35rem; color: var(--muted); }
+
+.ranking-table {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: .25rem;
+  margin-block: .9rem .65rem;
+  text-align: center;
+}
+
+.ranking-table caption { color: var(--muted); font-size: .925rem; font-weight: 650; text-align: start; }
+.ranking-table th { color: var(--muted); font-size: .78rem; }
+.ranking-table th:first-child, .ranking-table thead td:first-child { width: 17%; }
+
+.ranking-table tbody td {
+  padding: .68rem .15rem;
+  border: 1px solid #cde2d5;
+  border-radius: .4rem;
+  background: #e6f3eb;
+  color: var(--teal);
+  font-size: 1.05rem;
+  font-weight: 750;
+}
+
+.ranking-table td.unmeasured {
+  border: 1px dashed #a5b9af;
+  background: #f5f7f4;
+  color: var(--muted);
+  font-size: clamp(.675rem, 2.45vw, .8rem);
+  overflow-wrap: anywhere;
+}
+
+.example-date {
+  margin-top: .8rem;
+  color: var(--muted);
+  font-size: .875rem;
+}
+
+.example-date time { margin-inline-start: .3rem; color: var(--ink); font-weight: 700; }
+.findings { display: grid; gap: .7rem; margin-top: .9rem; }
+.findings section { border-radius: .55rem; background: #f2f6f1; padding: .8rem 1rem; }
+.findings h3 { font-size: 1rem; line-height: 1.4; }
+.finding-details { display: grid; gap: .4rem; margin-top: .45rem; }
+.finding-details dt { color: var(--muted); font-size: .8rem; font-weight: 700; }
+.finding-details dd { font-size: .925rem; }
 [hidden] { display: none !important; }
 
 @media (max-width: 44rem) {
-  .demo-grid { grid-template-columns: 1fr; }
+  .demo-grid, .example-grid { grid-template-columns: 1fr; }
 }

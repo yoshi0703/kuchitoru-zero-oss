@@ -33,7 +33,13 @@
         <p data-copy="intro"></p>
       </header>
 
-      <div class="demo-grid">
+      <nav class="example-nav" aria-label="デモの内容" data-label="exampleNavigation">
+        <a href="#survey-workflow" data-copy="surveyStep"></a>
+        <a href="#ranking-example" data-copy="rankingLink"></a>
+        <a href="#local-seo-example" data-copy="seoLink"></a>
+      </nav>
+
+      <div class="demo-grid" id="survey-workflow">
         <section class="panel workflow" aria-labelledby="workflow-title">
           <ol class="steps" aria-label="進行状況" data-label="progress">
             <li data-step="survey" data-copy="surveyStep" aria-current="step"></li>
@@ -104,6 +110,63 @@
             </footer>
           </div>
         </aside>
+      </div>
+
+      <div class="example-grid">
+        <section class="panel example" id="ranking-example" aria-labelledby="ranking-title">
+          <p class="badge" data-copy="fabricated"></p>
+          <h2 id="ranking-title" data-copy="rankingTitle"></h2>
+          <p class="example-detail" data-copy="rankingDescription"></p>
+          <table class="ranking-table" aria-describedby="ranking-note">
+            <caption data-copy="rankingQuery"></caption>
+            <thead>
+              <tr>
+                <td></td>
+                <th scope="col" data-copy="west"></th>
+                <th scope="col" data-copy="center"></th>
+                <th scope="col" data-copy="east"></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row" data-copy="north"></th>
+                <td>8</td><td>5</td><td class="unmeasured" data-copy="unmeasured"></td>
+              </tr>
+              <tr>
+                <th scope="row" data-copy="center"></th>
+                <td>4</td><td>2</td><td>6</td>
+              </tr>
+              <tr>
+                <th scope="row" data-copy="south"></th>
+                <td class="unmeasured" data-copy="unmeasured"></td><td>7</td><td>10</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="example-detail" id="ranking-note" data-copy="rankingNote"></p>
+        </section>
+
+        <section class="panel example" id="local-seo-example" aria-labelledby="local-seo-title">
+          <p class="badge" data-copy="fabricated"></p>
+          <h2 id="local-seo-title" data-copy="seoTitle"></h2>
+          <p class="example-detail" data-copy="seoDescription"></p>
+          <p class="example-date"><span data-copy="sampleDate"></span> <time datetime="2026-10-15" data-copy="sampleDay"></time></p>
+          <div class="findings">
+            <section aria-labelledby="hours-finding">
+              <h3 id="hours-finding" data-copy="hoursTitle"></h3>
+              <dl class="finding-details">
+                <div><dt data-copy="sampleEvidence"></dt><dd data-copy="hoursEvidence"></dd></div>
+                <div><dt data-copy="suggestedEdit"></dt><dd data-copy="hoursEdit"></dd></div>
+              </dl>
+            </section>
+            <section aria-labelledby="pickup-finding">
+              <h3 id="pickup-finding" data-copy="pickupTitle"></h3>
+              <dl class="finding-details">
+                <div><dt data-copy="sampleEvidence"></dt><dd data-copy="pickupEvidence"></dd></div>
+                <div><dt data-copy="suggestedEdit"></dt><dd data-copy="pickupEdit"></dd></div>
+              </dl>
+            </section>
+          </div>
+        </section>
       </div>
     </main>
   </body>

@@ -5,7 +5,7 @@ test.use({ serviceWorkers: 'block' })
 const locales = {
   en: {
     link: 'Try the synthetic demo',
-    title: 'Try the feedback workflow',
+    title: 'Explore the synthetic demo',
     rating: 'Rating',
     frequency: 'Visit frequency',
     preview: 'Preview sample draft',
@@ -19,10 +19,19 @@ const locales = {
     response: 'Occasional visit',
     again: 'Try another response',
     reset: 'Reset demo',
+    rankingLink: 'Ranking grid',
+    ranking: '3×3 ranking grid',
+    unmeasured: 'Unmeasured',
+    fabricated: 'Fabricated · no measurements',
+    seo: 'Local SEO example',
+    snapshotDate: 'October 15, 2026',
+    hoursFinding: 'Saturday hours disagree',
+    pickupFinding: 'Pickup directions are missing',
+    pickupEvidence: 'The sample staff guide says pickup is at the counter by the entrance.',
   },
   ja: {
     link: 'サンプルデータで試す',
-    title: 'アンケートの流れを試す',
+    title: 'サンプルデータで操作を試す',
     rating: '評価',
     frequency: '来店頻度',
     preview: 'サンプルの文案を表示',
@@ -36,6 +45,15 @@ const locales = {
     response: 'ときどき利用する',
     again: '別の回答を試す',
     reset: 'デモをリセット',
+    rankingLink: '順位グリッド',
+    ranking: '3×3 の順位グリッド',
+    unmeasured: '未計測',
+    fabricated: '架空のデータ・実測なし',
+    seo: 'ローカル SEO の例',
+    snapshotDate: '2026年10月15日',
+    hoursFinding: '土曜日の営業時間が一致していない',
+    pickupFinding: '受け取り場所の案内がない',
+    pickupEvidence: 'スタッフ向けの案内例では、入口横のカウンターが受け取り場所です。',
   },
 }
 
@@ -87,6 +105,29 @@ for (const [locale, copy] of Object.entries(locales)) {
     await expect(page.getByRole('textbox')).toHaveCount(0)
     expect([...requested].sort()).toEqual([...demoPaths].sort())
     requested.clear()
+
+    await test.step('Read the fictional ranking grid and Local SEO evidence without requests', async () => {
+      await page.getByRole('link', { name: copy.rankingLink, exact: true }).click()
+      await expect(page).toHaveURL(/#ranking-example$/)
+      const ranking = page.getByRole('region', { name: copy.ranking })
+      await expect(ranking.getByText(copy.fabricated, { exact: true })).toBeVisible()
+      const table = ranking.getByRole('table')
+      await expect(table.locator('tbody tr')).toHaveCount(3)
+      await expect(table.locator('tbody td')).toHaveText([
+        '8', '5', copy.unmeasured, '4', '2', '6', copy.unmeasured, '7', '10',
+      ])
+
+      await page.getByRole('link', { name: copy.seo, exact: true }).click()
+      await expect(page).toHaveURL(/#local-seo-example$/)
+      const seo = page.getByRole('region', { name: copy.seo })
+      await expect(seo.getByText(copy.fabricated, { exact: true })).toBeVisible()
+      await expect(seo.locator('time')).toHaveAttribute('datetime', '2026-10-15')
+      await expect(seo.locator('time')).toHaveText(copy.snapshotDate)
+      await expect(seo.getByRole('region', { name: copy.hoursFinding })).toContainText(/10:00.*09:00/)
+      await expect(seo.getByRole('region', { name: copy.pickupFinding })).toContainText(copy.pickupEvidence)
+      expect([...requested]).toEqual([])
+      expect(blocked).toEqual([])
+    })
 
     await page.getByLabel(copy.rating).selectOption('1')
     await page.getByLabel(copy.frequency).selectOption('sometimes')
