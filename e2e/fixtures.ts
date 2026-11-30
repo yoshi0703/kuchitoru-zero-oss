@@ -71,6 +71,20 @@ export const test = base.extend<GuardFixtures & GuardOptions>({
             status: 200,
           })
         })
+        await page.route(
+          (url) => loopbackHosts.has(url.hostname) &&
+            /^\/functions\/v1\/owner-api\/v2\/stores\/[^/]+\/developer-proposals$/.test(url.pathname),
+          async (route) => {
+            if (route.request().method() !== 'GET') {
+              await route.fallback()
+              return
+            }
+            await route.fulfill({
+              json: { success: true, data: { items: [], nextCursor: null } },
+              status: 200,
+            })
+          },
+        )
       }
 
       await use(stubLocalRuntime)

@@ -1307,7 +1307,10 @@ components:
           type: string
           enum:
           - proposed
+          - approved
+          - rejected
           - recorded
+          description: Scoped proposals start as proposed and reflect the authorized human decision. Reports remain recorded.
         title:
           type: string
         summary:

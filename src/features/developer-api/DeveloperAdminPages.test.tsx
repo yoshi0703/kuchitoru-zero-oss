@@ -30,6 +30,7 @@ const secret = `kz_dev_${'s'.repeat(43)}`
 const humanAccessToken = 'synthetic-human-session'
 const tokenPath = '/owner-api/v2/developer-tokens'
 const evidencePath = `/owner-api/v2/stores/${store.id}/developer-evidence`
+const proposalsPath = `/owner-api/v2/stores/${store.id}/developer-proposals`
 const sourceUrl = 'https://north.example.test/hours'
 const token = {
   id: tokenId,
@@ -354,6 +355,7 @@ function diagnosis(hours: 'present' | 'unknown', feedbackCount = 0, averageRatin
 test('records attested website evidence, retries the same request, and refreshes diagnosis after retirement', async () => {
   const firstList = deferredResponse()
   const api = stubOwnerApi({
+    [`GET ${proposalsPath}`]: [ok({ items: [], nextCursor: null })],
     [`GET ${evidencePath}`]: [firstList.promise, ok([hoursEntry]), ok([])],
     [`GET ${evidencePath}/diagnosis`]: [ok(diagnosis('unknown')), ok(diagnosis('present')), ok(diagnosis('unknown'))],
     [`POST ${evidencePath}`]: [failure(503, 'UNAVAILABLE', true), ok({ id: evidenceId }, 201)],
@@ -364,7 +366,10 @@ test('records attested website evidence, retries the same request, and refreshes
   expect(screen.getByText('Loading evidence')).toBeVisible()
   firstList.resolve(ok([]))
   expect(await screen.findByText('No evidence recorded.')).toBeVisible()
-  expect(api.requests.map(({ path }) => path)).toEqual([evidencePath])
+  expect(await screen.findByText('No eligible proposals.')).toBeVisible()
+  expect(api.requests.map(({ method, path }) => [method, path])).toEqual([
+    ['GET', evidencePath], ['GET', proposalsPath],
+  ])
   await user.click(screen.getByRole('button', { name: 'Show diagnosis' }))
   expect(await screen.findByText('Contact details', { selector: 'dt' })).toBeVisible()
   expect(screen.getByText('Opening hours', { selector: 'dt' }).nextElementSibling).toHaveTextContent('Unknown')
@@ -422,6 +427,7 @@ test('records Japanese survey and manual evidence actions without inventing an u
     facts: { keyword: '過去のメニュー', rank: 7 }, eligible: false,
   }
   const api = stubOwnerApi({
+    [`GET ${proposalsPath}`]: [ok({ items: [], nextCursor: null })],
     [`GET ${evidencePath}`]: [ok([priorMeasurement]), ok([survey, priorMeasurement]), ok([measurement, survey, priorMeasurement])],
     [`POST ${evidencePath}`]: [ok({ id: surveyId }, 201), ok({ id: evidenceId }, 201)],
   })
@@ -433,7 +439,7 @@ test('records Japanese survey and manual evidence actions without inventing an u
   expect(screen.queryByLabelText('根拠を確認できるHTTPS URL')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '保存' }))
   expect(await screen.findByText('survey_published · missing')).toBeVisible()
-  expect(api.requests[1]?.body).toEqual({ kind: 'owned_profile' })
+  expect(api.requests.find(({ method, path }) => method === 'POST' && path === evidencePath)?.body).toEqual({ kind: 'owned_profile' })
 
   await user.selectOptions(type, '自社データの手動測定')
   await user.type(screen.getByLabelText('根拠を確認できるHTTPS URL'), 'https://north.example.test/search')
@@ -461,6 +467,7 @@ test('records Japanese survey and manual evidence actions without inventing an u
 test('refreshing the Japanese diagnosis removes a withdrawn response and hides stale results when access is lost', async () => {
   const revokedAccess = deferredResponse()
   const api = stubOwnerApi({
+    [`GET ${proposalsPath}`]: [ok({ items: [], nextCursor: null })],
     [`GET ${evidencePath}`]: [ok([])],
     [`GET ${evidencePath}/diagnosis`]: [ok(diagnosis('unknown', 1, 4.5)), ok(diagnosis('unknown')), revokedAccess.promise],
   })
@@ -490,6 +497,7 @@ test('refreshing the Japanese diagnosis removes a withdrawn response and hides s
 test('switching to a forbidden store clears evidence and diagnosis from the previous store', async () => {
   const otherPath = `/owner-api/v2/stores/${otherStore.id}/developer-evidence`
   const api = stubOwnerApi({
+    [`GET ${proposalsPath}`]: [ok({ items: [], nextCursor: null })],
     [`GET ${evidencePath}`]: [ok([hoursEntry])],
     [`GET ${evidencePath}/diagnosis`]: [ok(diagnosis('present', 2, 4))],
     [`GET ${otherPath}`]: [failure(403, 'FORBIDDEN')],
@@ -506,5 +514,5 @@ test('switching to a forbidden store clears evidence and diagnosis from the prev
   expect(screen.queryByText('Consented responses')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Save evidence' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Refresh diagnosis' })).not.toBeInTheDocument()
-  expect(api.requests.map(({ path }) => path)).toEqual([evidencePath, `${evidencePath}/diagnosis`, otherPath])
+  expect(api.requests.map(({ path }) => path)).toEqual([evidencePath, proposalsPath, `${evidencePath}/diagnosis`, otherPath])
 })

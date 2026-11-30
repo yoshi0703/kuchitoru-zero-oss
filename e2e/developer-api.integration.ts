@@ -29,7 +29,7 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
   const gatewayKey = publishableKey;
   const responses = turnstile;
 
-  async function request<T>(path: string, expected: number, opts: {
+  async function request<T>(path: string, expected: number | number[], opts: {
     method?: string;
     bearer?: string;
     payload?: RecordBody;
@@ -55,9 +55,10 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
       redirect: "error",
     });
     const payload = await response.json();
-    assertEquals(
-      response.status,
-      expected,
+    assert(
+      (Array.isArray(expected) ? expected : [expected]).includes(
+        response.status,
+      ),
       `${opts.method ?? "GET"} ${path} status (${
         payload?.error?.code ?? payload?.code ?? "response"
       })`,
@@ -556,13 +557,15 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
       summary: "A first-party observation",
       evidence: [ref(contact.data.id)],
     };
-    const canonicalProposal = await request<{ data: { id: string } }>(
+    type ReviewProposal = { data: { id: string; status: string } };
+    const proposalKey = crypto.randomUUID();
+    const canonicalProposal = await request<ReviewProposal>(
       `${locationPath}/proposals`,
       201,
       {
         method: "POST",
         bearer: secret,
-        key: crypto.randomUUID(),
+        key: proposalKey,
         payload: proposalPayload,
       },
     );
@@ -574,6 +577,80 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
     await request(`${secondPath}/proposals/${canonicalProposal.data.id}`, 404, {
       bearer: secret,
     });
+
+    const reviews = `${ownerBase}/stores/${first}/developer-proposals`;
+    const decision = `${reviews}/${canonicalProposal.data.id}/decision`;
+    const reviewList = (location = first, bearer = owner) =>
+      request<
+        {
+          data: {
+            items: (ReviewProposal["data"] & { evidence: { id: string }[] })[];
+          };
+        }
+      >(
+        `${ownerBase}/stores/${location}/developer-proposals`,
+        200,
+        { bearer },
+      );
+    assertEquals(
+      (await reviewList()).data.items[0]?.evidence[0]?.id,
+      contact.data.id,
+    );
+    assertEquals((await reviewList(second)).data.items, []);
+    await request(decision, 401, {
+      method: "POST",
+      bearer: secret,
+      payload: { decision: "approved" },
+    });
+    const outcomes = await Promise.all(
+      ["approved", "rejected"].map((choice) =>
+        request<ReviewProposal | ErrorBody>(decision, [200, 409], {
+          method: "POST",
+          bearer: owner,
+          payload: { decision: choice },
+        })
+      ),
+    );
+    const terminal = outcomes.find((result) => "data" in result);
+    assert(terminal && "data" in terminal);
+    assertEquals(
+      outcomes.flatMap((result) =>
+        "error" in result ? [result.error.code] : []
+      ),
+      ["PROPOSAL_ALREADY_DECIDED"],
+    );
+    assertEquals(
+      (await request<ReviewProposal>(
+        `${locationPath}/proposals/${canonicalProposal.data.id}`,
+        200,
+        { bearer: secret },
+      )).data.status,
+      terminal.data.status,
+    );
+    assertEquals(
+      (await request<ReviewProposal>(`${locationPath}/proposals`, 201, {
+        method: "POST",
+        bearer: secret,
+        key: proposalKey,
+        payload: proposalPayload,
+      })).data.status,
+      terminal.data.status,
+    );
+    const consentProposal = await request<ReviewProposal>(
+      `${locationPath}/proposals`,
+      201,
+      {
+        method: "POST",
+        bearer: secret,
+        key: crypto.randomUUID(),
+        payload: { ...proposalPayload, evidence: [ref(consented.id)] },
+      },
+    );
+    assert(
+      (await reviewList()).data.items.some(({ id }) =>
+        id === consentProposal.data.id
+      ),
+    );
     const history = await request<{ data: RecordBody[] }>(
       `${locationPath}/history?limit=100`,
       200,
@@ -593,6 +670,136 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
       withoutEvaluationTime((await analysis()).data),
     );
     await draft(locationPath, review, 422, reviewKey);
+    assert(
+      !(await reviewList()).data.items.some(({ id }) =>
+        id === consentProposal.data.id
+      ),
+    );
+    await request(`${reviews}/${consentProposal.data.id}/decision`, 404, {
+      method: "POST",
+      bearer: owner,
+      payload: { decision: "rejected" },
+    });
+    await request(`${locationPath}/proposals/${consentProposal.data.id}`, 404, {
+      bearer: secret,
+    });
+
+    await test.step("revoked store owner access blocks review in the same session", async () => {
+      const reviewerEmail = `proposal-review-${nonce}@example.test`;
+      const { data, error } = await adminClient.auth.admin.createUser({
+        email: reviewerEmail,
+        password,
+        email_confirm: true,
+      });
+      const reviewer = data.user;
+      assert(!error && reviewer?.email_confirmed_at);
+      try {
+        const { access_token: reviewerSession } = await request<
+          { access_token: string }
+        >("/auth/v1/token?grant_type=password", 200, {
+          method: "POST",
+          payload: { email: reviewerEmail, password },
+        });
+        assert(reviewerSession);
+        const membership =
+          `/functions/v1/meo-workspace/v1/stores/${first}/resources/members`;
+        await request(`${membership}/create`, 201, {
+          method: "POST",
+          bearer: owner,
+          payload: {
+            payload: { userId: reviewer.id, role: "owner", scope: "store" },
+          },
+        });
+
+        const createCandidate = () =>
+          request<ReviewProposal>(`${locationPath}/proposals`, 201, {
+            method: "POST",
+            bearer: secret,
+            key: crypto.randomUUID(),
+            payload: proposalPayload,
+          });
+        const approvalCandidate = await createCandidate();
+        const untouchedProposal = await createCandidate();
+        const visible = await reviewList(first, reviewerSession);
+        for (const proposal of [approvalCandidate, untouchedProposal]) {
+          assertEquals(proposal.data.status, "proposed");
+          assertEquals(
+            visible.data.items.find(({ id }) => id === proposal.data.id)
+              ?.status,
+            "proposed",
+          );
+        }
+        const decided = await request<ReviewProposal>(
+          `${reviews}/${approvalCandidate.data.id}/decision`,
+          200,
+          {
+            method: "POST",
+            bearer: reviewerSession,
+            payload: { decision: "approved" },
+          },
+        );
+        assertEquals(decided.data, {
+          id: approvalCandidate.data.id,
+          status: "approved",
+        });
+
+        const nextDecision = `${reviews}/${untouchedProposal.data.id}/decision`;
+        await request(`${membership}/delete`, 200, {
+          method: "POST",
+          bearer: owner,
+          payload: { recordId: reviewer.id, payload: { scope: "store" } },
+        });
+        const deniedList = await request<ErrorBody>(reviews, 403, {
+          bearer: reviewerSession,
+        });
+        assertEquals(deniedList.error.code, "FORBIDDEN");
+        assert(!("data" in deniedList));
+        const deniedDecision = await request<ErrorBody>(
+          nextDecision,
+          403,
+          {
+            method: "POST",
+            bearer: reviewerSession,
+            payload: { decision: "rejected" },
+          },
+        );
+        assertEquals(deniedDecision.error.code, "FORBIDDEN");
+        assert(!("data" in deniedDecision));
+        const stillSignedIn = await request<{ id: string }>(
+          "/auth/v1/user",
+          200,
+          {
+            bearer: reviewerSession,
+          },
+        );
+        assertEquals(stillSignedIn.id, reviewer.id);
+
+        const afterRevocation = await reviewList();
+        assertEquals(
+          afterRevocation.data.items.find(({ id }) =>
+            id === untouchedProposal.data.id
+          )?.status,
+          "proposed",
+        );
+        assertEquals(
+          afterRevocation.data.items.find(({ id }) =>
+            id === approvalCandidate.data.id
+          )?.status,
+          "approved",
+        );
+        const ownerDecision = await request<ReviewProposal>(nextDecision, 200, {
+          method: "POST",
+          bearer: owner,
+          payload: { decision: "rejected" },
+        });
+        assertEquals(ownerDecision.data, {
+          id: untouchedProposal.data.id,
+          status: "rejected",
+        });
+      } finally {
+        await adminClient.auth.admin.deleteUser(reviewer.id);
+      }
+    });
 
     const mutationKey = crypto.randomUUID();
     const proposalInput = {

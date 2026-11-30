@@ -88,14 +88,14 @@ const draftRecord = firstPartyRecord(['developer_draft'], {
   id, ...location, type: draftType, status: string({ enum: ['draft'] }), text: string(), evidence, createdAt: stamp,
 }, ['id', 'locationId', 'type', 'status', 'text', 'evidence', 'createdAt'])
 
-function artifactRecord(source, status) {
+function artifactRecord(source, statuses) {
   return firstPartyRecord([source], {
-    id, ...location, status: string({ enum: [status] }), title: string(), summary: string(), evidence, createdAt: stamp,
+    id, ...location, status: string({ enum: statuses }), title: string(), summary: string(), evidence, createdAt: stamp,
   }, ['id', 'locationId', 'status', 'title', 'summary', 'evidence', 'createdAt'])
 }
 
-const proposalRecord = artifactRecord('developer_proposal', 'proposed')
-const reportRecord = artifactRecord('developer_report', 'recorded')
+const proposalRecord = artifactRecord('developer_proposal', ['proposed', 'approved', 'rejected'])
+const reportRecord = artifactRecord('developer_report', ['recorded'])
 const legacyProposalRecord = firstPartyRecord(['developer_proposal'], {
   id, ...location, kind: string({ enum: ['verify_location_status'] }), status: string({ enum: ['proposed'] }),
 }, ['id', 'locationId', 'kind', 'status'])
