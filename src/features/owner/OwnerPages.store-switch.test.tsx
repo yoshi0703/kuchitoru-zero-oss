@@ -8,6 +8,7 @@ import { AI_PROVIDER_CATALOG } from '../../shared/ai-providers'
 import type * as OwnerApiModule from './owner-api'
 import type { AiConnection, InterviewRow, StoreRecord } from './owner-api'
 import { AiConnectionPage, InterviewsPage, QrPage, StorePage } from './OwnerPages'
+import { AuthProvider } from '../auth/auth-context'
 
 const firstStoreId = '44444444-4444-4444-8444-444444444444'
 const secondStoreId = '55555555-5555-4555-8555-555555555555'
@@ -98,12 +99,12 @@ function renderSwitchablePage(path: string, element: React.ReactNode, locale: 'j
   return render(
     <QueryClientProvider client={queryClient}>
       <I18nProvider><MemoryRouter initialEntries={[`/dashboard/stores/${firstStoreId}${path}`]}>
-        <Routes>
+        <AuthProvider><Routes>
           <Route
             path={`/dashboard/stores/:storeId${path}`}
             element={<><SwitchStoreButton path={path} />{element}</>}
           />
-        </Routes>
+        </Routes></AuthProvider>
       </MemoryRouter></I18nProvider>
     </QueryClientProvider>,
   )
