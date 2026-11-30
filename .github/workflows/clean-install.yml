@@ -35,7 +35,7 @@ jobs:
           ./scripts/self-host.sh config
       - name: Start the distribution on the disposable runner
         run: ./scripts/self-host.sh up
-      - name: Check the web app, authentication, functions and empty store list
+      - name: Check the pooler, web app, authentication, functions and empty store list
         run: node .github/scripts/check-clean-install.mjs
       - name: Classify startup or endpoint failures
         if: ${{ failure() && hashFiles('deploy/self-hosted/supabase/.supabase-version') != '' }}

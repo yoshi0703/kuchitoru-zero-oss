@@ -108,8 +108,12 @@ const pooler = containers.get('supavisor')
 if (pooler) {
   // Replay only the pinned image's entrypoint with no database, keys, or network.
   // A successful probe reaches /bin/true after the image's resource-limit setup.
+  const limit = docker(['inspect', '--format',
+    '{{range .HostConfig.Ulimits}}{{if eq .Name "nofile"}}{{.Soft}}:{{.Hard}}{{end}}{{end}}',
+    pooler]).out.trim()
+  const ulimits = /^\d{1,7}:\d{1,7}$/.test(limit) ? ['--ulimit', `nofile=${limit}`] : []
   const entrypoint = docker(['run', '--rm', '--pull', 'never', '--network', 'none',
-    'supabase/supavisor:2.9.5', '/bin/true'])
+    ...ulimits, 'supabase/supavisor:2.9.5', '/bin/true'])
   console.log(JSON.stringify({
     service: 'supavisor-image-entrypoint',
     state: entrypoint.ok ? 'ready' : 'prestart-failed',

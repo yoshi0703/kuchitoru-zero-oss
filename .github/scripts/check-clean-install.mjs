@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { parseEnv } from 'node:util'
@@ -12,6 +13,22 @@ const web = 'http://127.0.0.1:3000'
 const publicKey = bundle.SUPABASE_PUBLISHABLE_KEY
 const adminKey = bundle.SERVICE_ROLE_KEY
 assert.ok(publicKey && adminKey, 'Expected freshly generated bundle keys')
+
+// The bundled DB container already has the disposable password in its environment.
+const pooler = spawnSync('docker', [
+  'compose', '--env-file', '.env', '-f', 'docker-compose.yml', '-f', '../community.compose.yml',
+  'exec', '-T', 'db', 'psql', '-XqAt', '-w', '-v', 'ON_ERROR_STOP=1',
+  '-h', 'supavisor', '-p', '5432', '-U', `postgres.${bundle.POOLER_TENANT_ID}`,
+  '-d', bundle.POSTGRES_DB, '-c', 'SELECT 1',
+], {
+  cwd: 'deploy/self-hosted/supabase',
+  encoding: 'utf8',
+  timeout: 15000,
+})
+if (pooler.status !== 0 || pooler.stdout?.trim() !== '1') {
+  throw new Error('The bundled Supavisor session endpoint failed the SQL probe')
+}
+console.log('Verified the Supavisor session endpoint with a read-only SQL query.')
 
 async function request(path, { key, token, body } = {}) {
   const response = await fetch(gateway + path, {
