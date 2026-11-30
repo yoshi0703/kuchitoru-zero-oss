@@ -10,6 +10,7 @@ import {
 import { SupabaseRepository } from "../_shared/supabase.ts";
 import type { AppEnv, JsonObject } from "../_shared/types.ts";
 import {
+  type DeveloperApiTransport,
   type ErrorCode,
   errors,
   operatorEvidenceInput,
@@ -131,11 +132,11 @@ async function operatorEvidence(
 
 export function registerDeveloperTokenAdmin(
   app: Hono<AppEnv>,
-  proxyOrigin?: string,
+  transport?: DeveloperApiTransport,
 ) {
   const base = "/owner-api/v2/developer-tokens";
   const requireSecureTransport: MiddlewareHandler<AppEnv> = async (c, next) => {
-    if (!trustedTransport(c.req.raw, proxyOrigin)) {
+    if (!trustedTransport(c.req.raw, transport)) {
       throw appError(
         "HTTPS_REQUIRED",
         "HTTPS is required outside loopback.",

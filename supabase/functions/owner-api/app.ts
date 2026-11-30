@@ -44,6 +44,7 @@ import type {
   SupabaseRequestContext,
 } from "../_shared/types.ts";
 import { registerDeveloperTokenAdmin } from "../developer-api/admin.ts";
+import type { DeveloperApiTransport } from "../developer-api/contract.ts";
 
 type OwnerRepository = Pick<
   SupabaseRepository,
@@ -86,7 +87,7 @@ const COMMUNITY_PROVIDERS: ProviderName[] = [
 
 export type OwnerAppDependencies = {
   allowedOrigins: ReadonlySet<string>;
-  developerApiTrustedProxyOrigin?: string;
+  developerApiTransport?: DeveloperApiTransport;
   authMiddleware: MiddlewareHandler<AppEnv>;
   repository(
     c: { var: { supabaseContext: SupabaseRequestContext } },
@@ -457,7 +458,7 @@ export function createOwnerApp(
   const app = new Hono<AppEnv>();
   configureHttp(app, dependencies.allowedOrigins);
   app.use("/owner-api/*", dependencies.authMiddleware);
-  registerDeveloperTokenAdmin(app, dependencies.developerApiTrustedProxyOrigin);
+  registerDeveloperTokenAdmin(app, dependencies.developerApiTransport);
 
   app.get("/owner-api/system-capabilities", (c) =>
     success(c, {

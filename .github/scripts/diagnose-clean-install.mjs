@@ -1,17 +1,18 @@
 import { spawnSync } from 'node:child_process'
-import { readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-if (process.env.RUNNER_ENVIRONMENT !== 'github-hosted'
-  || process.env.COMPOSE_PROJECT_NAME !== 'community-ci-install') {
+const project = process.env.COMPOSE_PROJECT_NAME
+const tls = project === 'community-ci-install-https'
+if (process.env.RUNNER_ENVIRONMENT !== 'github-hosted' || (!tls && project !== 'community-ci-install')) {
   console.log('CLEAN_INSTALL_DIAGNOSTICS_DISABLED')
   process.exit()
 }
 
 const bundle = fileURLToPath(new URL('../../deploy/self-hosted/supabase/', import.meta.url))
 const migrationFiles = new Set(readdirSync(new URL('../../supabase/migrations/', import.meta.url)))
-const compose = ['compose', '--env-file', '.env', '-f', 'docker-compose.yml', '-f', '../community.compose.yml']
-const services = ['db', 'supavisor', 'auth', 'rest', 'functions', 'api-gw', 'community-migrate', 'web']
+const services = ['db', 'supavisor', 'auth', 'rest', 'functions', 'api-gw', 'community-migrate', 'web', ...(tls ? ['https'] : [])]
 const containerStates = new Set(['created', 'running', 'restarting', 'paused', 'exited', 'dead', 'removing'])
 const healthStates = new Set(['starting', 'healthy', 'unhealthy', 'not-configured'])
 const exitReasons = new Map([
@@ -63,13 +64,16 @@ const signatures = [
   ['VAULT_KEY_INVALID', /vault[_ ]enc[_ ]key.*(?:invalid|length|missing)|invalid key length/i],
   ['GATEWAY_VALIDATION_FAILED', /configuration.*(?:invalid|error)|error initializing configuration/i],
   ['FUNCTION_BOOT_ERROR', /\bBOOT_ERROR\b|worker boot error|failed to create worker|failed to load module/i],
+  ['REGISTRY_RATE_LIMIT', /toomanyrequests|429 too many requests|pull rate limit/i],
+  ['NO_SPACE_LEFT', /no space left on device/i],
+  ['TLS_CERTIFICATE_ERROR', /unknownissuer|x509: certificate|certificate verify failed|cannot load certificate/i],
 ]
 
 function docker(args) {
   // Tool responses can include credential-bearing config or server messages.
   // All stdout and stderr stay in memory and are reduced to known labels.
   const result = spawnSync('docker', args, {
-    cwd: bundle,
+    cwd: existsSync(bundle) ? bundle : undefined,
     encoding: 'utf8',
     timeout: 12000,
     maxBuffer: 1024 * 1024,
@@ -98,8 +102,15 @@ function migrationFailure(content) {
 }
 
 const containers = new Map()
+if (tls && process.env.RUNNER_TEMP) {
+  const startupLog = join(process.env.RUNNER_TEMP, 'kuchitoru-https-compose.log')
+  if (existsSync(startupLog)) {
+    console.log(JSON.stringify({ service: 'compose-startup', ...labels(readFileSync(startupLog, 'utf8')) }))
+  }
+}
 for (const service of services) {
-  const id = docker([...compose, 'ps', '-a', '-q', service]).out.trim()
+  const id = docker(['ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`,
+    '--filter', `label=com.docker.compose.service=${service}`]).out.trim()
   if (!/^[a-f0-9]{12,64}$/.test(id)) {
     console.log(JSON.stringify({ service, state: 'missing' }))
     continue

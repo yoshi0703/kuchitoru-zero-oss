@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { populatedExternalSecretNames } from './assert-no-external-api-env.mjs'
+import { assertLocalSupabaseGateway, prepareLocalSupabaseIngress } from './local-supabase-ingress.mjs'
 
 const projectRoot = process.cwd()
 const supabase = ['corepack', ['pnpm', 'exec', 'supabase']]
@@ -70,6 +71,7 @@ function edgeEnvironmentFile(turnstileSecret) {
     `RATE_LIMIT_HMAC_KEY=${secret()}`,
     `TURNSTILE_SECRET_KEY=${turnstileSecret}`,
     'KUCHITORU_LOCAL_INTEGRATION=1',
+    'DEVELOPER_API_ALLOW_LOOPBACK_HTTP=true',
     'TURNSTILE_SITEVERIFY_URL=http://host.docker.internal:4175/turnstile/v0/siteverify',
     'ALLOWED_ORIGINS=http://127.0.0.1:4174',
     'OPENAI_INTERVIEW_MODEL=integration-openai-interview',
@@ -117,6 +119,7 @@ try {
     )
   }
 
+  prepareLocalSupabaseIngress()
   let status = supabaseStatus()
   if (!status) {
     runWithoutCredentialOutput(
@@ -128,6 +131,8 @@ try {
     status = supabaseStatus()
   }
   if (!status) throw new Error('Local Supabase did not become ready')
+  const apiUrl = statusValue(status, 'API_URL')
+  assertLocalSupabaseGateway(apiUrl)
 
   run(supabase[0], [...supabase[1], 'db', 'reset', '--local'])
 
@@ -137,7 +142,7 @@ try {
     ...process.env,
     KUCHITORU_INTEGRATION_AGENT_TURNSTILE_TOKENS: Array.from({ length: 2 }, () =>
       randomBytes(32).toString('base64url')).join(','),
-    KUCHITORU_INTEGRATION_API_URL: statusValue(status, 'API_URL'),
+    KUCHITORU_INTEGRATION_API_URL: apiUrl,
     KUCHITORU_INTEGRATION_EDGE_ENV_FILE: edgeEnvironmentFile(turnstileSecret),
     KUCHITORU_INTEGRATION_PUBLISHABLE_KEY: statusValue(
       status,

@@ -6,6 +6,7 @@ import {
 } from "../_shared/http.ts";
 import type { JsonObject } from "../_shared/types.ts";
 import {
+  type DeveloperApiTransport,
   developerKey,
   draftInput,
   type ErrorCode,
@@ -238,11 +239,11 @@ async function parseRequest(
 
 export function createDeveloperHandler(
   rpc: DeveloperRpc,
-  proxyOrigin?: string,
+  transport?: DeveloperApiTransport,
 ) {
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
-    if (!trustedTransport(request, proxyOrigin)) {
+    if (!trustedTransport(request, transport)) {
       return errorResponse("HTTPS_REQUIRED");
     }
 
