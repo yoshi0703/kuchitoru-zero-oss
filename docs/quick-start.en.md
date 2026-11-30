@@ -15,12 +15,16 @@ Open <http://127.0.0.1:4174/index.html?lang=en>. Select **日本語** at any tim
 1. Choose a visit frequency and rating for the fictional café.
 2. Preview the preset review draft, optionally switch to the shorter wording, then choose **Finish without posting**.
 3. Check the latest sample response in the history. **Reset demo** or a reload clears it.
+4. Choose **Ranking grid** to see a nine-point example with fabricated ranks. Two cells are marked **Unmeasured** to show how a missing value is displayed. The demo performs no searches or measurements.
+5. Choose **Local SEO example** to compare two sample findings with the café’s invented store page and staff notes. The fixed snapshot date is October 15, 2026. The evidence and suggested edits use only the fictional store’s own information.
 
-The page uses its own HTML, CSS, and JavaScript. It needs no account, API key, or database. It loads only the demo’s static assets and blocks API connections and form submissions through its content security policy. It accepts preset choices only and keeps the latest sample response in page memory. It illustrates the survey, draft review, and history workflow. It does not scan a QR code, generate text with AI, simulate provider connections, or publish a review.
+The page uses its own HTML, CSS, and JavaScript. It needs no account, API key, or database. It loads only the demo’s static assets and blocks API connections and form submissions through its content security policy. The survey accepts preset choices and keeps the latest sample response in page memory. The ranking grid and Local SEO findings are static illustrations. Live QR intake, AI generation, external integrations, and review publishing are outside the demo.
 
 A browser with a service worker from an older Community build may briefly show the older app shell until its service worker updates. The standalone command above is independent of the app’s service worker when used on a fresh origin.
 
 ![English synthetic demo showing the sample survey form](images/synthetic-demo-en.png)
+
+![English synthetic demo showing the fabricated 3×3 ranking grid and dated Local SEO findings](images/synthetic-demo-examples-en.png)
 
 ## Run the full Community application locally
 
