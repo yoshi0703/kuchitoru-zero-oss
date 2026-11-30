@@ -27,7 +27,7 @@ export function InvitationAcceptancePage() {
 
   return (
     <main className="owner-page">
-      <PageTitle title={text({ ja: 'MEO管理の招待を受ける', en: 'Accept an MEO workspace invitation' })} showTitle />
+      <PageTitle title={text({ ja: 'MEO管理の招待を受ける', en: 'Accept an invitation to the Local SEO workspace' })} showTitle />
       <Panel>
         <form
           className="form-stack"
