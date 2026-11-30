@@ -207,7 +207,7 @@ export function MeoHubPage() {
     id: 'meo_workspace',
     to: ownerStorePath(storeId, '/meo/workspace/profile'),
     icon: MapPinned,
-    title: text({ ja: 'MEO管理', en: 'MEO management' }),
+    title: text({ ja: 'MEO管理', en: 'Local SEO workspace' }),
     status: text({ ja: '利用可能', en: 'Available' }),
   }] : []
   const items: HubItem[] = [auditItem, ...workspaceItems, ...capabilityItems.map((item) => ({

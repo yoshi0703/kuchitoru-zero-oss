@@ -22,12 +22,12 @@ export function MeoWorkspacePageFrame({ title, description, actions, children }:
   const workspace = useMeoWorkspace()
   const { text } = useI18n()
   if (workspace.query.isLoading) {
-    return <MeoWorkspaceLoadingState title={text({ ja: 'MEO管理データを読み込んでいます', en: 'Loading MEO workspace data' })} />
+    return <MeoWorkspaceLoadingState title={text({ ja: 'MEO管理データを読み込んでいます', en: 'Loading Local SEO workspace data' })} />
   }
   if (workspace.query.isError || !workspace.authorization) {
     return (
       <MeoWorkspaceErrorState
-        title={text({ ja: 'MEO管理データを読み込めませんでした', en: 'Could not load MEO workspace data' })}
+        title={text({ ja: 'MEO管理データを読み込めませんでした', en: 'Could not load Local SEO workspace data' })}
         description={text({ ja: '通信状態と店舗へのアクセス権を確認して、もう一度お試しください。', en: 'Check your connection and access to this store, then try again.' })}
         onRetry={() => void workspace.query.refetch()}
       />
