@@ -5,6 +5,11 @@ import { copyText } from '../../shared/lib/clipboard'
 import { Button, Notice } from '../../shared/ui/ui'
 import { withdrawSurveySharing, withdrawWebhookConsent, type ConsentChoice, type FeedbackWebhookDisclosure } from './public-interview-api'
 
+const webhookWithdrawalTiming = {
+  ja: '取り消し前に送信の許可が確認された通知は、取り消し後に届くことがあります。すでに届いた通知は取り消せません。',
+  en: 'A notice already cleared for delivery may still arrive after you withdraw. Notices already delivered cannot be recalled.',
+} as const
+
 export function SurveySharingChoice({ choice, onChange, answers, disabled }: {
   choice: ConsentChoice | null
   onChange: (choice: ConsentChoice | null) => void
@@ -64,6 +69,7 @@ export function FeedbackWebhookChoice({ disclosure, checked, disabled, onChange 
       ja: '通知には識別番号と日時などが含まれます。回答内容や評価は送信されません。同意は送信後に取り消せます。',
       en: 'The notice includes identifiers and a timestamp. It contains no answers or ratings. You can withdraw after submitting.',
     })} {text({ ja: '説明の版', en: 'Disclosure version' })} {disclosure.version}</p>
+    <p className="field-help">{text(webhookWithdrawalTiming)}</p>
     <label><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />{' '}
       {text({ ja: '上記の通知先への受信通知に同意する', en: 'I agree to notify the destination listed above' })}
     </label>
@@ -108,14 +114,14 @@ export function SurveySharingPage({ webhook = false }: { webhook?: boolean }) {
       ? text({ ja: '受信通知の設定', en: 'Survey notification settings' })
       : text({ ja: '回答の共有設定', en: 'Feedback sharing settings' })}</h1>
     {status === 'withdrawn' ? <Notice tone="success">{webhook
-      ? text({ ja: '受信通知への同意を取り消しました。すでに送信された通知は取り消せません。', en: 'Notification consent was withdrawn. Notices already sent cannot be recalled.' })
+      ? text({ ja: '受信通知への同意を取り消しました。', en: 'Notification consent was withdrawn.' })
       : text({ ja: '開発者APIへの回答の共有を停止しました。', en: 'Sharing your feedback through the Developer API has stopped.' })}</Notice>
       : !valid || status === 'invalid' ? <Notice tone="error">{webhook
         ? text({ ja: '有効な受信通知の設定リンクを開いてください。', en: 'Open a valid survey notification settings link.' })
         : text({ ja: '有効な共有設定リンクを開いてください。', en: 'Open a valid feedback sharing link.' })}</Notice>
       : <>
         <p>{webhook
-          ? text({ ja: 'この回答について、今後の通知を停止します。', en: 'Stop unsent notices about this submission.' })
+          ? text({ ja: 'この回答の受信通知への同意を取り消します。', en: 'Withdraw consent for this submission’s notification.' })
           : text({ ja: 'この回答を今後の開発者APIの取得や下書きに使用しないようにします。', en: 'Withdraw this feedback from future Developer API reads and drafts.' })}</p>
         {status === 'failed' && <Notice tone="error">{webhook
           ? text({ ja: '同意を取り消せませんでした。もう一度お試しください。', en: 'Could not withdraw consent. Try again.' })
@@ -124,5 +130,6 @@ export function SurveySharingPage({ webhook = false }: { webhook?: boolean }) {
           ? text({ ja: '通知への同意を取り消す', en: 'Withdraw notification consent' })
           : text({ ja: '共有を停止', en: 'Stop sharing' })}</Button>
       </>}
+    {webhook && valid && status !== 'invalid' && <p>{text(webhookWithdrawalTiming)}</p>}
   </main>
 }

@@ -22,6 +22,8 @@ v1.0.0はSupabase Storageをアプリデータに使いません。将来有効�
 
 Docker版のSupabase bundleは自動更新しません。Community Releaseが指定するbundle tagだけを使い、Supabaseの[更新手順](https://supabase.com/docs/guides/self-hosting/updating)を確認してから更新します。
 
+outbox ワーカーを運用している場合は、Migration の適用や新しい配布版の起動の前に、[outbox の更新手順](first-party-outbox.ja.md#既存の-outbox-を更新する)に従ってください。
+
 ## 監視
 
 - Web `/_deployment.json` の到達性と、`buildSha`、`releaseChannel`、Supabase URL
