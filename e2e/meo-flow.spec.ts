@@ -4,7 +4,8 @@ import { expect, test } from './fixtures'
 const STORE_ID = '22222222-2222-4222-8222-222222222222'
 const dashboard = `/dashboard/stores/${STORE_ID}`
 const workspace = `${dashboard}/meo/workspace`
-const gridsEndpoint = `**/functions/v1/meo-api/v1/stores/${STORE_ID}/rank/grids`
+const rankEndpoint = `**/functions/v1/meo-api/v1/stores/${STORE_ID}/rank`
+const gridsEndpoint = `${rankEndpoint}/grids`
 
 const capabilities = {
   serverTime: '2026-08-11T00:00:00.000Z',
@@ -78,7 +79,9 @@ test.beforeEach(async ({ page }) => {
       status: 200,
     })
   })
-  await page.route(`**/functions/v1/meo-api/v1/stores/${STORE_ID}/rank`, async (route) => {
+  await page.route(rankEndpoint, async (route) => {
+    expect(route.request().method()).toBe('GET')
+    expect(route.request().headers().authorization).toBe('Bearer e2e-owner-access-token')
     await route.fulfill({
       contentType: 'application/json',
       json: {
@@ -243,9 +246,17 @@ test('review reply flow fits a narrow mobile viewport', async ({ page }) => {
 
 test('rank and Google insights histories stay readable on desktop and mobile', async ({ page }) => {
   await page.setViewportSize({ width: 1159, height: 863 })
-  const gridHistory = page.waitForResponse(gridsEndpoint)
-  await page.goto(`${dashboard}/meo/rank`)
-  expect((await gridHistory).ok()).toBe(true)
+  const [rankResponses] = await Promise.all([
+    Promise.all([rankEndpoint, gridsEndpoint, `${gridsEndpoint}/budget`, `${gridsEndpoint}/schedule`]
+      .map((endpoint) => page.waitForResponse(endpoint))),
+    page.goto(`${dashboard}/meo/rank`),
+  ])
+  for (const response of rankResponses) {
+    const path = new URL(response.url()).pathname
+    expect(response.request().method(), path).toBe('GET')
+    expect(response.request().headers().authorization, path).toBe('Bearer e2e-owner-access-token')
+    expect(response.status(), path).toBe(200)
+  }
   await expect(page.getByLabel('日次予算（米ドル）')).toHaveValue('')
   await expect(page.getByRole('heading', { name: '過去30日の順位' })).toBeVisible()
   await expect(page.getByText('8位')).toBeVisible()
