@@ -1084,6 +1084,7 @@ const googleReviewLink =
   "https://SEARCH.GOOGLE.COM:443/local/writereview/?x=1&place%69d=abc%2B123#review";
 const unrelatedSearchLink = "https://search.google.com/search?q=opening+hours";
 const unrelatedMapsSearch = "https://www.google.com/maps/search/ramen";
+const legacyMapsLink = "https://goo.gl/maps/Fixture";
 const encodedReviewLink =
   "https://search.google.com/local/cache/%2E%2e/writ%65review?placeid=%C2%A0abc123";
 
@@ -1106,7 +1107,12 @@ Deno.test("specific Google review links are gated on citation, observation, and 
     engine: "other",
     mentioned: true,
     observedAt: "2026-08-13T13:00:00Z",
-    citedUrls: [unrelatedSearchLink, googleReviewLink, encodedReviewLink],
+    citedUrls: [
+      unrelatedSearchLink,
+      googleReviewLink,
+      encodedReviewLink,
+      legacyMapsLink,
+    ],
   };
   const nested = {
     resource: "aio_observations",
@@ -1120,6 +1126,7 @@ Deno.test("specific Google review links are gated on citation, observation, and 
         ...citation,
         listingUrl: encodedReviewLink,
       }],
+      ["/aio/citations", "POST", { ...citation, listingUrl: legacyMapsLink }],
       ["/aio/citations", "POST", {
         ...citation,
         listingUrl: unrelatedSearchLink,
@@ -1170,13 +1177,14 @@ Deno.test("specific Google review links are gated on citation, observation, and 
   assertEquals(writes[2].payload.url, unrelatedMapsSearch);
 });
 
-Deno.test("workspace readback withholds review URLs and retains unrelated observation fields", async () => {
+Deno.test("workspace readback withholds review links and opaque Maps shortcuts, preserving unrelated fields", async () => {
   const observation = {
     prompt: "Synthetic prompt",
     notes: "Keep the note",
     cited_urls: [
       googleReviewLink,
       encodedReviewLink,
+      legacyMapsLink,
       unrelatedSearchLink,
       unrelatedMapsSearch,
       "https://example.test/page",
@@ -1184,7 +1192,7 @@ Deno.test("workspace readback withholds review URLs and retains unrelated observ
   };
   const filtered = {
     ...observation,
-    cited_urls: observation.cited_urls.slice(2),
+    cited_urls: observation.cited_urls.slice(3),
   };
   const changeRequest = {
     resource: "aio_observations",
@@ -1195,6 +1203,10 @@ Deno.test("workspace readback withholds review URLs and retains unrelated observ
     resource: "aio_citations",
     payload: { source_name: "External", url: googleReviewLink },
   };
+  const legacyCitationChange = {
+    resource: "aio_citations",
+    payload: { source_name: "Legacy shortcut", url: legacyMapsLink },
+  };
   const server = app(repository({
     list: (input) =>
       Promise.resolve({
@@ -1203,6 +1215,7 @@ Deno.test("workspace readback withholds review URLs and retains unrelated observ
           : input.resource === "aio_citations"
           ? [
             { source_name: "External", url: googleReviewLink },
+            { source_name: "Legacy shortcut", url: legacyMapsLink },
             {
               source_name: "Search",
               url: unrelatedSearchLink,
@@ -1212,7 +1225,7 @@ Deno.test("workspace readback withholds review URLs and retains unrelated observ
               },
             },
           ]
-          : [changeRequest, citationChange],
+          : [changeRequest, citationChange, legacyCitationChange],
         next_cursor: "2026-08-13T13:00:00Z",
       }),
     mutate: () => Promise.resolve(observation),

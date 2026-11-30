@@ -128,7 +128,10 @@ export function classifyGbpSourceUrl(
         /^\/[A-Za-z0-9_-]{3,}(?:\/review)?\/?$/.test(path))) ||
     (host === "business.google.com" && /^\/locations\/\d+\/?$/.test(path))
   ) return "listing";
-  if (host === "maps.app.goo.gl" && /^\/[A-Za-z0-9_-]+\/?$/.test(path)) {
+  if (
+    (host === "maps.app.goo.gl" && /^\/[A-Za-z0-9_-]+\/?$/.test(path)) ||
+    (host === "goo.gl" && /^\/maps\/[A-Za-z0-9_-]+\/?$/.test(path))
+  ) {
     return "opaque";
   }
   return null;
