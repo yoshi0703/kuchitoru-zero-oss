@@ -9,6 +9,7 @@ import {
   LazyGbpHealthPage,
   LazyGbpInsightsPage,
   LazyInstagramToGbpPage,
+  LazyLocalAuditPage,
   LazyMeoRankPage,
   LazyReviewReplyPage,
 } from '../features/meo/MeoLazyPages'
@@ -93,6 +94,7 @@ export const router = createBrowserRouter([
           { path: 'connections', element: <ConnectionCenterPage /> },
           { path: 'ai', element: <AiConnectionPage /> },
           { path: 'meo', element: <MeoHubPage /> },
+          { path: 'meo/local-audit', element: <LazyLocalAuditPage /> },
           { path: 'meo/workspace', element: import.meta.env.DEV ? <Navigate to="profile" replace /> : <NotFoundPage /> },
           { path: 'meo/workspace/profile', element: import.meta.env.DEV ? <LazyGbpProfileWorkspacePage /> : <NotFoundPage /> },
           { path: 'meo/workspace/reviews', element: import.meta.env.DEV ? <LazyReviewInboxWorkspacePage /> : <NotFoundPage /> },

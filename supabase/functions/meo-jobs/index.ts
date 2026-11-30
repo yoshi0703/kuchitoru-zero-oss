@@ -1,11 +1,13 @@
 import { createClient } from "@supabase/supabase-js";
 import { VersionedCredentialCipher } from "../_shared/ai-credentials.ts";
+import { gridTariff } from "../_shared/local-evidence/geo-grid.ts";
 import {
   DataForSeoClient,
   GoogleBusinessClient,
 } from "../_shared/meo-provider.ts";
 import { SupabaseRepository } from "../_shared/supabase.ts";
 import { createMeoJobsApp } from "./app.ts";
+import { createGeoGridWorker } from "./geo-grid-worker.ts";
 import { MeoJobsSupabaseRepository } from "./repository.ts";
 
 function required(
@@ -56,9 +58,8 @@ export async function buildMeoJobsApp(
   const client = createClient(supabaseUrl, secretKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const repository = new MeoJobsSupabaseRepository(
-    new SupabaseRepository(client),
-  );
+  const rpc = new SupabaseRepository(client);
+  const repository = new MeoJobsSupabaseRepository(rpc);
   const credentialCipher = await VersionedCredentialCipher.fromEnvironment(env);
 
   const googleConfig = optionalGroup(env, [
@@ -78,6 +79,12 @@ export async function buildMeoJobsApp(
       })
       : undefined,
     dataForSeoFactory: (credential) => new DataForSeoClient(credential),
+    geoGrid: createGeoGridWorker({
+      repository: rpc,
+      credentialCipher,
+      client: (credential) => new DataForSeoClient(credential),
+      tariff: gridTariff(env),
+    }),
     workerId: env.MEO_JOBS_WORKER_ID?.trim() || "meo-jobs",
     defaultLimit: boundedInteger(env.MEO_JOBS_BATCH_LIMIT, 10, 1, 25),
     leaseSeconds: boundedInteger(env.MEO_JOBS_LEASE_SECONDS, 180, 30, 600),
