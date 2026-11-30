@@ -27,7 +27,7 @@
     "test:e2e:integration": "node scripts/run-local-integration-e2e.mjs",
     "prebuild": "node scripts/generate-security-headers.mjs && node scripts/generate-deployment-metadata.mjs",
     "build": "tsc -b && vite build && node scripts/copy-public-assets.mjs && node scripts/verify-client-bundle-secrets.mjs && node scripts/verify-production-fixtures.mjs",
-    "supabase:start": "supabase start",
+    "supabase:start": "node scripts/local-supabase-ingress.mjs && supabase start",
     "supabase:stop": "supabase stop",
     "supabase:reset": "supabase db reset --local",
     "verify:community": "node scripts/verify-community-boundaries.mjs",

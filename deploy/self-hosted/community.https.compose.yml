@@ -1,0 +1,40 @@
+services:
+  api-gw:
+    ports:
+      - "${KUCHITORU_HTTPS_BIND}:${KUCHITORU_HTTPS_PORT}:8443/tcp"
+    volumes:
+      - ./community-lds.template.yaml:/etc/envoy/lds.template.yaml:ro
+
+  functions:
+    environment:
+      DEVELOPER_API_TRUSTED_PROXY_ORIGIN: ${SITE_URL}
+
+  https:
+    image: nginx:1.30.0-alpine@sha256:0272e4604ed93c1792f03695a033a6e8546840f86e0de20a884bb17d2c924883
+    restart: unless-stopped
+    # Only this proxy shares the Envoy loopback listener. Other containers
+    # reach the ordinary, untrusted listener on the Compose network.
+    network_mode: "service:api-gw"
+    depends_on:
+      api-gw:
+        condition: service_healthy
+        restart: true
+      web:
+        condition: service_started
+    environment:
+      KUCHITORU_HTTPS_AUTHORITY: ${KUCHITORU_HTTPS_AUTHORITY}
+      KUCHITORU_HTTPS_PORT: ${KUCHITORU_HTTPS_PORT}
+    volumes:
+      - ../https.nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - type: bind
+        source: ${KUCHITORU_HTTPS_CERT_FILE:?Set the HTTPS certificate chain path}
+        target: /etc/nginx/tls/fullchain.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${KUCHITORU_HTTPS_KEY_FILE:?Set the HTTPS private key path}
+        target: /etc/nginx/tls/privkey.pem
+        read_only: true
+        bind:
+          create_host_path: false

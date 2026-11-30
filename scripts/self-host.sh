@@ -6,6 +6,11 @@ BUNDLE_DIR="$ROOT/deploy/self-hosted/supabase"
 UPSTREAM_TAG="self-hosted/v0.8.0"
 UPSTREAM_COMMIT="241bb11c0627f2981746d37033f57dbfa81d29b0"
 OVERRIDE="$ROOT/deploy/self-hosted/community.compose.yml"
+INGRESS=dev
+case "${1:-}" in
+  --dev) shift ;;
+  --https) INGRESS=https; shift ;;
+esac
 
 require_command() {
   command -v "$1" >/dev/null 2>&1 || {
@@ -86,7 +91,53 @@ bootstrap() {
     printf 'commit=%s\n' "$UPSTREAM_COMMIT"
   } > "$BUNDLE_DIR/.supabase-version"
 
-  printf 'Prepared %s. Edit its .env before exposing the service publicly.\n' "$BUNDLE_DIR"
+  printf 'Prepared %s. See the self-hosting guide before using HTTPS mode.\n' "$BUNDLE_DIR"
+}
+
+configure_https() {
+  host=${KUCHITORU_HTTPS_HOST:?Set KUCHITORU_HTTPS_HOST to the public hostname}
+  KUCHITORU_HTTPS_PORT=${KUCHITORU_HTTPS_PORT:-443}
+  KUCHITORU_HTTPS_BIND=${KUCHITORU_HTTPS_BIND:-0.0.0.0}
+  case "$host:$KUCHITORU_HTTPS_PORT" in
+    *[!a-z0-9.:-]*) printf 'Invalid HTTPS hostname or port.\n' >&2; exit 1 ;;
+  esac
+  if ! printf '%s\n' "$host" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$' ||
+     ! printf '%s\n' "$KUCHITORU_HTTPS_PORT" | grep -Eq '^[1-9][0-9]{0,4}$' ||
+     [ "$KUCHITORU_HTTPS_PORT" -gt 65535 ]; then
+    printf 'Use a lowercase HTTPS hostname and a TCP port from 1 to 65535.\n' >&2
+    exit 1
+  fi
+  case "$KUCHITORU_HTTPS_BIND" in
+    0.0.0.0|127.0.0.1) ;;
+    *) printf 'Set KUCHITORU_HTTPS_BIND to 0.0.0.0 or 127.0.0.1.\n' >&2; exit 1 ;;
+  esac
+  for tls_file in "${KUCHITORU_HTTPS_CERT_FILE:?Set the certificate chain path}" "${KUCHITORU_HTTPS_KEY_FILE:?Set the private key path}"; do
+    case "$tls_file" in
+      /*) ;;
+      *) printf 'Certificate and key paths must be absolute.\n' >&2; exit 1 ;;
+    esac
+  done
+  KUCHITORU_HTTPS_AUTHORITY=$host
+  if [ "$KUCHITORU_HTTPS_PORT" != 443 ]; then
+    KUCHITORU_HTTPS_AUTHORITY="$host:$KUCHITORU_HTTPS_PORT"
+  fi
+  SITE_URL="https://$KUCHITORU_HTTPS_AUTHORITY"
+  SUPABASE_PUBLIC_URL=$SITE_URL
+  API_EXTERNAL_URL="$SITE_URL/auth/v1"
+  export KUCHITORU_HTTPS_PORT KUCHITORU_HTTPS_BIND KUCHITORU_HTTPS_AUTHORITY
+  export SITE_URL SUPABASE_PUBLIC_URL API_EXTERNAL_URL
+
+  template="$BUNDLE_DIR/volumes/api/envoy/lds.template.yaml"
+  generated="$BUNDLE_DIR/community-lds.template.yaml"
+  scratch=$(mktemp "$generated.XXXXXX")
+  trap 'rm -f "$scratch"' EXIT HUP INT TERM
+  if ! awk -f "$ROOT/deploy/self-hosted/https-envoy.awk" "$template" "$template" > "$scratch"; then
+    printf 'The pinned Envoy listener template has an unexpected shape.\n' >&2
+    exit 1
+  fi
+  if ! cmp -s "$scratch" "$generated"; then
+    mv "$scratch" "$generated"
+  fi
 }
 
 compose() {
@@ -95,9 +146,21 @@ compose() {
   export COMMUNITY_BUILD_SHA
   (
     cd "$BUNDLE_DIR"
+    if [ "$INGRESS" = https ]; then
+      configure_https
+    else
+      # Older Docker releases allow some same-L2 peers to reach ports
+      # published on the daemon's loopback address.
+      engine_version=$(docker version --format '{{.Server.Version}}')
+      if ! [ "${engine_version%%.*}" -ge 28 ] 2>/dev/null; then
+        printf 'Loopback ingress requires Docker Engine 28 or newer.\n' >&2
+        exit 1
+      fi
+    fi
     docker compose --env-file .env \
       -f docker-compose.yml \
-      -f "$OVERRIDE" "$@"
+      -f "$OVERRIDE" \
+      -f "$ROOT/deploy/self-hosted/community.$INGRESS.compose.yml" "$@"
   )
 }
 
@@ -127,7 +190,7 @@ case "${1:-}" in
     ;;
   credentials)
     if [ "$#" -ne 2 ] || { [ "$2" != "check" ] && [ "$2" != "rotate" ]; }; then
-      printf 'Usage: %s credentials {check|rotate}\n' "$0" >&2
+      printf 'Usage: %s [--dev|--https] credentials {check|rotate}\n' "$0" >&2
       exit 2
     fi
     [ -f "$BUNDLE_DIR/.env" ] || {
@@ -137,7 +200,7 @@ case "${1:-}" in
     compose run --build --rm --no-deps -T community-credentials "$2"
     ;;
   *)
-    printf 'Usage: %s {bootstrap|up|down|status|logs [service]|config|seed|credentials {check|rotate}}\n' "$0" >&2
+    printf 'Usage: %s [--dev|--https] {bootstrap|up|down|status|logs [service]|config|seed|credentials {check|rotate}}\n' "$0" >&2
     exit 2
     ;;
 esac

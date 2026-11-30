@@ -1,10 +1,14 @@
 services:
+  api-gw:
+    ports: !reset []
+
   db:
     # Preserve PostgreSQL ownership on macOS VM-backed Docker mounts.
     volumes:
       - community-db-data:/var/lib/postgresql/data
 
   supavisor:
+    ports: !reset []
     # The image sets RLIMIT_NOFILE to 100000 before starting migrations.
     # Set the container limit explicitly so it starts with lower daemon defaults.
     ulimits:
@@ -25,7 +29,6 @@ services:
       # that enforce the authentication appropriate to each route.
       VERIFY_JWT: "false"
       ALLOWED_ORIGINS: ${SITE_URL}
-      DEVELOPER_API_TRUSTED_PROXY_ORIGIN: ${DEVELOPER_API_TRUSTED_PROXY_ORIGIN:-}
       MEO_APP_ORIGIN: ${SITE_URL}
       AI_CREDENTIALS_MASTER_KEY_V1: ${AI_CREDENTIALS_MASTER_KEY_V1:-}
       AI_CREDENTIALS_MASTER_KEYS: ${AI_CREDENTIALS_MASTER_KEYS:-}
@@ -149,8 +152,6 @@ services:
         condition: service_completed_successfully
       functions:
         condition: service_healthy
-    ports:
-      - "${WEB_PORT:-3000}:8080"
 
 volumes:
   community-db-data:

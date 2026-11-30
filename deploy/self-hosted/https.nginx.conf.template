@@ -1,0 +1,37 @@
+map $http_upgrade $community_connection {
+    default upgrade;
+    '' close;
+}
+
+server {
+    listen 8443 ssl;
+    ssl_certificate /etc/nginx/tls/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    if ($http_host != "${KUCHITORU_HTTPS_AUTHORITY}") { return 421; }
+
+    proxy_http_version 1.1;
+    proxy_set_header Host "${KUCHITORU_HTTPS_AUTHORITY}";
+    proxy_set_header X-Forwarded-Host "${KUCHITORU_HTTPS_AUTHORITY}";
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-Port "${KUCHITORU_HTTPS_PORT}";
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header Forwarded "";
+    proxy_set_header X-Forwarded-Prefix "";
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $community_connection;
+    proxy_read_timeout 160s;
+
+    location ~ ^/(auth|functions|rest|graphql|realtime|storage)/v1(/|$) {
+        client_max_body_size 50m;
+        proxy_pass http://127.0.0.1:8001;
+    }
+
+    location / {
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        set $community_web http://web:8080;
+        proxy_pass $community_web;
+    }
+}

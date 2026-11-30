@@ -14,17 +14,35 @@ const publicKey = bundle.SUPABASE_PUBLISHABLE_KEY
 const adminKey = bundle.SERVICE_ROLE_KEY
 assert.ok(publicKey && adminKey, 'Expected freshly generated bundle keys')
 
-// The bundled DB container already has the disposable password in its environment.
-const pooler = spawnSync('docker', [
-  'compose', '--env-file', '.env', '-f', 'docker-compose.yml', '-f', '../community.compose.yml',
-  'exec', '-T', 'db', 'psql', '-XqAt', '-w', '-v', 'ON_ERROR_STOP=1',
-  '-h', 'supavisor', '-p', '5432', '-U', `postgres.${bundle.POOLER_TENANT_ID}`,
-  '-d', bundle.POSTGRES_DB, '-c', 'SELECT 1',
-], {
+const bundleCompose = [
+  'compose', '--env-file', '.env', '-f', 'docker-compose.yml',
+  '-f', '../community.compose.yml', '-f', '../community.dev.compose.yml',
+]
+const composeOptions = {
   cwd: 'deploy/self-hosted/supabase',
   encoding: 'utf8',
   timeout: 15000,
-})
+}
+const services = spawnSync('docker', [...bundleCompose, 'ps', '-q', 'api-gw', 'web', 'supavisor'], composeOptions)
+assert.equal(services.status, 0, 'Could not inspect the local Compose services')
+const containers = services.stdout.trim().split(/\s+/)
+assert.equal(containers.length, 3)
+const portMaps = spawnSync('docker', ['inspect', '--format', '{{json .NetworkSettings.Ports}}', ...containers], composeOptions)
+assert.equal(portMaps.status, 0, 'Could not inspect the published ports')
+const bindings = portMaps.stdout.trim().split('\n')
+  .flatMap((line) => Object.values(JSON.parse(line)))
+  .flatMap((ports) => ports ?? [])
+assert.deepEqual(new Set(bindings.map(({ HostIp }) => HostIp)), new Set(['127.0.0.1']))
+assert.deepEqual(new Set(bindings.map(({ HostPort }) => HostPort)), new Set(['3000', '8000', '5432', '6543']))
+console.log('Verified the development ingress is published only on IPv4 loopback.')
+
+// The bundled DB container already has the disposable password in its environment.
+const pooler = spawnSync('docker', [
+  ...bundleCompose,
+  'exec', '-T', 'db', 'psql', '-XqAt', '-w', '-v', 'ON_ERROR_STOP=1',
+  '-h', 'supavisor', '-p', '5432', '-U', `postgres.${bundle.POOLER_TENANT_ID}`,
+  '-d', bundle.POSTGRES_DB, '-c', 'SELECT 1',
+], composeOptions)
 if (pooler.status !== 0 || pooler.stdout?.trim() !== '1') {
   throw new Error('The bundled Supavisor session endpoint failed the SQL probe')
 }
