@@ -112,6 +112,7 @@ Deno.test("DataForSEO submits one bounded Maps SERP task for own and competitors
   assertEquals(submitted.taskId, "task-1");
   const sent = request as Request | null;
   assert(sent !== null);
+  assertEquals(sent.redirect, "error");
   const payload = await sent.clone().json() as Array<Record<string, unknown>>;
   assertEquals(payload.length, 1);
   assertEquals(payload[0]?.depth, 100);

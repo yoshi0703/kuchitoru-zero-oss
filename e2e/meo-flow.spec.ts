@@ -1,8 +1,10 @@
+import type { GridBudget } from '../src/features/meo/local-evidence-api'
 import { expect, test } from './fixtures'
 
 const STORE_ID = '22222222-2222-4222-8222-222222222222'
 const dashboard = `/dashboard/stores/${STORE_ID}`
 const workspace = `${dashboard}/meo/workspace`
+const gridsEndpoint = `**/functions/v1/meo-api/v1/stores/${STORE_ID}/rank/grids`
 
 const capabilities = {
   serverTime: '2026-08-11T00:00:00.000Z',
@@ -94,6 +96,23 @@ test.beforeEach(async ({ page }) => {
       },
       status: 200,
     })
+  })
+  await page.route(gridsEndpoint, async (route) => {
+    expect(route.request().method()).toBe('GET')
+    expect(route.request().headers().authorization).toBe('Bearer e2e-owner-access-token')
+    await route.fulfill({ status: 200, json: { success: true, data: [] } })
+  })
+  await page.route(`${gridsEndpoint}/budget`, async (route) => {
+    expect(route.request().method()).toBe('GET')
+    expect(route.request().headers().authorization).toBe('Bearer e2e-owner-access-token')
+    const budget: GridBudget = {
+      dailyUsdMicros: null,
+      reservedUsdMicros: 0,
+      reservedPoints: 0,
+      dailyPointLimit: 49,
+      canSet: true,
+    }
+    await route.fulfill({ status: 200, json: { success: true, data: budget } })
   })
   await page.route(`**/functions/v1/meo-api/v1/stores/${STORE_ID}/insights`, async (route) => {
     await route.fulfill({
@@ -224,7 +243,10 @@ test('review reply flow fits a narrow mobile viewport', async ({ page }) => {
 
 test('rank and Google insights histories stay readable on desktop and mobile', async ({ page }) => {
   await page.setViewportSize({ width: 1159, height: 863 })
+  const gridHistory = page.waitForResponse(gridsEndpoint)
   await page.goto(`${dashboard}/meo/rank`)
+  expect((await gridHistory).ok()).toBe(true)
+  await expect(page.getByLabel('日次予算（米ドル）')).toHaveValue('')
   await expect(page.getByRole('heading', { name: '過去30日の順位' })).toBeVisible()
   await expect(page.getByText('8位')).toBeVisible()
   await expect(page.getByText('3位')).toBeVisible()

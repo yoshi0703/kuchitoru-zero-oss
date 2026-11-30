@@ -18,6 +18,8 @@ import type {
   SupabaseRequestContext,
 } from "../_shared/types.ts";
 import { registerLocalEvidenceRoutes } from "../meo-api/local-evidence-routes.ts";
+import { createMeoJobsApp } from "../meo-jobs/app.ts";
+import { MeoJobsSupabaseRepository } from "../meo-jobs/repository.ts";
 import { createGeoGridWorker } from "../meo-jobs/geo-grid-worker.ts";
 import { assert, assertEquals, assertRejects } from "./assert.ts";
 
@@ -516,4 +518,199 @@ Deno.test("grid worker stops after a submit 429 and retries a read-only poll 429
   assertEquals(settlements.at(-1)?.p_position, null);
   assertEquals(settlements.at(-1)?.p_competitor_position, 1);
   assertEquals(settlements.at(-1)?.p_organic_results, 1);
+});
+
+Deno.test("the scheduler claims both grid and legacy rank jobs without the GBP scheduler or queue", async () => {
+  const credentialCipher = await VersionedCredentialCipher.fromBase64Keys(
+    new Map([[1, btoa(String.fromCharCode(...new Uint8Array(32).fill(7)))]]),
+    1,
+  );
+  const credential = { login: "synthetic", password: "synthetic" };
+  const encrypted = await encryptExternalCredential(
+    credentialCipher,
+    storeId,
+    "dataforseo",
+    credential,
+  );
+  const calls: Array<{ name: string; params: JsonObject }> = [];
+  const rankId = "33333333-3333-4333-8333-333333333333";
+  const claimToken = "44444444-4444-4444-8444-444444444444";
+  const rankTaskId = "synthetic-legacy-rank";
+  const repository = {
+    rpc: async <T>(name: string, params: JsonObject = {}): Promise<T> => {
+      calls.push({ name, params });
+      let value: unknown;
+      switch (name) {
+        case "internal_meo_geo_grid_claim":
+          value = [{
+            job_id: storeId,
+            store_id: storeId,
+            claim_token: claimToken,
+            stage: "poll",
+            attempt_count: 1,
+            max_attempts: 12,
+            provider_task_id: taskId,
+            payload: { target_place_id: placeId },
+          }];
+          break;
+        case "internal_meo_claim_due_rank_jobs":
+          value = [{
+            job_id: rankId,
+            store_id: storeId,
+            actor_id: actorId,
+            claim_token: claimToken,
+            stage: "poll",
+            attempt_count: 1,
+            provider_task_id: rankTaskId,
+            credential_source: "owner_provider",
+            payload: { target_place_id: placeId, competitor_place_ids: [] },
+          }];
+          break;
+        case "internal_meo_geo_grid_prepare":
+          value = { connection: { provider: "dataforseo", ...encrypted } };
+          break;
+        case "internal_meo_worker_prepare_job":
+          value = {
+            runnable: true,
+            dataforseo_connection: {
+              provider: "dataforseo",
+              credential_ciphertext: encrypted.ciphertext,
+              credential_iv: encrypted.iv,
+              key_version: encrypted.keyVersion,
+            },
+          };
+          break;
+        case "internal_meo_geo_grid_complete":
+        case "internal_meo_complete_rank_job":
+          value = {};
+          break;
+        default:
+          throw new Error(`Unexpected worker RPC ${name}`);
+      }
+      return value as T;
+    },
+  };
+  const polledIds: string[] = [];
+  const mapsTask = async (id: string) => {
+    polledIds.push(id);
+    return { ready: true, results: [] };
+  };
+  const schedulerToken = "synthetic-worker-scheduler-token-without-secrets";
+  const app = createMeoJobsApp({
+    schedulerToken,
+    credentialCipher,
+    repository: () => new MeoJobsSupabaseRepository(repository),
+    dataForSeoFactory: () => ({ mapsTask }),
+    geoGrid: createGeoGridWorker({
+      repository,
+      credentialCipher,
+      tariff: gridTariff(env),
+      client: () => ({
+        mapsTask,
+        submitMapsTask: () => Promise.reject(new Error("Unexpected paid task")),
+      }),
+    }),
+  });
+  const response = await app.request("/meo-jobs/run", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${schedulerToken}` },
+    body: JSON.stringify({ limit: 6 }),
+  });
+  assertEquals(response.status, 200);
+  assertEquals(polledIds.sort(), [rankTaskId, taskId].sort());
+  assertEquals(
+    calls.slice(0, 2).map(({ name, params }) => [name, params.p_limit]),
+    [
+      ["internal_meo_geo_grid_claim", 2],
+      ["internal_meo_claim_due_rank_jobs", 5],
+    ],
+  );
+  assertEquals(calls.slice(2).map(({ name }) => name).sort(), [
+    "internal_meo_complete_rank_job",
+    "internal_meo_geo_grid_complete",
+    "internal_meo_geo_grid_prepare",
+    "internal_meo_worker_prepare_job",
+  ]);
+  const body = await response.json();
+  assertEquals(body.scheduled, { gbp_insights_sync: 0 });
+  assertEquals(body.completed, 2);
+});
+
+Deno.test("method-preserving redirects stop a grid paid submission as ambiguous", async () => {
+  const credentialCipher = await VersionedCredentialCipher.fromBase64Keys(
+    new Map([[1, btoa(String.fromCharCode(...new Uint8Array(32).fill(8)))]]),
+    1,
+  );
+  const credential = { login: "synthetic", password: "synthetic" };
+  const encrypted = await encryptExternalCredential(
+    credentialCipher,
+    storeId,
+    "dataforseo",
+    credential,
+  );
+  const taskPost = "https://api.dataforseo.com/v3/serp/google/maps/task_post";
+  for (const status of [307, 308]) {
+    const sent: string[] = [];
+    const settlements: JsonObject[] = [];
+    const worker = createGeoGridWorker({
+      credentialCipher,
+      tariff: gridTariff(env),
+      repository: {
+        rpc: async <T>(name: string, params: JsonObject): Promise<T> => {
+          if (name === "internal_meo_geo_grid_prepare") {
+            return {
+              connection: { provider: "dataforseo", ...encrypted },
+            } as T;
+          }
+          assertEquals(name, "internal_meo_geo_grid_settle");
+          settlements.push(params);
+          return params.p_state as T;
+        },
+      },
+      client: () =>
+        new DataForSeoClient({
+          ...credential,
+          fetcher: async (input, init) => {
+            const request = new Request(input, init);
+            assertEquals(request.method, "POST");
+            sent.push(request.url);
+            const redirect = Response.redirect(
+              "https://redirect.example.test/paid",
+              status,
+            );
+            // Model Fetch's redirect mode without sending network traffic.
+            if (request.redirect === "error") {
+              throw new TypeError("Redirect rejected");
+            }
+            if (request.redirect === "follow") {
+              sent.push(redirect.headers.get("Location")!);
+            }
+            return redirect;
+          },
+        }),
+    });
+    const result = await worker.process({
+      job_id: actorId,
+      store_id: storeId,
+      claim_token: actorId,
+      stage: "submit",
+      attempt_count: 1,
+      max_attempts: 12,
+      provider_task_id: null,
+      payload: {
+        keyword: base.keyword,
+        latitude: base.latitude,
+        longitude: base.longitude,
+        target_place_id: placeId,
+      },
+    });
+    assertEquals(result, "attentionRequired");
+    assertEquals(sent, [taskPost]);
+    assertEquals(
+      settlements.map(({ p_state, p_error }) => [p_state, p_error]),
+      [
+        ["attention_required", "GRID_SUBMISSION_UNKNOWN"],
+      ],
+    );
+  }
 });
