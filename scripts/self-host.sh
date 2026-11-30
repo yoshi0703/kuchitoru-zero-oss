@@ -53,11 +53,13 @@ bootstrap() {
 
   mkdir -p "$BUNDLE_DIR"
   cp -R "$temp_dir/supabase/docker/." "$BUNDLE_DIR/"
-  cp "$BUNDLE_DIR/.env.example" "$BUNDLE_DIR/.env"
-  chmod 600 "$BUNDLE_DIR/.env"
   (
     cd "$BUNDLE_DIR"
     umask 077
+    sed -e 's|^SITE_URL=.*|SITE_URL=http://127.0.0.1:3000|' \
+        -e 's|^SUPABASE_PUBLIC_URL=.*|SUPABASE_PUBLIC_URL=http://127.0.0.1:8000|' \
+        -e 's|^API_EXTERNAL_URL=.*|API_EXTERNAL_URL=http://127.0.0.1:8000/auth/v1|' \
+        .env.example > .env
     sh utils/generate-keys.sh --update-env >/dev/null
     sh utils/add-new-auth-keys.sh --update-env >/dev/null
   )
@@ -126,12 +128,14 @@ configure_https() {
   API_EXTERNAL_URL="$SITE_URL/auth/v1"
   export KUCHITORU_HTTPS_PORT KUCHITORU_HTTPS_BIND KUCHITORU_HTTPS_AUTHORITY
   export SITE_URL SUPABASE_PUBLIC_URL API_EXTERNAL_URL
+}
 
+configure_gateway() {
   template="$BUNDLE_DIR/volumes/api/envoy/lds.template.yaml"
   generated="$BUNDLE_DIR/community-lds.template.yaml"
   scratch=$(mktemp "$generated.XXXXXX")
   trap 'rm -f "$scratch"' EXIT HUP INT TERM
-  if ! awk -f "$ROOT/deploy/self-hosted/https-envoy.awk" "$template" "$template" > "$scratch"; then
+  if ! awk -v ingress="$INGRESS" -f "$ROOT/deploy/self-hosted/envoy-ingress.awk" "$template" "$template" > "$scratch"; then
     printf 'The pinned Envoy listener template has an unexpected shape.\n' >&2
     exit 1
   fi
@@ -146,17 +150,16 @@ compose() {
   export COMMUNITY_BUILD_SHA
   (
     cd "$BUNDLE_DIR"
+    # Use current bridge isolation and loopback port publication behavior.
+    engine_version=$(docker version --format '{{.Server.Version}}')
+    if ! [ "${engine_version%%.*}" -ge 28 ] 2>/dev/null; then
+      printf 'Self-host ingress requires Docker Engine 28 or newer.\n' >&2
+      exit 1
+    fi
     if [ "$INGRESS" = https ]; then
       configure_https
-    else
-      # Older Docker releases allow some same-L2 peers to reach ports
-      # published on the daemon's loopback address.
-      engine_version=$(docker version --format '{{.Server.Version}}')
-      if ! [ "${engine_version%%.*}" -ge 28 ] 2>/dev/null; then
-        printf 'Loopback ingress requires Docker Engine 28 or newer.\n' >&2
-        exit 1
-      fi
     fi
+    configure_gateway
     docker compose --env-file .env \
       -f docker-compose.yml \
       -f "$OVERRIDE" \

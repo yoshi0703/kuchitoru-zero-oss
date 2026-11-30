@@ -1,6 +1,10 @@
 services:
   api-gw:
     ports: !reset []
+    volumes:
+      - ./community-lds.template.yaml:/etc/envoy/lds.template.yaml:ro
+    networks:
+      community-edge:
 
   db:
     # Preserve PostgreSQL ownership on macOS VM-backed Docker mounts.
@@ -17,6 +21,10 @@ services:
         hard: 100000
 
   functions:
+    # Only Envoy shares the runtime network. The runtime still needs outbound
+    # access for its locked packages and operator-configured integrations.
+    networks:
+      - community-edge
     volumes:
       - ../../../supabase/functions:/home/deno/functions:ro,z
     environment:
@@ -155,3 +163,9 @@ services:
 
 volumes:
   community-db-data:
+
+networks:
+  community-edge:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: nat
