@@ -1,0 +1,52 @@
+name: Owner UI screenshots for 8a383d34
+
+on:
+  push:
+    branches:
+      - codex/owner-ui-screens-8a383d34
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      DO_NOT_TRACK: '1'
+      PLAYWRIGHT_PORT: '4173'
+      VITE_SUPABASE_URL: http://127.0.0.1:4173
+      PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/kuchitoru-owner-ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the integration code is unchanged
+        run: |
+          base=8a383d34b52d6911473809d804ea9e8e2e6fead3
+          git merge-base --is-ancestor "$base" HEAD
+          git diff --exit-code "$base" HEAD -- . ':!.github/workflows/owner-ui-screenshot-review.yml' ':!e2e/owner-screenshot-review.spec.ts'
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+        with:
+          run_install: false
+          version: 10.34.4
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          cache: pnpm
+          node-version: 24.19.0
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/assert-no-external-api-env.mjs
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Capture owner routes and verify keyboard, layout, and network guards
+        run: pnpm test:e2e --project=chromium e2e/owner-screenshot-review.spec.ts
+      - name: Upload screenshots and test readback
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: synthetic-owner-ui-8a383d34
+          path: |
+            ${{ runner.temp }}/kuchitoru-owner-ui/test-results/**/owner-review-*.png
+            ${{ runner.temp }}/kuchitoru-owner-ui/test-results/**/owner-review-*-checks.json
+          if-no-files-found: error
+          retention-days: 7
