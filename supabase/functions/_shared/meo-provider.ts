@@ -176,6 +176,13 @@ async function providerJson(
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetcher(url, { ...init, signal: controller.signal });
+    if (response.status === 429) {
+      void response.body?.cancel().catch(() => undefined);
+      throw Object.assign(new Error(safeCode), {
+        httpStatus: 429,
+        retryAfter: response.headers.get("Retry-After"),
+      });
+    }
     const text = await readResponseTextWithinLimit(response);
     let data: unknown;
     try {
@@ -1113,7 +1120,7 @@ export class DataForSeoClient {
     };
   }
 
-  async mapsTask(taskId: string): Promise<{
+  async mapsTask(taskId: string, options?: { organicOnly: boolean }): Promise<{
     ready: boolean;
     results: MapsRankResult[];
   }> {
@@ -1135,26 +1142,46 @@ export class DataForSeoClient {
       throw new Error("DATAFORSEO_TASK_FETCH_FAILED");
     }
     const task = object(data.tasks[0], "DATAFORSEO_TASK_FETCH_FAILED");
-    if (task.status_code === 40601 || task.result === null) {
+    if (
+      task.status_code === 40601 ||
+      (options?.organicOnly ? task.status_code === 40602 : task.result === null)
+    ) {
       return { ready: false, results: [] };
     }
     if (task.status_code !== 20000 || !Array.isArray(task.result)) {
       throw new Error("DATAFORSEO_TASK_FETCH_FAILED");
     }
+    if (
+      options?.organicOnly &&
+      (task.id !== safeTaskId || task.result.length !== 1)
+    ) {
+      throw new Error("INVALID_DATAFORSEO_RESULT");
+    }
     const rows: MapsRankResult[] = [];
     for (const rawResult of task.result) {
       const result = object(rawResult, "INVALID_DATAFORSEO_RESULT");
+      if (
+        options?.organicOnly && !Array.isArray(result.items) &&
+        !(result.items === null && result.items_count === 0)
+      ) throw new Error("INVALID_DATAFORSEO_RESULT");
       for (const rawItem of Array.isArray(result.items) ? result.items : []) {
         const item = object(rawItem, "INVALID_DATAFORSEO_RESULT");
         if (item.type !== "maps_search" && item.type !== "maps_paid_item") {
           continue;
         }
-        const position = finiteNumber(item.rank_absolute) ??
-          finiteNumber(item.rank_group);
+        if (options?.organicOnly && item.type !== "maps_search") continue;
+        const position = options?.organicOnly
+          ? finiteNumber(item.rank_group)
+          : finiteNumber(item.rank_absolute) ?? finiteNumber(item.rank_group);
         if (
           position === null || !Number.isInteger(position) || position < 1 ||
           position > 100
-        ) continue;
+        ) {
+          if (options?.organicOnly) {
+            throw new Error("INVALID_DATAFORSEO_RESULT");
+          }
+          continue;
+        }
         rows.push({
           position,
           placeId: optionalString(item.place_id, 300),
@@ -1163,6 +1190,11 @@ export class DataForSeoClient {
         });
       }
     }
+    if (
+      options?.organicOnly &&
+      (rows.length > 100 ||
+        new Set(rows.map((row) => row.position)).size !== rows.length)
+    ) throw new Error("INVALID_DATAFORSEO_RESULT");
     rows.sort((left, right) => left.position - right.position);
     return {
       ready: true,

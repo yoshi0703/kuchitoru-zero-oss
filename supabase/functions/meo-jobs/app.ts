@@ -1,3 +1,4 @@
+import type { createGeoGridWorker } from "./geo-grid-worker.ts";
 import { type Context, Hono } from "hono";
 import type { CredentialCipher } from "../_shared/ai-credentials.ts";
 import { AppError, readRequestTextWithinLimit } from "../_shared/http.ts";
@@ -117,6 +118,7 @@ export type MeoJobsDependencies = {
   defaultLimit?: number;
   workerId?: string;
   leaseSeconds?: number;
+  geoGrid?: ReturnType<typeof createGeoGridWorker>;
 };
 
 export type PerformanceMetrics = {
@@ -127,7 +129,8 @@ export type PerformanceMetrics = {
   directionRequests: number;
 };
 
-type JobOutcome =
+export type JobOutcome =
+  | "submitted"
   | "completed"
   | "retried"
   | "failed"
@@ -655,25 +658,43 @@ export function createMeoJobsApp(dependencies: MeoJobsDependencies): Hono {
       .toISOString();
     try {
       const scheduled = await repository.enqueueDueJobs(evaluatedAt);
-      const jobs = await repository.claimDueJobs({
-        jobTypes: JOB_TYPES,
-        limit: Number(requestedLimit),
-        workerId: dependencies.workerId ?? "meo-jobs",
-        leaseSeconds: dependencies.leaseSeconds ?? 180,
-      });
+      const limit = Number(requestedLimit);
+      const workerId = dependencies.workerId ?? "meo-jobs";
+      const leaseSeconds = dependencies.leaseSeconds ?? 180;
+      const geoGrid = dependencies.geoGrid;
+      const gridJobs = geoGrid
+        ? await geoGrid.claim(Math.ceil(limit / 3), workerId, leaseSeconds)
+        : [];
+      const jobs = gridJobs.length < limit
+        ? await repository.claimDueJobs({
+          jobTypes: JOB_TYPES,
+          limit: limit - gridJobs.length,
+          workerId,
+          leaseSeconds,
+        })
+        : [];
+      const tasks = [
+        ...gridJobs.map((job) => () => geoGrid!.process(job)),
+        ...jobs.map((job) => () =>
+          processIntegrationJob(dependencies, repository, job)
+        ),
+      ];
       const outcomes: JobOutcome[] = [];
-      for (let index = 0; index < jobs.length; index += 3) {
+      for (let index = 0; index < tasks.length; index += 3) {
         outcomes.push(
           ...await Promise.all(
-            jobs.slice(index, index + 3).map((job) =>
-              processIntegrationJob(dependencies, repository, job)
-            ),
+            tasks.slice(index, index + 3).map((task) => task()),
           ),
         );
       }
       return c.json({
         scheduled,
-        claimed: jobs.length,
+        claimed: tasks.length,
+        ...(gridJobs.length
+          ? {
+            submitted: outcomes.filter((value) => value === "submitted").length,
+          }
+          : {}),
         completed: outcomes.filter((value) => value === "completed").length,
         retried: outcomes.filter((value) => value === "retried").length,
         failed: outcomes.filter((value) => value === "failed").length,

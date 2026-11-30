@@ -51,6 +51,11 @@ import type {
   SupabaseRequestContext,
 } from "../_shared/types.ts";
 
+import {
+  type LocalEvidenceDependencies,
+  registerLocalEvidenceRoutes,
+} from "./local-evidence-routes.ts";
+
 type MeoRepositoryPort = Pick<
   MeoRepository,
   | "requireFeature"
@@ -112,6 +117,7 @@ export type MeoAppDependencies = {
   providerFactory?: ProviderFactory;
   aiDraftStoreDailyLimit?: number;
   aiDraftGlobalDailyLimit?: number;
+  localEvidence?: LocalEvidenceDependencies;
   rankStoreDailyLimit?: number;
   rankGlobalDailyPointLimit?: number;
   now?: () => number;
@@ -1182,6 +1188,9 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   configureHttp(app, dependencies.allowedOrigins);
   app.use("/meo-api/oauth/*", dependencies.callbackAuthMiddleware);
   app.use("/meo-api/v1/*", dependencies.authMiddleware);
+  if (dependencies.localEvidence) {
+    registerLocalEvidenceRoutes(app, dependencies.localEvidence);
+  }
 
   app.get("/meo-api/v1/stores/:storeId/connections", async (c) => {
     const actor = ownerId(c.var.supabaseContext);

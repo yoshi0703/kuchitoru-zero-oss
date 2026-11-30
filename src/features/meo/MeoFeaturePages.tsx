@@ -23,6 +23,7 @@ import {
 import { useAuth } from "../auth/auth-context";
 import { getOwnerStore } from "../owner/owner-api";
 import { ownerStorePath, useActiveStoreId } from "../owner/store-scope";
+import { GeoGridPanel } from "./GeoGridPanel";
 import type { MeoFeatureKey } from "./feature-registry";
 import { meoFeatureCapabilitiesQueryOptions } from "./meo-api";
 import {
@@ -979,6 +980,7 @@ export function MeoRankPage() {
           </p>
         </Panel>
       ) : null}
+      {executionMode === "owner_provider" ? <GeoGridPanel key={storeId} storeId={storeId} /> : null}
       <Panel>
         <h2>{t("過去30日の順位", "Rank history for the last 30 days")}</h2>
         {historyQuery.isLoading ? (

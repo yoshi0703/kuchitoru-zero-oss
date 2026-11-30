@@ -1,6 +1,7 @@
 import { withSupabase } from "@supabase/server/adapters/hono";
 import type { MiddlewareHandler } from "hono";
 import { VersionedCredentialCipher } from "../_shared/ai-credentials.ts";
+import { gridTariff } from "../_shared/local-evidence/geo-grid.ts";
 import { parseAllowedOrigins } from "../_shared/http.ts";
 import {
   DataForSeoClient,
@@ -105,6 +106,12 @@ export async function buildMeoApp(env: Record<string, string | undefined>) {
       }
       : undefined,
     dataForSeoFactory: (credential) => new DataForSeoClient(credential),
+    localEvidence: {
+      repository: (c) =>
+        new SupabaseRepository(c.var.supabaseContext.supabaseAdmin),
+      tariff: gridTariff(env),
+      jobsEnabled: env.MEO_JOBS_ENABLED === "true",
+    },
     aiDraftStoreDailyLimit: boundedInteger(
       env.MEO_AI_DRAFT_STORE_DAILY_LIMIT,
       20,

@@ -4,6 +4,7 @@ import { useMemo, useState, type ChangeEvent } from 'react'
 import { Button, Notice } from '../../shared/ui/ui'
 import { useI18n, type Locale } from '../../shared/i18n'
 import { getOwnerStores, type OwnerStoreListRecord } from '../owner/owner-api'
+import { LocalAuditPanel } from '../meo/LocalAuditPanel'
 import { MeoWorkspacePageFrame } from './MeoWorkspacePageFrame'
 import {
   MeoWorkspaceActions,
@@ -627,6 +628,7 @@ function AioContent({ storeId, role, profile }: { storeId: string; role: Role; p
           <label>{copy(locale, '正規Webサイト', 'Canonical website')}<input type="url" value={base.url} onChange={(event) => setBase((current) => ({ ...current, url: event.target.value }))} /></label>
         </MeoWorkspaceFormGrid>
       </MeoWorkspaceSection>
+      {tab === 'diagnosis' ? <LocalAuditPanel storeId={storeId} /> : null}
       {tab === 'diagnosis' ? <MeoWorkspaceSection title={copy(locale, 'AIO・サイテーション診断', 'AIO and citation diagnosis')} description={diagnostics.disclaimer} surface="outlined">
         <MeoWorkspaceFormGrid columns={3}>
           <MeoWorkspaceStatus label={locale === 'ja' ? `${diagnostics.score}点` : `${diagnostics.score} points`} detail={copy(locale, '総合準備スコア', 'Overall readiness score')} tone={diagnostics.score >= 80 ? 'success' : diagnostics.score >= 50 ? 'warning' : 'error'} />

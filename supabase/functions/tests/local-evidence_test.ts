@@ -1,0 +1,322 @@
+// deno-lint-ignore-file require-await -- synthetic ports return promises.
+import { Hono } from "hono";
+import { VersionedCredentialCipher } from "../_shared/ai-credentials.ts";
+import { configureHttp } from "../_shared/http.ts";
+import { auditLocalEvidence } from "../_shared/local-evidence/audit.ts";
+import {
+  gridQuote,
+  gridTariff,
+  planGrid,
+} from "../_shared/local-evidence/geo-grid.ts";
+import {
+  DataForSeoClient,
+  encryptExternalCredential,
+} from "../_shared/meo-provider.ts";
+import type {
+  AppEnv,
+  JsonObject,
+  SupabaseRequestContext,
+} from "../_shared/types.ts";
+import { registerLocalEvidenceRoutes } from "../meo-api/local-evidence-routes.ts";
+import { createGeoGridWorker } from "../meo-jobs/geo-grid-worker.ts";
+import { assert, assertEquals, assertRejects } from "./assert.ts";
+
+const storeId = "11111111-1111-4111-8111-111111111111";
+const actorId = "22222222-2222-4222-8222-222222222222";
+const taskId = "synthetic-task";
+const placeId = "SyntheticPlace001";
+const base = {
+  latitude: 10,
+  longitude: -20,
+  keyword: "synthetic search",
+  spacingM: 500,
+  size: 3,
+};
+const env = {
+  MEO_GEO_GRID_TASK_USD: "0.001234",
+  MEO_GEO_GRID_TARIFF_REFERENCE: "Synthetic test tariff",
+};
+const now = Date.parse("2026-08-11T03:00:00.000Z");
+
+Deno.test("grid dimensions, geometry and explicit operator quote", async () => {
+  const tariff = gridTariff(env);
+  assert(tariff !== null);
+  for (const size of [3, 5, 7]) {
+    const plan = planGrid({ ...base, size });
+    assertEquals(plan.points.length, size * size);
+    assertEquals(
+      new Set(plan.points.map((p) => [p.latitude, p.longitude].join(","))).size,
+      size * size,
+    );
+    assertEquals(
+      plan.points[Math.floor(plan.points.length / 2)]?.longitude,
+      base.longitude,
+    );
+    assert(plan.points[0]!.latitude > base.latitude);
+    assert(plan.points[0]!.longitude < base.longitude);
+    const quote = await gridQuote(plan, placeId, tariff);
+    assertEquals(quote.totalUsdMicros, size * size * 1234);
+    assert(
+      quote.quoteId !==
+        (await gridQuote(plan, "OtherSyntheticPlace", tariff)).quoteId,
+    );
+  }
+  for (const rate of ["", "0", "0.0000009", "-1", "NaN", "1e-3", "11"]) {
+    assertEquals(gridTariff({ ...env, MEO_GEO_GRID_TASK_USD: rate }), null);
+  }
+  assertEquals(
+    gridTariff({ ...env, MEO_GEO_GRID_TARIFF_REFERENCE: " " }),
+    null,
+  );
+  for (
+    const invalid of [
+      { latitude: "0" },
+      { latitude: NaN },
+      { latitude: 85 },
+      { longitude: 180 },
+      { size: 4 },
+      { spacingM: 99 },
+    ]
+  ) {
+    await assertRejects(() =>
+      Promise.resolve(planGrid({ ...base, ...invalid }))
+    );
+  }
+});
+
+Deno.test("preview is free and exposes the missing tariff; submit uses the server quote and idempotency hashes", async () => {
+  const app = new Hono<AppEnv>();
+  const calls: Array<{ name: string; params: JsonObject }> = [];
+  configureHttp(app, new Set());
+  app.use("*", async (c, next) => {
+    c.set(
+      "supabaseContext",
+      { userClaims: { id: actorId } } as SupabaseRequestContext,
+    );
+    await next();
+  });
+  let targetPlaceId: string | null = placeId;
+  const deps = {
+    tariff: null as ReturnType<typeof gridTariff>,
+    jobsEnabled: true,
+    repository: () => ({
+      rpc: async <T>(name: string, params: JsonObject) => {
+        calls.push({ name, params });
+        const response = name === "internal_meo_geo_grid_access"
+          ? {
+            targetPlaceId,
+            canSubmit: true,
+            ownerProvider: true,
+            connected: true,
+          }
+          : { runId: storeId, replayed: false };
+        return response as T;
+      },
+    }),
+  };
+  registerLocalEvidenceRoutes(app, deps);
+  const prefix = `/meo-api/v1/stores/${storeId}/rank/grids`;
+  const headers = {
+    "content-type": "application/json",
+    "Idempotency-Key": actorId,
+  };
+  const post = (path: string, input: JsonObject) =>
+    app.request(path, { method: "POST", headers, body: JSON.stringify(input) });
+  const free = await post(`${prefix}/preview`, base);
+  assertEquals(free.status, 200);
+  assertEquals(
+    (await free.json()).data.blockedReason,
+    "GRID_TARIFF_UNAVAILABLE",
+  );
+  assertEquals(calls.map((call) => call.name), [
+    "internal_meo_geo_grid_access",
+  ]);
+  assertEquals((await post(prefix, base)).status, 400);
+
+  deps.tariff = gridTariff(env);
+  targetPlaceId = null;
+  const noTarget = (await (await post(`${prefix}/preview`, base)).json()).data;
+  assertEquals(noTarget.tariff.totalUsdMicros, 11_106);
+  assertEquals(noTarget.quote, null);
+  assertEquals(noTarget.blockedReason, "GRID_TARGET_REQUIRED");
+  targetPlaceId = placeId;
+  const quote =
+    (await (await post(`${prefix}/preview`, base)).json()).data.quote;
+  assertEquals(
+    (await post(prefix, { ...base, quoteId: quote.quoteId, usdMicros: 1 }))
+      .status,
+    202,
+  );
+  const enqueue = calls.at(-1);
+  assertEquals(enqueue?.name, "internal_meo_geo_grid_enqueue");
+  assertEquals(enqueue?.params.p_task_usd_micros, 1234);
+  assertEquals(enqueue?.params.p_quote, enqueue?.params.p_current_quote);
+  assertEquals(enqueue?.params.p_actor_id, actorId);
+});
+
+Deno.test("audit reports source, date, mismatch, missing data and unknown external evidence", () => {
+  const report = auditLocalEvidence({
+    store: { name: "Synthetic", website_url: "https://site.example.test/" },
+    profile: {
+      document: { name: "Synthetic", phone: "03-0000-0100" },
+      source: "manual",
+      updated_at: "2026-08-10T01:00:00.000Z",
+    },
+    jsonLd: {
+      id: storeId,
+      status: "draft",
+      document: {
+        "@type": "LocalBusiness",
+        name: "Ｓｙｎｔｈｅｔｉｃ",
+        telephone: "03-0000-0101",
+      },
+      validation_errors: [],
+    },
+  }, new Date(now).toISOString());
+  assertEquals(report.checks.map((x) => x.status), [
+    "match",
+    "unknown",
+    "differs",
+    "missing",
+  ]);
+  assertEquals(report.checks[0]?.owned?.inputSource, "manual");
+  assertEquals(report.checks[3]?.owned?.source, "store_settings");
+  assertEquals(report.snapshot?.savedStatus, "draft");
+  assert(report.externalChecks.every(({ status }) => status === "unknown"));
+  assert(
+    auditLocalEvidence({}, new Date(now).toISOString()).checks.every((
+      { status },
+    ) => status === "unknown"),
+  );
+});
+
+Deno.test("strict grid provider parsing ignores ads and refuses unknown ranks or unrelated results", async () => {
+  let task = {
+    id: taskId,
+    status_code: 20000,
+    result: [{
+      items: [
+        {
+          type: "maps_paid_item",
+          rank_group: 1,
+          rank_absolute: 1,
+          place_id: placeId,
+        },
+        {
+          type: "maps_search",
+          rank_group: 3,
+          rank_absolute: 6,
+          place_id: placeId,
+        },
+      ],
+    }],
+  };
+  const client = new DataForSeoClient({
+    login: "synthetic",
+    password: "synthetic",
+    fetcher: async () => Response.json({ status_code: 20000, tasks: [task] }),
+  });
+  const result = await client.mapsTask(taskId, { organicOnly: true });
+  assertEquals(result.results.map((row) => row.position), [3]);
+  task = { ...task, id: "different-task" };
+  await assertRejects(
+    () => client.mapsTask(taskId, { organicOnly: true }),
+    "INVALID_DATAFORSEO_RESULT",
+  );
+
+  const limited = new DataForSeoClient({
+    login: "synthetic",
+    password: "synthetic",
+    fetcher: async () =>
+      new Response("plain-text throttle", {
+        status: 429,
+        headers: { "Retry-After": "120" },
+      }),
+  });
+  try {
+    await limited.mapsTask(taskId, { organicOnly: true });
+    throw new Error("Expected throttle");
+  } catch (error) {
+    assertEquals((error as { httpStatus?: number }).httpStatus, 429);
+    assertEquals((error as { retryAfter?: string }).retryAfter, "120");
+  }
+});
+
+Deno.test("grid worker reschedules a confirmed 429, never submits on an ambiguous write, and stores null for unobserved ranks", async () => {
+  const cipher = await VersionedCredentialCipher.fromEnvironment({
+    AI_CREDENTIALS_MASTER_KEY_V1: btoa(
+      String.fromCharCode(...new Uint8Array(32).fill(9)),
+    ),
+    AI_CREDENTIALS_ACTIVE_KEY_VERSION: "1",
+  });
+  const connection = {
+    provider: "dataforseo",
+    ...await encryptExternalCredential(cipher, storeId, "dataforseo", {
+      login: "synthetic",
+      password: "synthetic",
+    }),
+  };
+  const settlements: JsonObject[] = [];
+  let submitResult = "throttled";
+  const worker = createGeoGridWorker({
+    credentialCipher: cipher,
+    tariff: gridTariff(env),
+    now: () => now,
+    repository: {
+      rpc: async <T>(name: string, params: JsonObject) => {
+        if (name.endsWith("_prepare")) return { connection } as T;
+        settlements.push(params);
+        return params.p_state as T;
+      },
+    },
+    client: () => ({
+      submitMapsTask: async () => {
+        if (submitResult === "throttled") {
+          throw Object.assign(new Error("throttled"), {
+            httpStatus: 429,
+            retryAfter: "120",
+          });
+        }
+        throw new Error("PROVIDER_TIMEOUT");
+      },
+      mapsTask: async () => ({
+        ready: true,
+        results: [{
+          position: 1,
+          placeId: "AnotherSyntheticPlace",
+          cid: null,
+          title: null,
+        }],
+      }),
+    }),
+  });
+  const job = {
+    job_id: actorId,
+    store_id: storeId,
+    claim_token: actorId,
+    attempt_count: 1,
+    max_attempts: 12,
+    stage: "submit" as const,
+    provider_task_id: null,
+    payload: {
+      keyword: base.keyword,
+      latitude: base.latitude,
+      longitude: base.longitude,
+      target_place_id: placeId,
+    },
+  };
+  assertEquals(await worker.process(job), "retried");
+  assertEquals(
+    settlements.at(-1)?.p_retry_at,
+    new Date(now + 120_000).toISOString(),
+  );
+  submitResult = "timeout";
+  assertEquals(await worker.process(job), "attentionRequired");
+  assertEquals(settlements.at(-1)?.p_error, "GRID_SUBMISSION_UNKNOWN");
+  assertEquals(
+    await worker.process({ ...job, stage: "poll", provider_task_id: taskId }),
+    "completed",
+  );
+  assertEquals(settlements.at(-1)?.p_position, null);
+  assertEquals(settlements.at(-1)?.p_organic_results, 1);
+});
