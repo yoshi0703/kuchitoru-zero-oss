@@ -12,9 +12,21 @@ const compose = ['compose', '--env-file', '.env', '-f', 'docker-compose.yml', '-
 const services = ['db', 'supavisor', 'auth', 'rest', 'functions', 'api-gw', 'community-migrate', 'web']
 const containerStates = new Set(['created', 'running', 'restarting', 'paused', 'exited', 'dead', 'removing'])
 const healthStates = new Set(['starting', 'healthy', 'unhealthy', 'not-configured'])
+const exitReasons = new Map([
+  ['0', 'clean'],
+  ['1', 'application-failure'],
+  ['2', 'shell-failure'],
+  ['126', 'not-executable'],
+  ['127', 'executable-missing'],
+  ['134', 'aborted'],
+  ['137', 'killed'],
+  ['139', 'segmentation-fault'],
+  ['143', 'terminated'],
+])
 const healthStatuses = new Map([
   ['000', 'no-response'],
   ['200', 'ok'],
+  ['204', 'ok'],
   ['401', 'unauthorized'],
   ['403', 'forbidden'],
   ['404', 'not-found'],
@@ -36,10 +48,15 @@ const signatures = [
   ['DB_CONNECTION_CLOSED', /\b(?:econnreset|tcp_error|tcp_closed)\b|connection (?:closed|reset)|ssl is not enabled/i],
   ['DNS_RESOLUTION_FAILED', /\b(?:nxdomain|enotfound|eai_again)\b|could not translate host name/i],
   ['CONNECTION_TIMEOUT', /timeout|timed out/i],
+  ['NOFILE_LIMIT_RAISE_FAILED', /ulimit[^\n]{0,180}(?:cannot modify limit|operation not permitted)|invalid argument.*nofile/i],
+  ['PRESTART_EXEC_FAILED', /no such file or directory|exec format error|executable file not found|error while loading shared libraries/i],
   ['FILESYSTEM_PERMISSION_DENIED', /\beacces\b|\berofs\b|permission denied, open/i],
   ['NAMESPACE_MIGRATION_FAILED', /migration[_ ]repo|could not create schema migrations|migration failed/i],
   ['ELIXIR_CONFIG_INVALID', /\b(?:ArgumentError|MatchError|KeyError|CompileError|SyntaxError)\b|invalid configuration/i],
   ['RELEASE_START_FAILED', /\bfailed to start (?:application|child)\b|application .* exited|init terminating in do_boot/i],
+  ['ERLANG_SCHEDULER_START_FAILED', /failed to create .*scheduler thread/i],
+  ['POOLER_HEALTH_DATABASE_UNREACHABLE', /failing health checks:[^\n]*database_reachable/i],
+  ['POOLER_HEALTH_RPC_LATENCY_FAILED', /failing health checks:[^\n]*acceptable_erpc_latencies/i],
   ['ERLANG_DISTRIBUTION_FAILED', /\b(?:nodistribution|eaddrinuse|epmd)\b.*(?:error|failed)|failed to start .*distribution/i],
   ['VAULT_KEY_INVALID', /vault[_ ]enc[_ ]key.*(?:invalid|length|missing)|invalid key length/i],
   ['GATEWAY_VALIDATION_FAILED', /configuration.*(?:invalid|error)|error initializing configuration/i],
@@ -74,21 +91,31 @@ for (const service of services) {
   }
   containers.set(service, id)
   const state = docker(['inspect', '--format',
-    '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}|{{.State.ExitCode}}|{{.State.OOMKilled}}',
+    '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{.State.Error}}',
     id])
-  const [status, health, exit, oom] = state.out.trim().split('|')
+  const [status, health, exit, oom, stateError] = state.out.trim().split('|')
   const log = docker(['logs', '--tail', '180', id])
   console.log(JSON.stringify({
     service,
     state: containerStates.has(status) ? status : 'unknown',
     health: healthStates.has(health) ? health : 'unknown',
-    process: oom === 'true' ? 'out-of-memory' : exit === '0' ? 'clean' : 'failed',
-    ...labels(log.out + log.err),
+    process: oom === 'true' ? 'out-of-memory' : (exitReasons.get(exit) ?? 'other-exit'),
+    ...labels([log.out, log.err, stateError].join('\n')),
   }))
 }
 
 const pooler = containers.get('supavisor')
 if (pooler) {
+  // Replay only the pinned image's entrypoint with no database, keys, or network.
+  // A successful probe reaches /bin/true after the image's resource-limit setup.
+  const entrypoint = docker(['run', '--rm', '--pull', 'never', '--network', 'none',
+    'supabase/supavisor:2.9.5', '/bin/true'])
+  console.log(JSON.stringify({
+    service: 'supavisor-image-entrypoint',
+    state: entrypoint.ok ? 'ready' : 'prestart-failed',
+    ...labels(entrypoint.out + entrypoint.err),
+  }))
+
   const health = docker(['exec', pooler, 'curl', '-sS', '--max-time', '3', '--head',
     '--output', '/dev/null', '--write-out', '%{http_code}', 'http://127.0.0.1:4000/api/health'])
   console.log(JSON.stringify({
