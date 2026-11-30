@@ -1,14 +1,17 @@
 import {
   AppError,
   readRequestTextWithinLimit,
+  requestHashes,
   sha256Hex,
 } from "../_shared/http.ts";
 import type { JsonObject } from "../_shared/types.ts";
 import {
+  developerKey,
   draftInput,
   type ErrorCode,
   errors,
   proposalInput,
+  recordInput,
   reportInput,
   trustedTransport,
   uuid,
@@ -21,7 +24,15 @@ type Operation =
   | "proposal"
   | "create_proposal"
   | "create_report"
-  | "unavailable";
+  | "feedback"
+  | "feedback_analysis"
+  | "rankings"
+  | "audit"
+  | "improvements"
+  | "history"
+  | "record_draft"
+  | "record_proposal"
+  | "record_report";
 
 type Location = { id: string };
 
@@ -42,16 +53,22 @@ export type DeveloperRpc = (
 ) => Promise<DeveloperResult>;
 
 type ParsedRequest =
-  | { operation: Operation; input: JsonObject; key?: string; limit?: number }
+  | {
+    operation: Operation;
+    input: JsonObject;
+    key?: string;
+    limit?: number;
+    scope?: string;
+  }
   | { error: ErrorCode };
 
-const UNAVAILABLE_READS = new Set([
-  "/feedback",
-  "/feedback/analysis",
-  "/rankings",
-  "/audit",
-  "/improvements",
-  "/history",
+const reads = new Map<string, { operation: Operation; list?: boolean }>([
+  ["feedback", { operation: "feedback", list: true }],
+  ["feedback/analysis", { operation: "feedback_analysis" }],
+  ["rankings", { operation: "rankings", list: true }],
+  ["audit", { operation: "audit" }],
+  ["improvements", { operation: "improvements", list: true }],
+  ["history", { operation: "history", list: true }],
 ]);
 
 function errorResponse(code: ErrorCode, retryAfter?: number): Response {
@@ -64,10 +81,46 @@ function errorResponse(code: ErrorCode, retryAfter?: number): Response {
   return Response.json({ error: { code, message } }, { status, headers });
 }
 
-function readCursor(value: string): string | undefined {
-  if (!/^[A-Za-z0-9]{48}$/.test(value)) return undefined;
-  const id = atob(value);
-  return uuid.safeParse(id).data;
+function pageParameters(url: URL, operation: Operation, locationId?: string) {
+  const keys = [...url.searchParams.keys()];
+  if (
+    new Set(keys).size !== keys.length ||
+    keys.some((key) =>
+      key !== "limit" && key !== "cursor" &&
+      !(locationId && key === "locationId")
+    )
+  ) {
+    return { error: "INVALID_INPUT" } as const;
+  }
+  const rawLimit = url.searchParams.get("limit") ?? "20";
+  if (!/^(?:[1-9][0-9]?|100)$/.test(rawLimit)) {
+    return { error: "INVALID_INPUT" } as const;
+  }
+  const limit = Number(rawLimit);
+  const cursor = url.searchParams.get("cursor");
+  const scope = locationId ? `${operation}:${locationId}:` : "";
+  let after: string | undefined;
+  if (cursor !== null) {
+    let decoded: string;
+    try {
+      decoded = /^[A-Za-z0-9+/]{1,220}={0,2}$/.test(cursor) ? atob(cursor) : "";
+    } catch {
+      return { error: "INVALID_CURSOR" } as const;
+    }
+    if (!decoded.startsWith(scope)) return { error: "INVALID_CURSOR" } as const;
+    after = uuid.safeParse(decoded.slice(scope.length)).data;
+    if (!after) return { error: "INVALID_CURSOR" } as const;
+  }
+  return {
+    operation,
+    input: {
+      limit,
+      ...(locationId && { locationId }),
+      ...(after && { after }),
+    },
+    limit,
+    scope,
+  };
 }
 
 async function readBody(request: Request): Promise<unknown> {
@@ -75,7 +128,7 @@ async function readBody(request: Request): Promise<unknown> {
     .toLowerCase();
   if (type !== "application/json") return undefined;
   try {
-    return JSON.parse(await readRequestTextWithinLimit(request, 4096));
+    return JSON.parse(await readRequestTextWithinLimit(request, 48_000));
   } catch (error) {
     if (error instanceof SyntaxError || error instanceof AppError) {
       return undefined;
@@ -91,83 +144,95 @@ async function parseRequest(
   const prefix = /^(?:\/functions\/v1)?\/developer-api\/v1(?=\/|$)/;
   if (!prefix.test(url.pathname)) return { error: "NOT_FOUND" };
   const path = url.pathname.replace(prefix, "");
+  const scoped = path.match(/^\/locations\/([^/]+)(?:\/(.+))?$/);
+  const locationId = scoped ? uuid.safeParse(scoped[1]).data : undefined;
+  if (scoped && !locationId) return { error: "INVALID_INPUT" };
+  const section = scoped ? scoped[2] ?? "" : path.slice(1);
   const keys = [...url.searchParams.keys()];
 
   if (request.method === "GET") {
-    if (path === "/locations") {
-      if (
-        new Set(keys).size !== keys.length ||
-        keys.some((key) => key !== "limit" && key !== "cursor")
-      ) return { error: "INVALID_INPUT" };
-      const rawLimit = url.searchParams.get("limit") ?? "20";
-      if (!/^(?:[1-9][0-9]?|100)$/.test(rawLimit)) {
+    if (path === "/locations") return pageParameters(url, "locations");
+    if (scoped && section === "") {
+      return keys.length
+        ? { error: "INVALID_INPUT" }
+        : { operation: "location", input: { locationId } };
+    }
+    const proposal = section.match(/^proposals\/([^/]+)$/);
+    if (proposal) {
+      const proposalId = uuid.safeParse(proposal[1]).data;
+      return proposalId && keys.length === 0
+        ? {
+          operation: "proposal",
+          input: { proposalId, ...(locationId && { locationId }) },
+        }
+        : { error: "INVALID_INPUT" };
+    }
+    const read = reads.get(section);
+    if (read) {
+      const readLocation = locationId ??
+        uuid.safeParse(url.searchParams.get("locationId")).data;
+      if (!readLocation || (scoped && url.searchParams.has("locationId"))) {
         return { error: "INVALID_INPUT" };
       }
-      const cursor = url.searchParams.get("cursor");
-      const after = cursor === null ? undefined : readCursor(cursor);
-      if (cursor !== null && !after) return { error: "INVALID_CURSOR" };
-      const limit = Number(rawLimit);
-      return {
-        operation: "locations",
-        input: after ? { limit, after } : { limit },
-        limit,
-      };
-    }
-    if (UNAVAILABLE_READS.has(path)) {
-      const locationId = uuid.safeParse(url.searchParams.get("locationId"));
-      if (keys.length !== 1 || !locationId.success) {
-        return { error: "INVALID_INPUT" };
-      }
-      return {
-        operation: "unavailable",
-        input: { locationId: locationId.data },
-      };
-    }
-
-    const record = path.match(/^\/(locations|proposals)\/([^/]+)$/);
-    if (record) {
-      const id = uuid.safeParse(record[2]);
-      if (!id.success || keys.length) return { error: "INVALID_INPUT" };
-      return record[1] === "locations"
-        ? { operation: "location", input: { locationId: id.data } }
-        : { operation: "proposal", input: { proposalId: id.data } };
+      if (read.list) return pageParameters(url, read.operation, readLocation);
+      return keys.length === (scoped ? 0 : 1)
+        ? { operation: read.operation, input: { locationId: readLocation } }
+        : { error: "INVALID_INPUT" };
     }
   }
 
   if (request.method === "POST") {
-    let operation: Operation;
-    let schema;
-    switch (path) {
-      case "/proposals":
-        operation = "create_proposal";
-        schema = proposalInput;
-        break;
-      case "/reports":
-        operation = "create_report";
-        schema = reportInput;
-        break;
-      case "/drafts":
-        operation = "unavailable";
-        schema = draftInput;
-        break;
-      default:
-        return { error: "NOT_FOUND" };
+    if (!["drafts", "proposals", "reports"].includes(section)) {
+      return { error: "NOT_FOUND" };
     }
-
     if (keys.length) return { error: "INVALID_INPUT" };
-    const key = uuid.safeParse(request.headers.get("Idempotency-Key"));
+    const key = developerKey.safeParse(request.headers.get("Idempotency-Key"));
     if (!key.success) return { error: "IDEMPOTENCY_KEY_REQUIRED" };
-    const input = schema.safeParse(await readBody(request));
-    if (!input.success) return { error: "INVALID_INPUT" };
+    const body = await readBody(request);
+
+    if (!scoped && section !== "drafts") {
+      const proposal = section === "proposals";
+      const parsed = (proposal ? proposalInput : reportInput).safeParse(body);
+      return parsed.success
+        ? {
+          operation: proposal ? "create_proposal" : "create_report",
+          input: parsed.data,
+          key: uuid.safeParse(key.data).data ?? key.data,
+        }
+        : { error: "INVALID_INPUT" };
+    }
+    const draft = section === "drafts";
+    const parsed = (draft ? draftInput : recordInput).safeParse(body);
+    if (!parsed.success || !locationId) return { error: "INVALID_INPUT" };
+    const operation = draft
+      ? "record_draft"
+      : section === "proposals"
+      ? "record_proposal"
+      : "record_report";
+    // The comparison hash covers the complete caller input, including text
+    // intentionally omitted from the stored artifact and replay ledger.
+    const { requestHash } = await requestHashes(
+      key.data,
+      "POST",
+      operation,
+      { locationId, ...parsed.data },
+    );
+    const review = "type" in parsed.data && parsed.data.type === "review"
+      ? parsed.data
+      : undefined;
     return {
       operation,
-      input: operation === "unavailable"
-        ? { locationId: input.data.locationId }
-        : input.data,
+      input: {
+        locationId,
+        evidenceIds: parsed.data.evidence.map(({ id }) => id),
+        requestHash,
+        ...("type" in parsed.data && { type: parsed.data.type }),
+        ...(review &&
+          { visitorText: review.visitorText, visitorParticipating: true }),
+      },
       key: key.data,
     };
   }
-
   return { error: "NOT_FOUND" };
 }
 
@@ -209,16 +274,19 @@ export function createDeveloperHandler(
       if (!result.data) return errorResponse("INTERNAL_ERROR");
 
       const headers = { "Cache-Control": "no-store" };
-      if (parsed.operation === "locations" && parsed.limit !== undefined) {
+      if (parsed.limit !== undefined) {
         const rows = result.data as Location[];
         const data = rows.slice(0, parsed.limit);
         const nextCursor = rows.length > parsed.limit
-          ? btoa(data[data.length - 1].id)
+          ? btoa((parsed.scope ?? "") + data[data.length - 1].id)
           : null;
         return Response.json({ data, nextCursor }, { headers });
       }
 
-      const status = parsed.operation === "create_proposal" ? 201 : 200;
+      const status = parsed.operation === "create_proposal" ||
+          parsed.operation.startsWith("record_")
+        ? 201
+        : 200;
       return Response.json({ data: result.data }, { status, headers });
     } catch {
       return errorResponse("INTERNAL_ERROR");

@@ -44,6 +44,9 @@ select is(api.internal_developer_api_admin_v1(
 select is(pg_temp.admin('create', '{
   "label":"Synthetic","locationIds":["c0000000-0000-4000-8000-000000000013"],"scopes":["locations:read"]
 }', 'b')->>'error', 'FORBIDDEN', 'admin cannot delegate a third store');
+create temp view fixture_token as
+select id from private.developer_api_tokens where member_id = 'c0000000-0000-4000-8000-000000000002';
+
 create temp table token_input as select '{
   "label":"Synthetic","locationIds":["c0000000-0000-4000-8000-000000000011","c0000000-0000-4000-8000-000000000012"],
   "scopes":["locations:read","proposals:write","proposals:read"]
@@ -52,7 +55,7 @@ select is(pg_temp.admin('create', (select payload from token_input), 'b')->>'iss
   'true', 'human admin can issue a token');
 select is(pg_temp.admin('create', (select payload from token_input), 'b')->>'issued',
   'false', 'create replay does not issue another token');
-select is((select count(*)::integer from private.developer_api_tokens), 1, 'one token is stored');
+select is((select count(*)::integer from fixture_token), 1, 'one token is stored');
 select ok(not (pg_temp.admin('list', '{}')->'tokens'->0 ? 'token_hash'), 'list omits token hashes');
 
 select is(pg_temp.call_api('locations', '{"limit":1}')->'data'->0->>'id',
@@ -64,8 +67,8 @@ select is(pg_temp.call_api('location', '{"locationId":"c0000000-0000-4000-8000-0
 select is(pg_temp.call_api('create_report', '{
   "locationId":"c0000000-0000-4000-8000-000000000011","kind":"location_status"
 }', 'c')->>'error', 'FORBIDDEN', 'token scope is enforced separately from membership');
-select is(pg_temp.call_api('unavailable', '{"locationId":"c0000000-0000-4000-8000-000000000011"}')->>'error',
-  'ENDPOINT_UNAVAILABLE', 'no legacy content is served');
+select is(pg_temp.call_api('feedback', '{"locationId":"c0000000-0000-4000-8000-000000000011","limit":10}')->>'error',
+  'FORBIDDEN', 'an existing token does not acquire feedback access automatically');
 
 create temp table proposal_input as select '{
   "locationId":"c0000000-0000-4000-8000-000000000011","kind":"verify_location_status"
@@ -77,8 +80,10 @@ select is(pg_temp.call_api('create_proposal', '{
 select is(pg_temp.call_api('create_proposal', '{
   "locationId":"c0000000-0000-4000-8000-000000000012","kind":"verify_location_status"
 }', 'c')->>'error', 'IDEMPOTENCY_CONFLICT', 'changed location conflicts under the same key');
-select is((select count(*)::integer from private.developer_api_proposals), 1, 'replay has no second side effect');
-select is((select count(*)::integer from private.developer_api_access_log where outcome = 'replayed'),
+select is((select count(*)::integer from private.developer_api_proposals
+  where location_id = 'c0000000-0000-4000-8000-000000000011'), 1, 'replay has no second side effect');
+select is((select count(*)::integer from private.developer_api_access_log
+  where token_id = (select id from fixture_token) and outcome = 'replayed'),
   1, 'a replay is audited');
 
 create function pg_temp.reject_developer_audit() returns trigger language plpgsql as $$
@@ -92,8 +97,9 @@ select throws_ok(
   $$select pg_temp.call_api('create_proposal', (select payload from proposal_input), 'd')$$,
   'P0001', 'synthetic audit failure', 'audit write failure aborts the API transaction'
 );
-select is((select count(*)::integer from private.developer_api_proposals), 1, 'proposal rolled back');
-select is((select count(*)::integer from private.developer_api_operations), 1, 'idempotency record rolled back');
+select is((select count(*)::integer from private.developer_api_proposals
+  where location_id = 'c0000000-0000-4000-8000-000000000011'), 1, 'proposal rolled back');
+select is((select count(*)::integer from private.developer_api_operations where token_id = (select id from fixture_token)), 1, 'idempotency record rolled back');
 drop trigger synthetic_audit_failure on private.developer_api_access_log;
 select ok(pg_temp.call_api('create_proposal', (select payload from proposal_input), 'd') ? 'data',
   'retry after rollback can succeed');
@@ -111,9 +117,10 @@ select is(pg_temp.call_api('locations', '{"limit":10}')->'data'->0->>'id',
 -- Put the active token over quota at the current window without sleeping.
 update private.developer_api_tokens set
   rate_window = date_bin(interval '1 minute', clock_timestamp(), '2000-01-01 UTC'::timestamptz),
-  rate_count = 120;
+  rate_count = 120
+where id = (select id from fixture_token);
 select is(pg_temp.call_api('locations', '{"limit":10}')->>'error', 'RATE_LIMITED', 'active token is rate limited');
-select ok(pg_temp.admin('revoke', jsonb_build_object('tokenId', (select id from private.developer_api_tokens)), 'e')
+select ok(pg_temp.admin('revoke', jsonb_build_object('tokenId', (select id from fixture_token)), 'e')
   ->'token'->>'revokedAt' is not null, 'issuer can revoke the token');
 select is(pg_temp.call_api('locations', '{"limit":10}')->>'error', 'UNAUTHORIZED', 'revocation takes precedence over quota');
 

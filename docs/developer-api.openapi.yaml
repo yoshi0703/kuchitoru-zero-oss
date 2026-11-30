@@ -3,42 +3,51 @@ info:
   title: Kuchitoru Zero Community Developer API
   version: 1.0.0
   description: |
-    Use the HTTPS origin of your Supabase gateway with /functions/v1/developer-api/v1.
-    HTTP is supported only for localhost, 127.0.0.1, or [::1].
-    If TLS terminates at the gateway, set DEVELOPER_API_TRUSTED_PROXY_ORIGIN to
-    that public HTTPS origin in the function environment. The worker must be
-    reachable only through a trusted ingress that overwrites X-Forwarded-Host
-    and X-Forwarded-Proto using the actual external request. In this mode all
-    requests must use the configured HTTPS origin.
-    Use an opaque bearer issued from Account > Developer API tokens by a signed-in
-    location owner or admin. The issuing member's current authorization and the
-    token's original locations and scopes apply on each request. Tokens expire
-    after 90 days and can be revoked from the same account page.
-    The limit is 120 requests per active token per fixed one-minute window.
-    Every successful response and replay is recorded in a private access log.
-    Unknown, GBP-derived and third-party content, including derivatives, is
-    excluded even with owner approval. Machine callers receive no external
-    publishing or proposal approval capability.
+    Use the HTTPS origin of the Supabase gateway. HTTP is available on loopback for development.
+    For TLS termination at the gateway, configure DEVELOPER_API_TRUSTED_PROXY_ORIGIN and restrict worker traffic
+    to ingress that overwrites the forwarded host and protocol.
+
+    Owners and admins issue opaque 90-day tokens in Account → Developer API tokens.
+    Existing tokens retain their original scopes. Each request uses current location grants and the requested scope.
+
+    In store Settings → Developer API evidence, owners and admins can record website observations,
+    a Kuchitoru survey status snapshot or manual measurements of owned data. Website and measurement locators
+    must use the currently registered HTTPS website origin. Provider hosts are blocked. The operator supplies
+    a dated observation and a locator another person can inspect. The service verifies the location linkage
+    without fetching URLs.
+
+    QR visitors can opt in at submission and nominate one written answer. Review participation has its own
+    opt-in. The answer uses the survey's existing whitespace normalization and otherwise preserves the
+    visitor's words. Withdrawal excludes the answer and its dependent records from future reads and replays.
+    Visitors can save the withdrawal link. Previously downloaded copies are outside server control.
+
+    Use an Idempotency-Key for writes. A retry with the same key and normalized body returns the original
+    record ID while the location and evidence remain eligible. Caller title and summary affect key comparison.
+    Result text uses verified facts. Drafts, proposals and reports stay internal. Publishing, proposal approval
+    and outbox dispatch are outside the API.
+
+    Stream D uses the canonical location-scoped routes. Stream E can refer to the returned report ID and
+    location ID. Stream F owns geo-grid storage and migrations. A future geo-grid adapter belongs at the
+    first-party evidence boundary and must retain the location, source, observation time and eligibility checks.
+    No geo-grid sources are included in v1 rankings.
 servers:
-  - url: https://{host}/functions/v1/developer-api/v1
-    variables:
-      host:
-        default: api.example.com
-  - url: http://127.0.0.1:56321/functions/v1/developer-api/v1
-    description: Local Supabase development gateway.
+- url: https://{host}/functions/v1/developer-api/v1
+  variables:
+    host:
+      default: api.example.com
+- url: http://127.0.0.1:56321/functions/v1/developer-api/v1
+  description: Local development gateway.
 security:
-  - DeveloperBearer: []
+- DeveloperBearer: []
 paths:
   /locations:
     get:
       operationId: listLocations
-      summary: List authorized locations
-      description: >-
-        Requires locations:read. Lists app-issued IDs and lifecycle status in ascending UUID order.
-        The cursor marks the last returned ID. Each page uses current authorization.
+      description: List app-issued IDs and lifecycle status for currently authorized locations.
+      x-token-scope: locations:read
       parameters:
-        - $ref: '#/components/parameters/Limit'
-        - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
       responses:
         '200':
           $ref: '#/components/responses/Locations'
@@ -49,20 +58,18 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
-          $ref: '#/components/responses/InvalidInput'
+          $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
-          $ref: '#/components/responses/InternalError'
-  /locations/{id}:
+          $ref: '#/components/responses/ServerError'
+  /locations/{locationId}:
     get:
       operationId: getLocation
-      summary: Get a location
-      description: >-
-        Requires locations:read. Returns the app-issued ID and lifecycle status.
-        Out-of-scope and unknown location IDs both return 403.
+      description: Read the Kuchitoru location registry identity and lifecycle status.
+      x-token-scope: locations:read
       parameters:
-        - $ref: '#/components/parameters/LocationPath'
+      - $ref: '#/components/parameters/LocationId'
       responses:
         '200':
           $ref: '#/components/responses/Location'
@@ -73,22 +80,24 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
-          $ref: '#/components/responses/InvalidInput'
+          $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
-          $ref: '#/components/responses/InternalError'
-  /feedback:
+          $ref: '#/components/responses/ServerError'
+  /locations/{locationId}/feedback:
     get:
       operationId: listFeedback
-      summary: List feedback
-      description: >-
-        Unavailable in v1. Stored visitor feedback lacks verified developer export rights.
-        A valid bearer with current access to the requested location is required.
-      x-availability: unavailable
+      description: List completed QR responses with current consent. A rating or the answer explicitly selected by the
+        visitor is included when available.
+      x-token-scope: feedback:read
       parameters:
-        - $ref: '#/components/parameters/LocationQuery'
+      - $ref: '#/components/parameters/LocationId'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
       responses:
+        '200':
+          $ref: '#/components/responses/FeedbackPage'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -96,22 +105,22 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
-          $ref: '#/components/responses/Unavailable'
+          $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
-          $ref: '#/components/responses/InternalError'
-  /feedback/analysis:
+          $ref: '#/components/responses/ServerError'
+  /locations/{locationId}/feedback/analysis:
     get:
       operationId: getFeedbackAnalysis
-      summary: Get feedback analysis
-      description: >-
-        Unavailable in v1. The source evidence and rights for derived feedback analysis are unverified.
-        A valid bearer with current access to the requested location is required.
-      x-availability: unavailable
+      description: Count current consented responses and calculate the average and rating groups from submitted ratings.
+        The average is null when unmeasured.
+      x-token-scope: feedback:read
       parameters:
-        - $ref: '#/components/parameters/LocationQuery'
+      - $ref: '#/components/parameters/LocationId'
       responses:
+        '200':
+          $ref: '#/components/responses/Analysis'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -119,22 +128,23 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
-          $ref: '#/components/responses/Unavailable'
+          $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
-          $ref: '#/components/responses/InternalError'
-  /rankings:
+          $ref: '#/components/responses/ServerError'
+  /locations/{locationId}/rankings:
     get:
       operationId: listRankings
-      summary: List ranking observations
-      description: >-
-        Unavailable in v1. Manual entry alone does not establish first-party rights. Only verified manual first-party observations are eligible for a future version.
-        A valid bearer with current access to the requested location is required.
-      x-availability: unavailable
+      description: List explicitly sourced manual measurements of owned data. A null rank is unknown.
+      x-token-scope: rankings:read
       parameters:
-        - $ref: '#/components/parameters/LocationQuery'
+      - $ref: '#/components/parameters/LocationId'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
       responses:
+        '200':
+          $ref: '#/components/responses/Rankings'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -142,22 +152,22 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
-          $ref: '#/components/responses/Unavailable'
+          $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
-          $ref: '#/components/responses/InternalError'
-  /audit:
+          $ref: '#/components/responses/ServerError'
+  /locations/{locationId}/audit:
     get:
       operationId: getAudit
-      summary: Get an audit
-      description: >-
-        Unavailable in v1. Existing audit material can include unknown and third-party inputs.
-        A valid bearer with current access to the requested location is required.
-      x-availability: unavailable
+      description: Diagnose four checks using the newest eligible owned website or Kuchitoru profile observations. Unmeasured
+        checks are unknown.
+      x-token-scope: audit:read
       parameters:
-        - $ref: '#/components/parameters/LocationQuery'
+      - $ref: '#/components/parameters/LocationId'
       responses:
+        '200':
+          $ref: '#/components/responses/Audit'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -165,22 +175,23 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
-          $ref: '#/components/responses/Unavailable'
+          $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
-          $ref: '#/components/responses/InternalError'
-  /improvements:
+          $ref: '#/components/responses/ServerError'
+  /locations/{locationId}/improvements:
     get:
       operationId: listImprovements
-      summary: List improvements
-      description: >-
-        Unavailable in v1. Existing recommendations lack verified first-party lineage.
-        A valid bearer with current access to the requested location is required.
-      x-availability: unavailable
+      description: Suggest an action for a check with eligible evidence that the field is missing.
+      x-token-scope: audit:read
       parameters:
-        - $ref: '#/components/parameters/LocationQuery'
+      - $ref: '#/components/parameters/LocationId'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
       responses:
+        '200':
+          $ref: '#/components/responses/Improvements'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -188,22 +199,24 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
-          $ref: '#/components/responses/Unavailable'
+          $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
-          $ref: '#/components/responses/InternalError'
-  /history:
+          $ref: '#/components/responses/ServerError'
+  /locations/{locationId}/history:
     get:
       operationId: listHistory
-      summary: List history
-      description: >-
-        Unavailable in v1. Existing workspace history lacks verified first-party lineage.
-        A valid bearer with current access to the requested location is required.
-      x-availability: unavailable
+      description: List first-party evidence and internal activity metadata. Content and operator identity are omitted.
+        Withdrawn or retired inputs and records that rely on them are excluded.
+      x-token-scope: history:read
       parameters:
-        - $ref: '#/components/parameters/LocationQuery'
+      - $ref: '#/components/parameters/LocationId'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
       responses:
+        '200':
+          $ref: '#/components/responses/History'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -211,22 +224,20 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
-          $ref: '#/components/responses/Unavailable'
+          $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
-          $ref: '#/components/responses/InternalError'
-  /drafts:
+          $ref: '#/components/responses/ServerError'
+  /locations/{locationId}/drafts:
     post:
       operationId: createDraft
-      summary: Create a draft
-      description: >-
-        Unavailable in v1 for review, review_reply, and post. No authorized first-party
-        evidence channel is available. Review drafts require unchanged visitor-authored words.
-        The API accepts only evidence references and never synthesizes customer testimonials.
-      x-availability: unavailable
+      description: Create a private draft. Review requires one current QR reference, recorded visitor participation and
+        matching visitor words. Reply requires QR references. Post requires a verified present website or profile fact.
+      x-token-scope: drafts:write
       parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/LocationId'
+      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -234,6 +245,8 @@ paths:
             schema:
               $ref: '#/components/schemas/DraftInput'
       responses:
+        '201':
+          $ref: '#/components/responses/Draft'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -241,52 +254,54 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
-          $ref: '#/components/responses/Unavailable'
+          $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
-          $ref: '#/components/responses/InternalError'
-  /proposals:
+          $ref: '#/components/responses/ServerError'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /locations/{locationId}/proposals:
     post:
       operationId: createProposal
-      summary: Create a proposal
-      description: >-
-        Requires proposals:write. Creates an internal recommendation to verify a location’s
-        registration status. The record has a fixed proposed status.
+      description: Record an internal recommendation from eligible evidence. The API derives the title and summary from
+        eligible facts. It has no approval endpoint.
+      x-token-scope: proposals:write
       parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/LocationId'
+      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ProposalInput'
+              $ref: '#/components/schemas/RecordInput'
       responses:
         '201':
-          $ref: '#/components/responses/Proposal'
+          $ref: '#/components/responses/Record'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
         '422':
-          $ref: '#/components/responses/InvalidInput'
+          $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
-          $ref: '#/components/responses/InternalError'
-  /proposals/{proposalId}:
+          $ref: '#/components/responses/ServerError'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /locations/{locationId}/proposals/{proposalId}:
     get:
       operationId: getProposal
-      summary: Get a proposal
-      description: >-
-        Requires proposals:read and current authority over the proposal location.
-        Unknown and out-of-scope proposals both return 404.
+      description: Read the location-bound proposal if its evidence remains eligible. Unknown, unavailable and cross-location
+        IDs return 404.
+      x-token-scope: proposals:read
       parameters:
-        - $ref: '#/components/parameters/ProposalPath'
+      - $ref: '#/components/parameters/LocationId'
+      - $ref: '#/components/parameters/ProposalId'
       responses:
         '200':
           $ref: '#/components/responses/Proposal'
@@ -297,43 +312,278 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
-          $ref: '#/components/responses/InvalidInput'
+          $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
-          $ref: '#/components/responses/InternalError'
-  /reports:
+          $ref: '#/components/responses/ServerError'
+  /locations/{locationId}/reports:
     post:
       operationId: createReport
-      summary: Create a report
-      description: >-
-        Requires reports:write. Returns a first-party location status snapshot.
-        An idempotent replay returns the original snapshot.
+      description: Record an internal evidence-backed report with a persistent unique ID and fixed source references.
+        Each new recorded report receives its own ID. The API derives the returned title and summary.
+      x-token-scope: reports:write
       parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/LocationId'
+      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ReportInput'
+              $ref: '#/components/schemas/RecordInput'
       responses:
-        '200':
-          $ref: '#/components/responses/Report'
+        '201':
+          $ref: '#/components/responses/Record'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
         '422':
-          $ref: '#/components/responses/InvalidInput'
+          $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
-          $ref: '#/components/responses/InternalError'
+          $ref: '#/components/responses/ServerError'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /feedback:
+    get:
+      operationId: listFeedbackAlias
+      description: List completed QR responses with current consent. A rating or the answer explicitly selected by the
+        visitor is included when available.
+      x-token-scope: feedback:read
+      parameters:
+      - $ref: '#/components/parameters/LocationQuery'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          $ref: '#/components/responses/FeedbackPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      deprecated: true
+  /feedback/analysis:
+    get:
+      operationId: getFeedbackAnalysisAlias
+      description: Count current consented responses and calculate the average and rating groups from submitted ratings.
+        The average is null when unmeasured.
+      x-token-scope: feedback:read
+      parameters:
+      - $ref: '#/components/parameters/LocationQuery'
+      responses:
+        '200':
+          $ref: '#/components/responses/Analysis'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      deprecated: true
+  /rankings:
+    get:
+      operationId: listRankingsAlias
+      description: List explicitly sourced manual measurements of owned data. A null rank is unknown.
+      x-token-scope: rankings:read
+      parameters:
+      - $ref: '#/components/parameters/LocationQuery'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          $ref: '#/components/responses/Rankings'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      deprecated: true
+  /audit:
+    get:
+      operationId: getAuditAlias
+      description: Diagnose four checks using the newest eligible owned website or Kuchitoru profile observations. Unmeasured
+        checks are unknown.
+      x-token-scope: audit:read
+      parameters:
+      - $ref: '#/components/parameters/LocationQuery'
+      responses:
+        '200':
+          $ref: '#/components/responses/Audit'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      deprecated: true
+  /improvements:
+    get:
+      operationId: listImprovementsAlias
+      description: Suggest an action for a check with eligible evidence that the field is missing.
+      x-token-scope: audit:read
+      parameters:
+      - $ref: '#/components/parameters/LocationQuery'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          $ref: '#/components/responses/Improvements'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      deprecated: true
+  /history:
+    get:
+      operationId: listHistoryAlias
+      description: List first-party evidence and internal activity metadata. Content and operator identity are omitted.
+        Withdrawn or retired inputs and records that rely on them are excluded.
+      x-token-scope: history:read
+      parameters:
+      - $ref: '#/components/parameters/LocationQuery'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          $ref: '#/components/responses/History'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      deprecated: true
+  /proposals:
+    post:
+      operationId: createLegacyProposal
+      description: Record the original internal location-status verification proposal.
+      x-token-scope: proposals:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LegacyProposalInput'
+      responses:
+        '201':
+          $ref: '#/components/responses/LegacyProposal'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '409':
+          $ref: '#/components/responses/Conflict'
+      deprecated: true
+  /proposals/{proposalId}:
+    get:
+      operationId: getLegacyProposal
+      description: Read a proposal by ID within current location grants. Use the location path in new clients.
+      x-token-scope: proposals:read
+      parameters:
+      - $ref: '#/components/parameters/ProposalId'
+      responses:
+        '200':
+          $ref: '#/components/responses/LegacyProposalLookup'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      deprecated: true
+  /reports:
+    post:
+      operationId: createLegacyReport
+      description: Record the original location-status snapshot with its own persistent ID.
+      x-token-scope: reports:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LegacyReportInput'
+      responses:
+        '200':
+          $ref: '#/components/responses/LegacyReport'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '409':
+          $ref: '#/components/responses/Conflict'
+      deprecated: true
 components:
   securitySchemes:
     DeveloperBearer:
@@ -341,295 +591,915 @@ components:
       scheme: bearer
       bearerFormat: Opaque
   parameters:
-    Limit:
-      name: limit
+    LocationId:
+      in: path
+      name: locationId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    LocationQuery:
       in: query
+      name: locationId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    ProposalId:
+      in: path
+      name: proposalId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    Limit:
+      in: query
+      name: limit
       schema:
         type: integer
         minimum: 1
         maximum: 100
         default: 20
     Cursor:
-      name: cursor
       in: query
-      description: Pass the nextCursor from the previous page unchanged. A null nextCursor indicates the final page.
+      name: cursor
+      description: Pass nextCursor unchanged. The cursor is bound to the collection and location. A null nextCursor ends
+        the list.
       schema:
         type: string
-        pattern: '^[A-Za-z0-9]{48}$'
-    LocationPath:
-      name: id
-      in: path
-      required: true
-      schema:
-        $ref: '#/components/schemas/Id'
-    LocationQuery:
-      name: locationId
-      in: query
-      required: true
-      schema:
-        $ref: '#/components/schemas/Id'
-    ProposalPath:
-      name: proposalId
-      in: path
-      required: true
-      schema:
-        $ref: '#/components/schemas/Id'
+        minLength: 1
+        maxLength: 224
     IdempotencyKey:
-      name: Idempotency-Key
       in: header
+      name: Idempotency-Key
       required: true
-      description: |
-        Use a fresh UUID per mutation. Within a token, the same key and normalized
-        payload replay the original successful result. JSON property order is
-        ignored. A different operation or payload for a used key returns 409.
-        Every replay must pass current authorization.
       schema:
-        $ref: '#/components/schemas/Id'
+        type: string
+        pattern: ^[A-Za-z0-9._:-]{1,128}$
   responses:
-    Locations:
-      description: Authorized location page.
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/LocationsEnvelope'
     Location:
-      description: Location details.
+      description: Authorized result.
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/LocationEnvelope'
+            type: object
+            additionalProperties: false
+            required:
+            - data
+            properties:
+              data:
+                $ref: '#/components/schemas/Location'
+    Analysis:
+      description: Authorized result.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+            - data
+            properties:
+              data:
+                $ref: '#/components/schemas/Analysis'
+    Audit:
+      description: Authorized result.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+            - data
+            properties:
+              data:
+                $ref: '#/components/schemas/Audit'
+    Draft:
+      description: Authorized result.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+            - data
+            properties:
+              data:
+                $ref: '#/components/schemas/Draft'
+    Record:
+      description: Authorized result.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+            - data
+            properties:
+              data:
+                $ref: '#/components/schemas/Record'
+    LegacyProposal:
+      description: Authorized result.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+            - data
+            properties:
+              data:
+                $ref: '#/components/schemas/LegacyProposal'
+    LegacyReport:
+      description: Authorized result.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+            - data
+            properties:
+              data:
+                $ref: '#/components/schemas/LegacyReport'
     Proposal:
-      description: Internal proposal.
+      description: Authorized result.
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/ProposalEnvelope'
-    Report:
-      description: Location status report.
+            type: object
+            additionalProperties: false
+            required:
+            - data
+            properties:
+              data:
+                oneOf:
+                - $ref: '#/components/schemas/Record'
+                - $ref: '#/components/schemas/CanonicalLocationProposal'
+    LegacyProposalLookup:
+      description: Authorized result.
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/ReportEnvelope'
+            type: object
+            additionalProperties: false
+            required:
+            - data
+            properties:
+              data:
+                oneOf:
+                - $ref: '#/components/schemas/Record'
+                - $ref: '#/components/schemas/LegacyProposal'
+    Locations:
+      description: Authorized result.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+            - data
+            - nextCursor
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Location'
+              nextCursor:
+                type:
+                - string
+                - 'null'
+    FeedbackPage:
+      description: Authorized result.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+            - data
+            - nextCursor
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Feedback'
+              nextCursor:
+                type:
+                - string
+                - 'null'
+    Rankings:
+      description: Authorized result.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+            - data
+            - nextCursor
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Ranking'
+              nextCursor:
+                type:
+                - string
+                - 'null'
+    Improvements:
+      description: Authorized result.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+            - data
+            - nextCursor
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Improvement'
+              nextCursor:
+                type:
+                - string
+                - 'null'
+    History:
+      description: Authorized result.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+            - data
+            - nextCursor
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: '#/components/schemas/History'
+              nextCursor:
+                type:
+                - string
+                - 'null'
     Unauthorized:
-      description: Missing, invalid, expired, or revoked bearer.
+      description: Valid active bearer required.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
       headers:
         WWW-Authenticate:
-          required: true
           schema:
-            type: string
             const: Bearer
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorEnvelope'
     Forbidden:
-      description: Requires HTTPS outside loopback and a currently authorized location and scope.
+      description: Requires TLS and the current location and token grant.
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/ErrorEnvelope'
+            $ref: '#/components/schemas/Error'
     NotFound:
-      description: Unknown route, method, or visible proposal.
+      description: The route or authorized record was not found.
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/ErrorEnvelope'
+            $ref: '#/components/schemas/Error'
     Conflict:
-      description: The idempotency key already belongs to a different operation or normalized payload.
+      description: The key was used for a different operation or payload.
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/ErrorEnvelope'
-    InvalidInput:
-      description: Invalid parameters, cursor, body, or missing idempotency key. POST requires application/json and a body no larger than 4096 bytes.
+            $ref: '#/components/schemas/Error'
+    Invalid:
+      description: Invalid parameters, body, cursor, evidence, or idempotency key.
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/ErrorEnvelope'
-    Unavailable:
-      description: ENDPOINT_UNAVAILABLE for valid input and current location access. Malformed input also returns 422 with its specific validation code.
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorEnvelope'
+            $ref: '#/components/schemas/Error'
     RateLimited:
-      description: The token request limit has been reached.
+      description: 120 requests per token per fixed one-minute window.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
       headers:
         Retry-After:
           required: true
-          description: Seconds until the current rate window ends.
           schema:
             type: integer
             minimum: 1
             maximum: 60
+    ServerError:
+      description: An internal error prevented this request.
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/ErrorEnvelope'
-    InternalError:
-      description: The request failed. Retrying a mutation with the same key is safe.
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorEnvelope'
+            $ref: '#/components/schemas/Error'
   schemas:
     Id:
       type: string
       format: uuid
-      pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
-    Provenance:
+      pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+    EvidenceReference:
       type: object
       additionalProperties: false
-      required: [firstParty, source, timestamp, unknown]
+      required:
+      - id
+      - source
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        source:
+          const: first_party
+    RegistryProvenance:
+      type: object
+      additionalProperties: false
+      required:
+      - firstParty
+      - source
+      - timestamp
+      - unknown
       properties:
         firstParty:
-          type: boolean
           const: true
         source:
           type: string
-          enum: [location_registry, developer_proposal, developer_report]
+          enum:
+          - location_registry
+          - developer_report
+          - developer_proposal
         timestamp:
-          description: When the API observed the registration status, or when the record was created.
           type: string
           format: date-time
         unknown:
-          type: boolean
           const: false
     Location:
       type: object
       additionalProperties: false
-      required: [id, status, provenance]
+      required:
+      - id
+      - status
+      - provenance
       properties:
         id:
           $ref: '#/components/schemas/Id'
         status:
           type: string
-          enum: [draft, published, paused]
-          description: Lifecycle state in Kuchitoru Zero.
+          enum:
+          - draft
+          - published
+          - paused
         provenance:
-          $ref: '#/components/schemas/Provenance'
-    DraftInput:
+          $ref: '#/components/schemas/RegistryProvenance'
+    Feedback:
       type: object
       additionalProperties: false
-      required: [locationId, type, evidenceIds]
+      required:
+      - provenance
+      - source
+      - timestamp
+      - unknown
+      - id
+      - createdAt
+      - reviewParticipation
       properties:
-        locationId:
+        provenance:
+          const: first_party
+        source:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        unknown:
+          type: boolean
+        id:
+          $ref: '#/components/schemas/Id'
+        createdAt:
+          type: string
+          format: date-time
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        text:
+          type: string
+          maxLength: 2000
+        reviewParticipation:
+          type: boolean
+    Analysis:
+      type: object
+      additionalProperties: false
+      required:
+      - provenance
+      - source
+      - timestamp
+      - unknown
+      - feedbackCount
+      - ratedCount
+      - averageRating
+      - lowRatingCount
+      - highRatingCount
+      - summary
+      - themes
+      properties:
+        provenance:
+          const: first_party
+        source:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        unknown:
+          type: boolean
+        feedbackCount:
+          type: integer
+          minimum: 0
+        ratedCount:
+          type: integer
+          minimum: 0
+        averageRating:
+          type:
+          - number
+          - 'null'
+          minimum: 1
+          maximum: 5
+        lowRatingCount:
+          type: integer
+          minimum: 0
+        highRatingCount:
+          type: integer
+          minimum: 0
+        summary:
+          type: string
+        themes:
+          type: array
+          items:
+            type: string
+    Ranking:
+      type: object
+      additionalProperties: false
+      required:
+      - provenance
+      - source
+      - timestamp
+      - unknown
+      - id
+      - keyword
+      - rank
+      - observedAt
+      - sourceUrl
+      properties:
+        provenance:
+          const: first_party
+        source:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        unknown:
+          type: boolean
+        id:
+          $ref: '#/components/schemas/Id'
+        keyword:
+          type: string
+        rank:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          maximum: 1000
+        observedAt:
+          type: string
+          format: date-time
+        sourceUrl:
+          type: string
+          format: uri
+    Check:
+      type: object
+      additionalProperties: false
+      required:
+      - metric
+      - state
+      - unknown
+      - evidenceId
+      - observedAt
+      properties:
+        metric:
+          type: string
+          enum:
+          - hours
+          - contact
+          - accessibility
+          - survey_published
+        state:
+          type: string
+          enum:
+          - present
+          - missing
+          - unknown
+        unknown:
+          type: boolean
+        evidenceId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        observedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    Audit:
+      type: object
+      additionalProperties: false
+      required:
+      - provenance
+      - source
+      - timestamp
+      - unknown
+      - id
+      - summary
+      - findings
+      - checks
+      - updatedAt
+      properties:
+        provenance:
+          const: first_party
+        source:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        unknown:
+          type: boolean
+        id:
+          $ref: '#/components/schemas/Id'
+        summary:
+          type: string
+        findings:
+          type: array
+          items:
+            type: string
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Check'
+        updatedAt:
+          type: string
+          format: date-time
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/EvidenceReference'
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+    Improvement:
+      type: object
+      additionalProperties: false
+      required:
+      - provenance
+      - source
+      - timestamp
+      - unknown
+      - id
+      - title
+      - summary
+      - status
+      - evidence
+      properties:
+        provenance:
+          const: first_party
+        source:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        unknown:
+          type: boolean
+        id:
+          $ref: '#/components/schemas/Id'
+        title:
+          type: string
+        summary:
+          type: string
+        status:
+          const: suggested
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/EvidenceReference'
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+    History:
+      type: object
+      additionalProperties: false
+      required:
+      - provenance
+      - source
+      - timestamp
+      - unknown
+      - id
+      - kind
+      - status
+      - createdAt
+      properties:
+        provenance:
+          const: first_party
+        source:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        unknown:
+          type: boolean
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          type: string
+        status:
+          const: recorded
+        createdAt:
+          type: string
+          format: date-time
+    Draft:
+      type: object
+      additionalProperties: false
+      required:
+      - provenance
+      - source
+      - timestamp
+      - unknown
+      - id
+      - type
+      - status
+      - text
+      - locationId
+      - evidence
+      - createdAt
+      properties:
+        provenance:
+          const: first_party
+        source:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        unknown:
+          type: boolean
+        id:
           $ref: '#/components/schemas/Id'
         type:
           type: string
-          enum: [review, review_reply, post]
-        evidenceIds:
-          type: array
-          minItems: 1
-          maxItems: 10
-          uniqueItems: true
-          items:
-            $ref: '#/components/schemas/Id'
-    ProposalInput:
-      type: object
-      additionalProperties: false
-      required: [locationId, kind]
-      properties:
+          enum:
+          - review
+          - review_reply
+          - post
+        status:
+          const: draft
+        text:
+          type: string
         locationId:
           $ref: '#/components/schemas/Id'
-        kind:
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/EvidenceReference'
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+        createdAt:
           type: string
-          const: verify_location_status
-    Proposal:
+          format: date-time
+    Record:
       type: object
       additionalProperties: false
-      required: [id, locationId, kind, status, provenance]
+      required:
+      - provenance
+      - source
+      - timestamp
+      - unknown
+      - id
+      - createdAt
+      - locationId
+      - status
+      - title
+      - summary
+      - evidence
+      properties:
+        provenance:
+          const: first_party
+        source:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        unknown:
+          type: boolean
+        id:
+          $ref: '#/components/schemas/Id'
+        createdAt:
+          type: string
+          format: date-time
+        locationId:
+          $ref: '#/components/schemas/Id'
+        status:
+          type: string
+          enum:
+          - proposed
+          - recorded
+        title:
+          type: string
+        summary:
+          type: string
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/EvidenceReference'
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+    LegacyProposal:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - locationId
+      - kind
+      - status
+      - provenance
       properties:
         id:
           $ref: '#/components/schemas/Id'
         locationId:
           $ref: '#/components/schemas/Id'
         kind:
-          type: string
           const: verify_location_status
         status:
-          type: string
           const: proposed
         provenance:
-          $ref: '#/components/schemas/Provenance'
-    ReportInput:
+          $ref: '#/components/schemas/RegistryProvenance'
+    CanonicalLocationProposal:
       type: object
       additionalProperties: false
-      required: [locationId, kind]
+      required:
+      - provenance
+      - source
+      - timestamp
+      - unknown
+      - id
+      - locationId
+      - kind
+      - status
       properties:
+        provenance:
+          const: first_party
+        source:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        unknown:
+          type: boolean
+        id:
+          $ref: '#/components/schemas/Id'
         locationId:
           $ref: '#/components/schemas/Id'
         kind:
-          type: string
-          const: location_status
-    Report:
+          const: verify_location_status
+        status:
+          const: proposed
+    LegacyReport:
       type: object
       additionalProperties: false
-      required: [kind, location, provenance]
+      required:
+      - id
+      - kind
+      - location
+      - provenance
       properties:
+        id:
+          $ref: '#/components/schemas/Id'
         kind:
-          type: string
           const: location_status
         location:
           $ref: '#/components/schemas/Location'
         provenance:
-          $ref: '#/components/schemas/Provenance'
-    LocationsEnvelope:
+          $ref: '#/components/schemas/RegistryProvenance'
+    LegacyProposalInput:
       type: object
       additionalProperties: false
-      required: [data, nextCursor]
+      required:
+      - locationId
+      - kind
       properties:
-        data:
+        locationId:
+          $ref: '#/components/schemas/Id'
+        kind:
+          const: verify_location_status
+    LegacyReportInput:
+      type: object
+      additionalProperties: false
+      required:
+      - locationId
+      - kind
+      properties:
+        locationId:
+          $ref: '#/components/schemas/Id'
+        kind:
+          const: location_status
+    DraftInput:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - type
+        - evidence
+        - visitorParticipating
+        - visitorText
+        properties:
+          type:
+            const: review
+          evidence:
+            type: array
+            items:
+              $ref: '#/components/schemas/EvidenceReference'
+            minItems: 1
+            maxItems: 50
+            uniqueItems: true
+          visitorParticipating:
+            const: true
+          visitorText:
+            type: string
+            minLength: 1
+            maxLength: 12000
+      - type: object
+        additionalProperties: false
+        required:
+        - type
+        - evidence
+        properties:
+          type:
+            type: string
+            enum:
+            - review_reply
+            - post
+          evidence:
+            type: array
+            items:
+              $ref: '#/components/schemas/EvidenceReference'
+            minItems: 1
+            maxItems: 50
+            uniqueItems: true
+    RecordInput:
+      type: object
+      additionalProperties: false
+      required:
+      - title
+      - summary
+      - evidence
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        summary:
+          type: string
+          minLength: 1
+          maxLength: 12000
+        evidence:
           type: array
           items:
-            $ref: '#/components/schemas/Location'
-        nextCursor:
-          type: [string, 'null']
-          pattern: '^[A-Za-z0-9]{48}$'
-    LocationEnvelope:
+            $ref: '#/components/schemas/EvidenceReference'
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+    Error:
       type: object
       additionalProperties: false
-      required: [data]
-      properties:
-        data:
-          $ref: '#/components/schemas/Location'
-    ProposalEnvelope:
-      type: object
-      additionalProperties: false
-      required: [data]
-      properties:
-        data:
-          $ref: '#/components/schemas/Proposal'
-    ReportEnvelope:
-      type: object
-      additionalProperties: false
-      required: [data]
-      properties:
-        data:
-          $ref: '#/components/schemas/Report'
-    ErrorEnvelope:
-      type: object
-      additionalProperties: false
-      required: [error]
+      required:
+      - error
       properties:
         error:
           type: object
           additionalProperties: false
-          required: [code, message]
+          required:
+          - code
+          - message
           properties:
             code:
               type: string
               enum:
-                - UNAUTHORIZED
-                - HTTPS_REQUIRED
-                - FORBIDDEN
-                - NOT_FOUND
-                - IDEMPOTENCY_CONFLICT
-                - INVALID_INPUT
-                - INVALID_CURSOR
-                - IDEMPOTENCY_KEY_REQUIRED
-                - ENDPOINT_UNAVAILABLE
-                - RATE_LIMITED
-                - INTERNAL_ERROR
+              - UNAUTHORIZED
+              - HTTPS_REQUIRED
+              - FORBIDDEN
+              - NOT_FOUND
+              - IDEMPOTENCY_CONFLICT
+              - INVALID_INPUT
+              - INVALID_CURSOR
+              - IDEMPOTENCY_KEY_REQUIRED
+              - INVALID_EVIDENCE
+              - RATE_LIMITED
+              - INTERNAL_ERROR
             message:
               type: string

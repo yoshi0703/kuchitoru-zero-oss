@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate } from 'react-router'
 import { AuthCallbackPage, ForgotPasswordPage, LoginPage, RegisterPage, UpdatePasswordPage } from '../features/auth/AuthPages'
 import { ContactPage, LandingPage, NotFoundPage } from '../features/landing/PublicPages'
+import { DeveloperEvidencePage } from '../features/developer-api/DeveloperEvidencePage'
 import { DeveloperTokensPage } from '../features/developer-api/DeveloperTokensPage'
 import { MeoFeatureRoute } from '../features/meo/MeoFeatureRoute'
 import { ConnectionCenterPage } from '../features/meo/ConnectionCenterPage'
@@ -34,6 +35,7 @@ import {
   StorePage,
   SummaryPage,
 } from '../features/owner/OwnerPages'
+import { SurveySharingPage } from '../features/public-interview/SurveySharing'
 import { PublicInterviewPage } from '../features/public-interview/PublicInterviewPage'
 import { RequireAuth } from './RequireAuth'
 import { InvitationAcceptancePage } from '../features/meo-workspace/InvitationAcceptancePage'
@@ -47,6 +49,7 @@ export const router = createBrowserRouter([
   { path: '/forgot-password', element: <ForgotPasswordPage /> },
   { path: '/auth/callback', element: <AuthCallbackPage /> },
   { path: '/auth/update-password', element: <UpdatePasswordPage /> },
+  { path: '/survey-sharing', element: <SurveySharingPage /> },
   { path: '/s/:publicSlug', element: <PublicInterviewPage /> },
   {
     element: <RequireAuth />,
@@ -81,6 +84,7 @@ export const router = createBrowserRouter([
           { path: 'collect', element: <CollectHubPage /> },
           { path: 'analyze', element: <AnalyzeHubPage /> },
           { path: 'settings', element: <SettingsHubPage /> },
+          { path: 'developer-evidence', element: <DeveloperEvidencePage /> },
           { path: 'qr', element: <QrPage /> },
           { path: 'survey', element: <SurveySettingsPage /> },
           { path: 'interviews', element: <InterviewsPage /> },

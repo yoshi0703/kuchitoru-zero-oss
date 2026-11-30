@@ -570,7 +570,16 @@ export class SupabaseRepository
   }
 
   async claimTurn(input: JsonObject): Promise<JsonObject> {
-    return object(await this.rpc("internal_claim_interview_turn", input));
+    const rpc = Object.hasOwn(input, "p_withdrawal_hash")
+      ? "internal_claim_consented_survey_v1"
+      : "internal_claim_interview_turn";
+    return object(await this.rpc(rpc, input));
+  }
+
+  withdrawDeveloperConsent(receiptHash: string): Promise<boolean> {
+    return this.rpc<boolean>("internal_withdraw_developer_survey_v1", {
+      p_withdrawal_hash: receiptHash,
+    });
   }
 
   async completeTurn(

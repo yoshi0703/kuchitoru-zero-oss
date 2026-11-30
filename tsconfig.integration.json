@@ -19,6 +19,7 @@
   },
   "include": [
     "e2e/fixtures.ts",
+    "e2e/developer-api.integration.ts",
     "e2e/owner-public-flow.integration.ts",
     "playwright.integration.config.ts"
   ]

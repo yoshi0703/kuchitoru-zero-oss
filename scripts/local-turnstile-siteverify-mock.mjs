@@ -4,7 +4,7 @@ import http from 'node:http'
 const secret = requiredEnvironment('KUCHITORU_INTEGRATION_TURNSTILE_SECRET')
 const token = requiredEnvironment('KUCHITORU_INTEGRATION_TURNSTILE_TOKEN')
 const idempotencyKeyPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-let tokenConsumed = false
+const unusedTokens = new Set([token, ...(process.env.KUCHITORU_INTEGRATION_DEVELOPER_TURNSTILE_TOKENS ?? '').split(',').filter(Boolean)])
 
 function requiredEnvironment(name) {
   const value = process.env[name]?.trim()
@@ -50,12 +50,13 @@ const server = http.createServer((request, response) => {
   })
   request.on('end', () => {
     const form = new URLSearchParams(body)
-    const valid = !tokenConsumed &&
+    const submitted = form.get('response') ?? ''
+    const match = [...unusedTokens].find((value) => sameValue(submitted, value))
+    const valid = match !== undefined &&
       sameValue(form.get('secret') ?? '', secret) &&
-      sameValue(form.get('response') ?? '', token) &&
       (form.get('remoteip')?.length ?? 0) > 0 &&
       idempotencyKeyPattern.test(form.get('idempotency_key') ?? '')
-    if (valid) tokenConsumed = true
+    if (valid) unusedTokens.delete(match)
     json(response, 200, valid
       ? { success: true, hostname: '127.0.0.1', action: 'interview_start' }
       : { success: false })

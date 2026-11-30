@@ -9,7 +9,7 @@ import { Button, LoadingState, Notice, PageTitle, Panel } from '../../shared/ui/
 import { useAuth } from '../auth/auth-context'
 
 const adminPath = '/owner-api/v2/developer-tokens'
-const supportedScopes = ['locations:read', 'proposals:read', 'proposals:write', 'reports:write'] as const
+const supportedScopes = ['locations:read', 'proposals:read', 'proposals:write', 'reports:write', 'feedback:read', 'rankings:read', 'audit:read', 'history:read', 'drafts:write'] as const
 type Scope = typeof supportedScopes[number]
 type TokenInput = { label: string; locationIds: string[]; scopes: Scope[] }
 type Token = TokenInput & { id: string; expiresAt: string; revokedAt: string | null }
@@ -32,6 +32,11 @@ function TokenManager({ memberId }: { memberId: string }) {
     'proposals:read': text({ ja: '提案を閲覧', en: 'Read proposals' }),
     'proposals:write': text({ ja: '社内向けの提案を作成', en: 'Create internal proposals' }),
     'reports:write': text({ ja: '店舗ステータスのレポートを作成', en: 'Create location status reports' }),
+    'feedback:read': text({ ja: '共有に同意した回答と集計を閲覧', en: 'Read consented feedback and analytics' }),
+    'rankings:read': text({ ja: '自社データの手動測定を閲覧', en: 'Read manual first-party rankings' }),
+    'audit:read': text({ ja: '診断と改善案を閲覧', en: 'Read audit and improvements' }),
+    'history:read': text({ ja: '履歴を閲覧', en: 'Read internal history' }),
+    'drafts:write': text({ ja: '非公開の下書きを作成', en: 'Create private drafts' }),
   }
   const query = useQuery({
     queryKey: ['developer-tokens', memberId],

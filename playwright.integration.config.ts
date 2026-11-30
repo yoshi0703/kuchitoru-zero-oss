@@ -17,6 +17,7 @@ const nonPrivilegedProcessEnvironment = Object.fromEntries(
 delete nonPrivilegedProcessEnvironment.KUCHITORU_INTEGRATION_SECRET_KEY
 delete nonPrivilegedProcessEnvironment.KUCHITORU_INTEGRATION_TURNSTILE_SECRET
 delete nonPrivilegedProcessEnvironment.KUCHITORU_INTEGRATION_TURNSTILE_TOKEN
+delete nonPrivilegedProcessEnvironment.KUCHITORU_INTEGRATION_DEVELOPER_TURNSTILE_TOKENS
 const turnstileMockEnvironment = {
   ...nonPrivilegedProcessEnvironment,
   KUCHITORU_INTEGRATION_TURNSTILE_SECRET: requiredEnvironment(
@@ -24,6 +25,9 @@ const turnstileMockEnvironment = {
   ),
   KUCHITORU_INTEGRATION_TURNSTILE_TOKEN: requiredEnvironment(
     'KUCHITORU_INTEGRATION_TURNSTILE_TOKEN',
+  ),
+  KUCHITORU_INTEGRATION_DEVELOPER_TURNSTILE_TOKENS: requiredEnvironment(
+    'KUCHITORU_INTEGRATION_DEVELOPER_TURNSTILE_TOKENS',
   ),
 }
 

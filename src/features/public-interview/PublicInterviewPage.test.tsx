@@ -123,12 +123,14 @@ describe('public survey required-only completion contract', () => {
       const user = await reachSurvey()
       const submit = await completeRequiredQuestions(user, rating)
       expect(submit).toBeEnabled()
+      expect(screen.getByRole('checkbox', { name: /開発者API利用者/ })).not.toBeChecked()
       await user.click(submit)
 
       await screen.findByTestId('review-editor')
       await waitFor(() => expect(api.saveInterviewTurn).toHaveBeenCalledOnce())
       const body = api.saveInterviewTurn.mock.calls[0]?.[0].body
       expect(body.surveyRevision).toBe(1)
+      expect(body).not.toHaveProperty('developerConsent')
       if (rating === null) {
         expect(body.answers.q_000000000002).toBeUndefined()
       } else {
@@ -136,6 +138,31 @@ describe('public survey required-only completion contract', () => {
       }
     })
   }
+
+  it('sends the nominated answer and explicit review participation only after opt-in', async () => {
+    const receipt = 'd'.repeat(64)
+    api.saveInterviewTurn.mockResolvedValue({
+      answerSaved: true,
+      turnCount: 0,
+      maxTurns: 8,
+      next: { kind: 'ready_for_review' },
+      withdrawalReceipt: receipt,
+    })
+    const user = await reachSurvey()
+    const submit = await completeRequiredQuestions(user, 5)
+    await user.click(screen.getByRole('checkbox', { name: /開発者API利用者/ }))
+    await user.selectOptions(screen.getByLabelText('共有する自由記入の回答'), 'q_000000000005')
+    const participation = screen.getByRole('checkbox', { name: /一字一句変えずに/ })
+    expect(participation).not.toBeChecked()
+    expect(submit).toBeEnabled()
+    await user.click(participation)
+    await user.click(submit)
+    expect(await screen.findByRole('link', { name: '回答の共有設定' }))
+      .toHaveAttribute('href', `/survey-sharing#${receipt}`)
+    expect(api.saveInterviewTurn.mock.calls[0]?.[0].body.developerConsent).toEqual({
+      version: 1, allow: true, questionId: 'q_000000000005', reviewParticipation: true,
+    })
+  })
 
 
   it('keeps optional details collapsed on the short welcome screen', async () => {
