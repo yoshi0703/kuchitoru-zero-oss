@@ -59,6 +59,8 @@ Register the local process with the Codex CLI. [Codex MCP documentation](https:/
 codex mcp add kuchitoru -- node /absolute/path/to/kuchitoru-zero-oss/packages/agent-client/bin/kuchitoru-mcp.mjs
 ```
 
+The [Codex client rehearsal](../.github/workflows/codex-mcp-client.yml) runs the official Codex 0.171.0 app server against this configuration. It discovers 12 tools and calls `list_locations` with one scoped credential and a loopback API fixture. It starts no model turn.
+
 ### Claude Code
 
 Select the local stdio transport. [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp)
