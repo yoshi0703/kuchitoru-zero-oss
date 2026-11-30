@@ -44,6 +44,7 @@ import type {
   SupabaseRequestContext,
 } from "../_shared/types.ts";
 import { registerDeveloperTokenAdmin } from "../developer-api/admin.ts";
+import { registerFeedbackComplaints } from "./feedback-complaints.ts";
 
 type OwnerRepository = Pick<
   SupabaseRepository,
@@ -458,6 +459,7 @@ export function createOwnerApp(
   configureHttp(app, dependencies.allowedOrigins);
   app.use("/owner-api/*", dependencies.authMiddleware);
   registerDeveloperTokenAdmin(app, dependencies.developerApiTrustedProxyOrigin);
+  registerFeedbackComplaints(app);
 
   app.get("/owner-api/system-capabilities", (c) =>
     success(c, {

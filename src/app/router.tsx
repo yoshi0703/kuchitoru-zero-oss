@@ -22,6 +22,7 @@ import {
   LazyPostWorkspacePage,
   LazyReviewInboxWorkspacePage,
 } from '../features/meo-workspace/MeoWorkspaceLazyPages'
+import { FeedbackComplaintsPage } from '../features/feedback-complaints/FeedbackComplaintsPage'
 import { AnalyzeHubPage, CollectHubPage, MeoHubPage, SettingsHubPage } from '../features/owner/OwnerHubPages'
 import { OwnerLayout } from '../features/owner/OwnerLayout'
 import { LegacyOwnerRouteRedirect } from '../features/owner/LegacyOwnerRouteRedirect'
@@ -38,6 +39,7 @@ import {
   SummaryPage,
 } from '../features/owner/OwnerPages'
 import { SurveySharingPage } from '../features/public-interview/SurveySharing'
+import { surveySharingPaths } from '../features/public-interview/public-interview-api'
 import { PublicInterviewPage } from '../features/public-interview/PublicInterviewPage'
 import { RequireAuth } from './RequireAuth'
 import { InvitationAcceptancePage } from '../features/meo-workspace/InvitationAcceptancePage'
@@ -50,8 +52,10 @@ export const router = createBrowserRouter([
   { path: '/forgot-password', element: <ForgotPasswordPage /> },
   { path: '/auth/callback', element: <AuthCallbackPage /> },
   { path: '/auth/update-password', element: <UpdatePasswordPage /> },
-  { path: '/survey-sharing', element: <SurveySharingPage /> },
-  { path: '/survey-webhook-sharing', element: <SurveySharingPage webhook /> },
+  { path: surveySharingPaths.feedback, element: <SurveySharingPage /> },
+  { path: surveySharingPaths.webhook, element: <SurveySharingPage purpose="webhook" /> },
+  { path: surveySharingPaths.complaint, element: <SurveySharingPage purpose="complaint" /> },
+  { path: surveySharingPaths.review, element: <SurveySharingPage purpose="review" /> },
   { path: '/s/:publicSlug', element: <PublicInterviewPage /> },
   {
     element: <RequireAuth />,
@@ -91,6 +95,7 @@ export const router = createBrowserRouter([
           { path: 'qr', element: <QrPage /> },
           { path: 'survey', element: <SurveySettingsPage /> },
           { path: 'interviews', element: <InterviewsPage /> },
+          { path: 'interviews/complaints', element: <FeedbackComplaintsPage /> },
           { path: 'interviews/:id', element: <InterviewDetailPage /> },
           { path: 'summary', element: <SummaryPage /> },
           { path: 'store', element: <StorePage /> },

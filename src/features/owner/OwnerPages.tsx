@@ -46,6 +46,7 @@ import { Badge, Button, EmptyState, LoadingState, Notice, PageTitle, Panel } fro
 import { TurnstileWidget } from '../../shared/ui/TurnstileWidget'
 import { useAuth } from '../auth/auth-context'
 import { passwordMeetsRequirements } from '../auth/password-policy'
+import { feedbackComplaintsTitle } from '../feedback-complaints/copy'
 import { MEO_FEATURES, meoFeatureDefinition } from '../meo/feature-registry'
 import { meoFeatureCapabilitiesQueryOptions } from '../meo/meo-api'
 import { DashboardActions } from './DashboardActions'
@@ -409,6 +410,11 @@ function InterviewsPageForStore({ storeId }: { storeId: string }) {
   const canExport = Boolean(data?.rows.length) && !query.isError
   return (
     <div className="owner-page"><PageTitle title={text({ ja:'回答履歴', en:'Response history' })} action={<div className="button-group"><Button data-testid="analysis-download" variant="secondary" busy={exporting} disabled={!canExport} onClick={() => void exportJson()}><FileText />{text({ ja:'JSONをダウンロード', en:'Download JSON' })}</Button><Button data-testid="csv-download" busy={exporting} disabled={!canExport} onClick={() => void exportCsv()}><FileDown />{text({ ja:'CSVをダウンロード', en:'Download CSV' })}</Button></div>} />
+      <div>
+        <Link className="button button--secondary" to={ownerStorePath(storeId, '/interviews/complaints')}>
+          {text(feedbackComplaintsTitle)}
+        </Link>
+      </div>
       {exportError ? <Notice tone="error">{exportError}</Notice> : null}
       {query.isLoading ? <LoadingState label={text({ ja:'回答履歴を読み込んでいます', en:'Loading response history' })} /> : query.isError || !data ? <DataLoadError title={text({ ja:'回答履歴を取得できませんでした', en:'Could not load response history' })} description={text({ ja:'通信状況を確認して、もう一度お試しください。回答が0件という意味ではありません。', en:'Check your connection and try again. This does not mean there are no responses.' })} onRetry={() => void query.refetch()} /> : data.rows.length === 0 ? <EmptyState title={text({ ja:'まだ回答はありません', en:'No responses yet' })} action={<Link className="button button--primary" to={ownerStorePath(storeId, '/qr')}>{text({ ja:'回答を集める準備をする', en:'Get ready to collect responses' })}</Link>} /> : <div className="owner-motion-wrapper"><Fade inView inViewOnce><Panel className="table-panel"><InterviewTable rows={data.rows} /></Panel></Fade><Fade inView inViewOnce delay={70}><div className="pagination"><Button variant="secondary" disabled={previous.length === 0} onClick={() => { const copy=[...previous]; setCursor(copy.pop()); setPrevious(copy) }}>{text({ ja:'前へ', en:'Previous' })}</Button><Button variant="secondary" disabled={!data.nextCursor} onClick={() => { setPrevious((value) => [...value,cursor]); setCursor(data.nextCursor ?? undefined) }}>{text({ ja:'次へ', en:'Next' })}</Button></div></Fade></div>}
     </div>

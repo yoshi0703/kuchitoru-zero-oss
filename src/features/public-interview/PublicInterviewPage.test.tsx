@@ -19,7 +19,10 @@ const api = vi.hoisted(() => ({
   recordReviewHandoff: vi.fn(),
 }))
 
-vi.mock('./public-interview-api', () => api)
+vi.mock(import('./public-interview-api'), async (importOriginal) => ({
+  ...await importOriginal(),
+  ...api,
+}))
 vi.mock('../../shared/i18n', () => ({
   useI18n: () => {
     const localeTag = testI18n.locale === 'ja' ? 'ja-JP' : 'en-US'
@@ -178,6 +181,61 @@ describe('public survey required-only completion contract', () => {
       }
     })
   }
+
+  it('keeps the four purpose choices and their withdrawal links separate', async () => {
+    const disclosure = {
+      id: '28d05c9a-3863-4c9a-9c69-4d1864b4e601',
+      storeName: store.name,
+      recipientLabel: '架空の通知先',
+      recipientHost: 'receiver.example.test',
+      purpose: 'survey_submission_notice',
+      version: 1,
+    }
+    const receipts = {
+      withdrawalReceipt: 'a'.repeat(64),
+      reviewWithdrawalReceipt: 'b'.repeat(64),
+      complaintWithdrawalReceipt: 'c'.repeat(64),
+      webhookWithdrawalReceipt: 'd'.repeat(64),
+    }
+    api.startInterviewSession.mockResolvedValue({ ...session, feedbackWebhookDisclosure: disclosure })
+    api.saveInterviewTurn.mockResolvedValue({
+      answerSaved: true, turnCount: 0, maxTurns: 8, next: { kind: 'ready_for_review' },
+      ...receipts,
+    })
+    const user = await reachSurvey()
+    const submit = await completeRequiredQuestions(user, 5)
+    const sharing = within(screen.getByRole('group', { name: '回答の共有（任意）' }))
+    const complaint = within(screen.getByRole('group', { name: '店舗内での改善への利用（任意）' }))
+    const webhook = within(screen.getByRole('group', { name: 'アンケートの受信通知（任意）' }))
+
+    await user.click(sharing.getByRole('checkbox'))
+    await user.selectOptions(sharing.getByRole('combobox'), 'q_000000000005')
+    const review = sharing.getByRole('checkbox', { name: /非公開の口コミ下書き/ })
+    await user.selectOptions(complaint.getByRole('combobox'), 'q_000000000004')
+    expect(review).not.toBeChecked()
+    expect(complaint.getByRole('checkbox')).not.toBeChecked()
+    expect(webhook.getByRole('checkbox')).not.toBeChecked()
+    expect(webhook.getByText(/架空の通知先 \(receiver\.example\.test\)/)).toBeInTheDocument()
+    await user.click(review)
+    await user.click(complaint.getByRole('checkbox'))
+    await user.click(webhook.getByRole('checkbox'))
+    await user.click(submit)
+    await screen.findByTestId('review-editor')
+
+    expect(api.saveInterviewTurn.mock.calls[0]?.[0].body).toMatchObject({
+      developerConsent: { allow: true, version: 1, questionId: 'q_000000000005', reviewParticipation: true },
+      complaintConsent: { allow: true, version: 1, questionId: 'q_000000000004' },
+      webhookConsent: { allow: true, version: 1, disclosureId: disclosure.id },
+    })
+    for (const [name, path, receipt] of [
+      ['回答の共有設定', '/survey-sharing', receipts.withdrawalReceipt],
+      ['口コミ下書きへの参加設定', '/survey-review-participation', receipts.reviewWithdrawalReceipt],
+      ['店舗改善への回答利用を停止する', '/survey-complaint-sharing', receipts.complaintWithdrawalReceipt],
+      ['受信通知の設定', '/survey-webhook-sharing', receipts.webhookWithdrawalReceipt],
+    ] as const) {
+      expect(screen.getByRole('link', { name })).toHaveAttribute('href', `${path}#${receipt}`)
+    }
+  })
 
   it('sends the nominated answer and explicit review participation only after opt-in', async () => {
     const receipt = 'd'.repeat(64)
