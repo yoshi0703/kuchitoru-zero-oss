@@ -13,6 +13,7 @@ tar -xzf "$scratch/registry.tgz" -C "$scratch/tools" registry
 
 curl -fSsL --retry 3 'https://github.com/moby/buildkit/releases/download/v0.26.3/buildkit-v0.26.3.linux-amd64.tar.gz' -o "$scratch/buildkit.tgz"
 tar -xzf "$scratch/buildkit.tgz" -C "$scratch/kit"
+install -d -m1777 "$scratch/rootfs/tmp"
 install -m755 "$scratch/kit/bin/"{buildkitd,buildkit-runc,buildctl} "$scratch/rootfs/usr/local/bin/"
 tar -C "$scratch/rootfs" -cf - . | docker import   --change 'ENTRYPOINT ["/usr/local/bin/buildkitd"]'   --change 'ENV PATH=/usr/local/bin:/usr/bin:/bin' - 127.0.0.1:5000/codex-fixture/buildkit:local
 
@@ -56,7 +57,13 @@ int main(void) {
   if (size < 0 || size >= sizeof(path)) return 1;
   FILE *out = fopen(path, "w");
   if (!out) return 1;
-  fputs("{\"spdxVersion\":\"SPDX-2.3\",\"dataLicense\":\"CC0-1.0\",\"SPDXID\":\"SPDXRef-DOCUMENT\",\"name\":\"synthetic\",\"documentNamespace\":\"https://example.invalid/spdx/fixture\",\"creationInfo\":{\"created\":\"2026-01-01T00:00:00Z\",\"creators\":[\"Tool: fixture\"]},\"packages\":[]}", out);
+  fputs("{\"_type\":\"https://in-toto.io/Statement/v0.1\","
+        "\"predicateType\":\"https://spdx.dev/Document\",\"predicate\":{"
+        "\"spdxVersion\":\"SPDX-2.3\",\"dataLicense\":\"CC0-1.0\","
+        "\"SPDXID\":\"SPDXRef-DOCUMENT\",\"name\":\"synthetic\","
+        "\"documentNamespace\":\"https://example.invalid/spdx/fixture\","
+        "\"creationInfo\":{\"created\":\"2026-01-01T00:00:00Z\",\"creators\":[\"Tool: fixture\"]},"
+        "\"packages\":[]}}", out);
   return fclose(out) != 0;
 }
 C
