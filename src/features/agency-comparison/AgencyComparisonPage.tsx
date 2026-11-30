@@ -6,6 +6,7 @@ import { ownerStorePath } from '../owner/store-scope'
 import { useI18n } from '../../shared/i18n'
 import { Button, EmptyState, LoadingState, Notice, PageTitle, Panel } from '../../shared/ui/ui'
 import { getAgencyComparison } from './agency-comparison-api'
+import { BatchDiagnosisLink } from '../batch-diagnosis/BatchDiagnosisPage'
 import './agency-comparison.css'
 
 export const agencyComparisonPath = '/dashboard/compare'
@@ -71,7 +72,10 @@ export function AgencyComparisonPage() {
           en: 'Compare QR survey counts and ratings opted into Developer API sharing, and improvement suggestions backed by dated evidence.',
         })}
         showTitle
-        action={<Link className="button button--secondary" to="/dashboard">{text({ ja: '店舗一覧に戻る', en: 'Back to stores' })}</Link>}
+        action={<div className="button-group">
+          <BatchDiagnosisLink />
+          <Link className="button button--secondary" to="/dashboard">{text({ ja: '店舗一覧に戻る', en: 'Back to stores' })}</Link>
+        </div>}
       />
       {comparison.isError ? <>
         <Notice tone="error">{denied
