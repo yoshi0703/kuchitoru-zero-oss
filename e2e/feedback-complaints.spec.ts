@@ -57,6 +57,7 @@ for (const locale of ['en', 'ja'] as const) {
     await page.getByRole('link', { name: copy.title }).focus()
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(`${history}/complaints`)
+    await expect(page.locator('.owner-topbar')).toContainText(copy.title)
     await expect(page.getByRole('heading', { name: copy.title })).toBeVisible()
     await expect(page.getByRole('heading', { name: copy.theme })).toBeVisible()
     await expect(page.getByText(original)).toBeVisible()

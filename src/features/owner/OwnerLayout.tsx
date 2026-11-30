@@ -1,3 +1,4 @@
+import { feedbackComplaintsTitle } from '../feedback-complaints/copy'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -210,7 +211,9 @@ export function OwnerLayout() {
   const detailBackTarget = isInterviewDetail
     ? { to: `${storeBasePath}/interviews`, label: c.interviews }
     : { to: currentGroup.to, label: currentGroup.label }
-  const topbarTitle = isInterviewDetail ? c.responseDetail : (currentItem?.label ?? currentGroup.label)
+  const interviewTitle = location.pathname === `${storeBasePath}/interviews/complaints`
+    ? text(feedbackComplaintsTitle) : c.responseDetail
+  const topbarTitle = isInterviewDetail ? interviewTitle : (currentItem?.label ?? currentGroup.label)
 
   return (
     <div className="owner-shell">
