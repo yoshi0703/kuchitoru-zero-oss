@@ -36,6 +36,7 @@ Deno.test("recurring routes require explicit consent and pass only server-side s
     await next();
   });
   const calls: Array<{ name: string; params: JsonObject }> = [];
+  let featureAvailable = true;
   const dependencies = {
     tariff: tariff as typeof tariff | null,
     jobsEnabled: true,
@@ -43,6 +44,7 @@ Deno.test("recurring routes require explicit consent and pass only server-side s
       rpc: async <T>(name: string, params: JsonObject) => {
         calls.push({ name, params });
         if (name.endsWith("_access")) {
+          if (!featureAvailable) throw new Error("FEATURE_PAUSED");
           return {
             canSubmit: true,
             ownerProvider: true,
@@ -118,6 +120,11 @@ Deno.test("recurring routes require explicit consent and pass only server-side s
 
   dependencies.jobsEnabled = false;
   dependencies.tariff = null;
+  featureAvailable = false;
+  assertEquals((await post({ ...terms, authorized: true })).status, 503);
+  const pausedStatus = await app.request(path);
+  assertEquals(pausedStatus.status, 200);
+  assertEquals(calls.at(-1)?.name, "internal_meo_geo_grid_schedule_get");
   assertEquals(
     (await app.request(`${path}/${scheduleId}`, { method: "DELETE" })).status,
     400,

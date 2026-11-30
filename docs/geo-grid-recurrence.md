@@ -6,7 +6,7 @@ The existing worker invocation drains recurring and one-off geo-grid jobs throug
 
 A tick may reserve the latest due occurrence up to one hour after its scheduled time. Missed windows, an overlapping run, and exhausted daily budgets advance to the next occurrence without backfill. An occurrence is unique per store and scheduled instant. Its reservation and queue entries commit with the schedule advance. After a worker restart, an ambiguous paid submission stays in attention-required state. A persisted provider task ID can be polled through the existing read-only path.
 
-The owner can revoke a grant by ID even with the feature paused. After the revoke commits, a waiting dispatch cannot acquire a permit. A dispatch with a permit already issued may reach the provider during its short validity window. Revocation does not cancel a provider task or release that day's reservation.
+Owners can view schedule status and revoke the grant from Settings → Store information when Rank is paused or hidden. A rollout change that makes Rank unavailable invalidates its current grants at the database, even if the rollout is restored between worker ticks. After restoration, an owner must revoke any still-recorded invalid grant before giving fresh approval. Grants from before rollout generation tracking also require fresh approval. After the revoke commits, a waiting dispatch cannot acquire a permit. A dispatch with a permit already issued may reach the provider during its short validity window. Revocation does not cancel a provider task or release that day's reservation.
 
 ## Integration and local tests
 
