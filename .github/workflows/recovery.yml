@@ -1,8 +1,6 @@
 name: Disaster recovery rehearsal
 
 on:
-  push:
-    branches: ['codex/i2-recovery-pg17-5a0dd93-20261201']
   pull_request:
     paths:
       - '.github/workflows/recovery.yml'
@@ -33,25 +31,3 @@ jobs:
             --env RECOVERY_PG_BIN=/usr/lib/postgresql/17/bin \
             --entrypoint /bin/sh postgres:17.12-bookworm \
             scripts/test-disaster-recovery.sh --disposable
-      - name: Verify a missing restored scope CHECK fails the rehearsal
-        if: github.event_name == 'push'
-        shell: bash
-        run: |
-          scratch=$(mktemp -d)
-          trap 'rm -rf -- "$scratch"' EXIT
-          mkdir "$scratch/repo"
-          git archive HEAD deploy/self-hosted/migrate.sh deploy/self-hosted/recovery \
-            scripts/test-disaster-recovery.sh supabase/migrations | tar -x -C "$scratch/repo"
-          sed -i '/^    --dbname="\$1" "\$archive"$/a\  sql "$1" --command "alter table private.developer_api_tokens drop constraint developer_api_tokens_scopes_check"' \
-            "$scratch/repo/scripts/test-disaster-recovery.sh"
-          log="$scratch/rehearsal.log"
-          status=0
-          docker run --rm --network none --read-only --user postgres \
-            --mount "type=bind,source=$scratch/repo,target=/repo,readonly" \
-            --tmpfs /tmp:rw,mode=1777 --workdir /repo \
-            --env RECOVERY_PG_BIN=/usr/lib/postgresql/17/bin \
-            --entrypoint /bin/sh postgres:17.12-bookworm \
-            scripts/test-disaster-recovery.sh --disposable > "$log" 2>&1 || status=$?
-          cat "$log"
-          test "$status" -eq 1
-          grep -F -- '-    CONSTRAINT developer_api_tokens_scopes_check CHECK (' "$log"
