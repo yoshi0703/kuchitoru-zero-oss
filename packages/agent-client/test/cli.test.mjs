@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { chmod, readFile, stat, symlink, writeFile } from 'node:fs/promises'
 import test from 'node:test'
-import { api, cli, evidence, fixture, key, one, page, token } from './fixture.mjs'
+import { api, cli, evidence, fixture, key, locationRecord, one, page, token } from './fixture.mjs'
 
 test('CLI discovers operations, saves a private origin-bound token, paginates, and logs out', async (t) => {
   const cursor = 'a+/= &'
   const { origin, env, requests } = await fixture(t, (_, count) =>
-    count === 1 ? page([{ id: 'demo', name: 'Synthetic café' }], cursor) : page([]), { saved: false })
+    count === 1 ? page([{ ...locationRecord('demo'), name: 'Unverified profile field' }], cursor) : page([]), { saved: false })
 
   const discovery = await cli(env, ['operations'])
   assert.equal(discovery.code, 0)
@@ -27,7 +27,7 @@ test('CLI discovers operations, saves a private origin-bound token, paginates, a
 
   const first = await cli(env, ['locations', '--limit', '4'])
   assert.deepEqual(JSON.parse(first.out), {
-    data: [{ id: 'demo', name: 'Synthetic café' }], nextCursor: cursor,
+    data: [locationRecord('demo')], nextCursor: cursor,
   })
   const second = await cli(env, ['locations', '--cursor', cursor])
   assert.deepEqual(JSON.parse(second.out), { data: [], nextCursor: null })

@@ -1,33 +1,7 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { validate } from '../src/schema.mjs'
-import { api, evidence, fixture, key, one, page, startBin, token } from './fixture.mjs'
-
-async function session(t, env) {
-  const child = startBin('kuchitoru-mcp', [], env)
-  const exited = once(child, 'close')
-  let stderr = ''
-  child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk })
-  t.after(() => { if (child.exitCode === null) child.kill() })
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
-  return {
-    send(message) {
-      child.stdin.write(`${typeof message === 'string' ? message : JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
-    },
-    async receive() {
-      const { value, done } = await lines.next()
-      assert.ok(!done, 'MCP closed stdout before responding')
-      return JSON.parse(value)
-    },
-    async close() {
-      child.stdin.end()
-      assert.deepEqual(await exited, [0, null])
-      assert.equal(stderr, '')
-    },
-  }
-}
+import { api, evidence, fixture, key, locationRecord, mcpSession, one, page, token } from './fixture.mjs'
 
 const initialization = (protocolVersion) => ({
   id: 'init', method: 'initialize', params: {
@@ -37,12 +11,12 @@ const initialization = (protocolVersion) => ({
 
 test('MCP negotiates and gates the handshake, lists schemas, and executes only valid operations', { timeout: 10_000 }, async (t) => {
   const { env, requests } = await fixture(t, (req) => {
-    if (req.url.startsWith(`${api}/locations?`)) return page([{ id: 'demo' }], 'opaque-fixture-cursor')
+    if (req.url.startsWith(`${api}/locations?`)) return page([locationRecord('demo')], 'opaque-fixture-cursor')
     if (req.url.includes('/proposals')) return one({ id: 'proposal-1', status: 'pending', provenance: 'first_party' })
     if (req.url.endsWith('/drafts')) return one({ id: 'draft-1', type: 'post', provenance: 'first_party' })
     return [404, { error: { code: 'ENDPOINT_UNAVAILABLE', message: `Unexpected ${token}` } }]
   })
-  const mcp = await session(t, env)
+  const mcp = mcpSession(t, env)
   mcp.send('{"invalid"')
   assert.equal((await mcp.receive()).error.code, -32700)
   mcp.send({ id: 'early', method: 'tools/list' })
@@ -84,7 +58,7 @@ test('MCP negotiates and gates the handshake, lists schemas, and executes only v
 
   mcp.send({ id: 2, method: 'tools/call', params: { name: 'list_locations', arguments: { limit: 3 } } })
   const list = (await mcp.receive()).result
-  assert.deepEqual(list.structuredContent, { data: [{ id: 'demo' }], nextCursor: 'opaque-fixture-cursor' })
+  assert.deepEqual(list.structuredContent, { data: [locationRecord('demo')], nextCursor: 'opaque-fixture-cursor' })
   assert.deepEqual(JSON.parse(list.content[0].text), list.structuredContent)
   assert.deepEqual(validate(tools.find((tool) => tool.name === 'list_locations').outputSchema, list.structuredContent),
     list.structuredContent)
@@ -129,7 +103,7 @@ test('MCP returns safe tool errors on missing endpoints and supports older text 
   const { env, requests } = await fixture(t, (request) => request.url === `${api}/locations` ? page([]) : [
     404, { error: { code: 'ENDPOINT_UNAVAILABLE', message: `Unexpected ${token}` } },
   ])
-  const mcp = await session(t, env)
+  const mcp = mcpSession(t, env)
   mcp.send(initialization('2024-11-05'))
   assert.equal((await mcp.receive()).result.protocolVersion, '2024-11-05')
   mcp.send({ method: 'notifications/initialized' })

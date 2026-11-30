@@ -1,9 +1,11 @@
+import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { saveCredentials } from '../src/config.mjs'
 
@@ -11,10 +13,39 @@ export const token = 'synthetic-fixture-token-001'
 export const api = '/functions/v1/developer-api/v1'
 export const evidence = [{ id: 'feedback-1', source: 'first_party' }]
 export const key = '11111111-1111-4111-8111-111111111111'
+export const locationRecord = (id) => ({
+  id,
+  status: 'draft',
+  provenance: { firstParty: true, source: 'location_registry', timestamp: '2037-10-21T07:28:00Z', unknown: false },
+})
 
 export function startBin(name, args, env) {
   const bin = fileURLToPath(new URL(`../bin/${name}.mjs`, import.meta.url))
   return spawn(process.execPath, [bin, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] })
+}
+
+export function mcpSession(t, env) {
+  const child = startBin('kuchitoru-mcp', [], env)
+  const exited = once(child, 'close')
+  let stderr = ''
+  child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk })
+  t.after(() => { if (child.exitCode === null) child.kill() })
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  return {
+    send(message) {
+      child.stdin.write(`${typeof message === 'string' ? message : JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
+    },
+    async receive() {
+      const { value, done } = await lines.next()
+      assert.ok(!done, 'MCP closed stdout before responding')
+      return JSON.parse(value)
+    },
+    async close() {
+      child.stdin.end()
+      assert.deepEqual(await exited, [0, null])
+      assert.equal(stderr, '')
+    },
+  }
 }
 
 export async function cli(env, args, input) {

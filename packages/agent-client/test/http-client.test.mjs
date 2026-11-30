@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { loadCredentials, normalizeOrigin } from '../src/config.mjs'
 import { callDeveloperApi } from '../src/http-client.mjs'
-import { api, evidence, fixture, key, one, page, token } from './fixture.mjs'
+import { api, evidence, fixture, key, locationRecord, one, page, token } from './fixture.mjs'
 
 test('the HTTP registry routes every read and write to the Developer API', async (t) => {
   const location = { locationId: 'demo' }
@@ -11,7 +11,7 @@ test('the HTTP registry routes every read and write to the Developer API', async
   const firstParty = { provenance: 'first_party' }
   const cases = [
     ['locations', {}, '/locations', page([])],
-    ['location', location, '/locations/demo', one({ id: 'demo' })],
+    ['location', location, '/locations/demo', one(locationRecord('demo'))],
     ['feedback', location, '/locations/demo/feedback', page([{ id: 'feedback-1', ...firstParty }])],
     ['feedback_analysis', location, '/locations/demo/feedback/analysis', one(firstParty)],
     ['rankings', location, '/locations/demo/rankings', page([{ keyword: 'café', rank: 4, ...firstParty }])],
@@ -35,6 +35,23 @@ test('the HTTP registry routes every read and write to the Developer API', async
     assert.deepEqual(requests[index], {
       method: idempotencyKey ? 'POST' : 'GET', url: api + path, token: `Bearer ${token}`,
       body: idempotencyKey ? fields : undefined, key: idempotencyKey,
+    })
+  }
+})
+
+test('location projection requires status and structured first-party registry provenance', async (t) => {
+  const record = locationRecord('demo')
+  const responses = [
+    one({ ...record, status: undefined }),
+    one({ ...record, provenance: undefined }),
+    one({ ...record, provenance: 'first_party' }),
+    one({ ...record, provenance: { ...record.provenance, firstParty: false } }),
+    one({ ...record, provenance: { ...record.provenance, unknown: true } }),
+  ]
+  const { env } = await fixture(t, (_, count) => responses[count - 1])
+  for (let index = 0; index < responses.length; index++) {
+    await assert.rejects(callDeveloperApi(() => loadCredentials(env), 'location', { locationId: 'demo' }), {
+      code: 'INVALID_RESPONSE',
     })
   }
 })

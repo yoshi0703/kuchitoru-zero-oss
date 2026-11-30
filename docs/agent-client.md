@@ -33,10 +33,11 @@ List operations accept a positive integer `limit` and an opaque `cursor`. Pass t
 Mutation input comes from `--input path.json` or `--input -` for stdin. The following synthetic example records a proposal for operator review.
 
 ```sh
-./packages/agent-client/bin/kuchitoru.mjs create-proposal --input - <<'JSON'
+kuchitoru_idempotency_key=$(node -p 'require("node:crypto").randomUUID()')
+./packages/agent-client/bin/kuchitoru.mjs create-proposal --input - <<JSON
 {
   "locationId": "demo-location",
-  "idempotencyKey": "88d10ab7-08e9-4778-8dec-346ea3a28f43",
+  "idempotencyKey": "$kuchitoru_idempotency_key",
   "title": "Review entrance signage",
   "summary": "Check whether the hours sign is visible from the sidewalk.",
   "evidence": [{"id": "demo-feedback", "source": "first_party"}]
@@ -89,9 +90,11 @@ Single responses use `{data: {...}}`. Lists use `{data: [...], nextCursor: strin
 
 Draft, proposal, and report inputs require a nonempty `evidence` array of `{id, source: "first_party"}` references for the selected location. Use IDs from the operator’s authorized records. Drafts accept `type` values `review`, `review_reply`, or `post`. A `review` additionally requires `visitorParticipating: true` and the participating visitor’s verbatim `visitorText`. The client checks that the returned draft text is identical. The operator’s API must verify evidence ownership, source, and participation. Preserve the visitor’s authorship and choice throughout. For a reply or post, use only the evidence references. Proposals and reports include `title` and `summary`.
 
-The client projects responses to the fields in [the operation registry](../packages/agent-client/src/operations.mjs). It requires `provenance: "first_party"` for feedback, analysis, rankings, audits, improvement items, drafts, proposals, and reports. Location and history results expose only normalized metadata. An unrecognized provenance or invalid response shape stops the operation. The configured API is responsible for providing accurate provenance. Drafts and proposals are internal records for operator review. The registry contains only the tabled operations.
+The client projects responses to the fields in [the operation registry](../packages/agent-client/src/operations.mjs). Location results require `id`, `status`, and a structured `provenance` object with `firstParty: true`, `source: "location_registry"`, a `timestamp`, and `unknown: false`. The other content projections require `provenance: "first_party"` for feedback, analysis, rankings, audits, improvement items, drafts, proposals, and reports. History exposes normalized metadata. An unrecognized provenance or invalid response shape stops the operation. The configured API is responsible for providing accurate provenance. Drafts and proposals are internal records for operator review. The registry contains only the tabled operations.
 
-Stream D’s synthetic tests exercise the routes, pagination, mutation fields, and response projections above. The real API check awaits the Stream C branch and its OpenAPI. The integration must record unavailable operations and compare paths, payloads, and envelopes with the running API. It must also check token scope, evidence ownership, and idempotent replay against synthetic records.
+Stream D’s synthetic tests exercise the frozen routes, pagination, mutation fields, and response projections above. A provisional check against Stream C `ebb4933b0679b5244a9a8ddce13b82c85861eaec` verified location paging, status, structured provenance, and scoped token behavior. That intermediate C commit uses top-level proposal and report routes with fixed status payloads. It returns `422 ENDPOINT_UNAVAILABLE` for feedback, feedback analysis, rankings, audit, improvements, history, and drafts on its own routes. Stream D’s store-scoped paths for those operations return `404` against the intermediate API.
+
+The local Playwright case in `e2e/agent-platform.integration.ts` uses explicitly confirmed synthetic users. It checks store isolation, token revocation, and the CLI and MCP location contracts. Final C and E commits are required to verify consented QR feedback, evidence, draft availability, and signed event metadata in integration CI.
 
 ## Agent Skills
 

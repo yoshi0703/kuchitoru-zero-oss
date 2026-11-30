@@ -17,7 +17,15 @@ const evidence = array(evidenceItem, { minItems: 1, maxItems: 50 })
 const write = { ...location, idempotencyKey }
 const writeRequired = ['locationId', 'idempotencyKey']
 
-const locationRecord = object({ id, name: title, timezone: title }, ['id'])
+const locationProvenance = object({
+  firstParty: { type: 'boolean', enum: [true] },
+  source: string({ enum: ['location_registry'] }),
+  timestamp: string({ format: 'date-time', pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})(?![\\s\\S])' }),
+  unknown: { type: 'boolean', enum: [false] },
+}, ['firstParty', 'source', 'timestamp', 'unknown'])
+const locationRecord = object({
+  id, status: string({ enum: ['draft', 'published', 'paused'] }), provenance: locationProvenance,
+}, ['id', 'status', 'provenance'])
 const feedbackRecord = object({
   id, provenance, text, rating: integer({ minimum: 1, maximum: 5 }), createdAt: stamp,
 }, ['id', 'provenance'])
