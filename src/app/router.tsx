@@ -41,6 +41,7 @@ import { SurveySharingPage } from '../features/public-interview/SurveySharing'
 import { PublicInterviewPage } from '../features/public-interview/PublicInterviewPage'
 import { RequireAuth } from './RequireAuth'
 import { InvitationAcceptancePage } from '../features/meo-workspace/InvitationAcceptancePage'
+import { BatchDiagnosisPage, batchDiagnosisPath } from '../features/batch-diagnosis/BatchDiagnosisPage'
 
 export const router = createBrowserRouter([
   { path: '/', element: <LandingPage /> },
@@ -70,6 +71,7 @@ export const router = createBrowserRouter([
       { path: '/dashboard/store', element: <LegacyOwnerRouteRedirect suffix="/store" /> },
       { path: '/dashboard/connections', element: <LegacyOwnerRouteRedirect suffix="/connections" /> },
       { path: '/dashboard/ai', element: <LegacyOwnerRouteRedirect suffix="/ai" /> },
+      { path: batchDiagnosisPath, element: <BatchDiagnosisPage /> },
       {
         path: '/account',
         element: <OwnerLayout />,
