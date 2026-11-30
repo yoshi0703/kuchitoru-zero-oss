@@ -380,12 +380,22 @@ sql_is "select count(*) from private.outbox_deliveries delivery
     'https://replacement.example.com/receiver')" 0
 printf '%s\n' 'A replacement disclosure could not inherit a previous offer or a leased delivery.'
 
+stage='explicit human proposal approval notification'
+pg --single-transaction --file - <"$script_dir/approval-request.sql" >/dev/null
+serve_attempt approval
+settle 204
+sql_is "select count(*) from public.outbox_example_events receiver join private.outbox_events event
+  on receiver.event_id = event.id and receiver.event_type = event.event_type
+  join private.developer_api_proposal_approval_requests request on request.proposal_id = event.resource_id
+  where event.event_type = 'action.approval_requested' and event.origin = 'developer_proposal_review'" 1
+printf '%s\n' 'n8n accepted one signed human approval request without proposal content.'
+
 stage='recipient and destination changes before dispatch'
 pg --single-transaction --file - <"$script_dir/dispatch-fixture.sql" >/dev/null
 pg --command 'set role service_role; select api.internal_outbox_claim_v2()' >"$temp/claim.json"
 pg --single-transaction --file - <"$script_dir/dispatch-revoke.sql" >/dev/null
 docker exec -i "$n8n" node /tmp/outbox-rehearsal/rehearsal/probe.mjs revoked <"$temp/claim.json"
-sql_is 'select count(*) from public.outbox_example_events' 5
+sql_is 'select count(*) from public.outbox_example_events' 6
 sql_is "select count(*) from private.outbox_attempts where outcome = 'authorization_denied'" 3
 sql_is "select count(*) from private.outbox_deliveries where state = 'cancelled'" 5
 printf '%s\n' 'Wrong-store registration, changed destination, and post-claim recipient revocation sent no webhook.'

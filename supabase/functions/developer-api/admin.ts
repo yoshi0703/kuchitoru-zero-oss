@@ -135,6 +135,35 @@ const proposalDecision = z.object({
   decision: z.enum(["approved", "rejected"]),
 }).strict();
 
+const proposalApprovalRequest = z.strictObject({
+  destinationId: uuid,
+  confirmed: z.literal(true),
+});
+
+async function requestProposalApproval(
+  c: Context<AppEnv>,
+  input?: z.infer<typeof proposalApprovalRequest>,
+) {
+  const { locationId, memberId, sessionId, repository } = humanStore(c);
+  const proposalId = uuid.safeParse(c.req.param("proposalId"));
+  if (!proposalId.success) {
+    throw appError("INVALID_INPUT", "Check the proposal ID.", 422);
+  }
+  const result = await repository.rpc<{ error?: ErrorCode; data?: unknown }>(
+    "internal_developer_api_approval_request_v1",
+    {
+      p_member_id: memberId,
+      p_session_id: sessionId,
+      p_location: locationId,
+      p_proposal_id: proposalId.data,
+      p_destination_id: input?.destinationId ?? null,
+      p_confirmed: input?.confirmed ?? false,
+    },
+  );
+  assertResult(result);
+  return success(c, result.data);
+}
+
 async function reviewProposals(
   c: Context<AppEnv>,
   target: { proposalId: string; decision: "approved" | "rejected" } | null,
@@ -245,9 +274,25 @@ export function registerDeveloperTokenAdmin(
   });
   const proposals = "/owner-api/v2/stores/:locationId/developer-proposals";
   const decision = `${proposals}/:proposalId/decision`;
+  const approvalRequest = `${proposals}/:proposalId/approval-request`;
   app.use(proposals, requireSecureTransport);
   app.use(decision, requireSecureTransport);
+  app.use(approvalRequest, requireSecureTransport);
   app.get(proposals, (c) => reviewProposals(c, null));
+  app.get(approvalRequest, (c) => requestProposalApproval(c));
+  app.post(approvalRequest, async (c) => {
+    const input = proposalApprovalRequest.safeParse(
+      await readJsonObject(c, 1024),
+    );
+    if (!input.success) {
+      throw appError(
+        "INVALID_INPUT",
+        "Confirm the notification destination.",
+        422,
+      );
+    }
+    return await requestProposalApproval(c, input.data);
+  });
   app.post(decision, async (c) => {
     const id = uuid.safeParse(c.req.param("proposalId"));
     const input = proposalDecision.safeParse(await readJsonObject(c, 1024));
