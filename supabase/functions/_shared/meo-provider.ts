@@ -110,6 +110,7 @@ export type InstagramMedia = {
 };
 
 type FetchLike = typeof fetch;
+export const MEO_PROVIDER_TIMEOUT_MS = 15_000;
 
 const GOOGLE_SCOPE = "https://www.googleapis.com/auth/business.manage";
 const GOOGLE_LOCATION_PATTERN =
@@ -170,7 +171,7 @@ async function providerJson(
   url: string,
   init: RequestInit,
   safeCode: string,
-  timeoutMs = 15_000,
+  timeoutMs = MEO_PROVIDER_TIMEOUT_MS,
 ): Promise<Record<string, unknown>> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);

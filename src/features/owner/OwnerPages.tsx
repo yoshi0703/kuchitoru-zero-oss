@@ -46,6 +46,7 @@ import { Badge, Button, EmptyState, LoadingState, Notice, PageTitle, Panel } fro
 import { TurnstileWidget } from '../../shared/ui/TurnstileWidget'
 import { useAuth } from '../auth/auth-context'
 import { passwordMeetsRequirements } from '../auth/password-policy'
+import { GridSchedulePanel } from '../meo/GridSchedulePanel'
 import { MEO_FEATURES, meoFeatureDefinition } from '../meo/feature-registry'
 import { meoFeatureCapabilitiesQueryOptions } from '../meo/meo-api'
 import { DashboardActions } from './DashboardActions'
@@ -60,6 +61,7 @@ import {
   getInterviewHistory,
   getMonthlySummary,
   getOwnerStore,
+  getOwnerStores,
   getSurveyRevisions,
   revalidateAiConnection,
   selectAiModel,
@@ -471,6 +473,14 @@ function StorePageForStore({ storeId }: { storeId: string }) {
   return <StoreEditor key={storeId} storeId={storeId} store={query.data} />
 }
 
+function StoreGridSchedule({ storeId }: { storeId: string }) {
+  const { data: stores } = useQuery({ queryKey: ['owner-stores'], queryFn: getOwnerStores })
+  const store = stores?.find((record) => record.id === storeId)
+  if (!store || store.is_owned === false || (store.access_role && store.access_role !== 'owner')) return null
+
+  return <GridSchedulePanel mode="manage" storeId={storeId} />
+}
+
 function StoreEditor({ storeId, store }: { storeId: string; store: StoreRecord }) {
   const { locale, text } = useI18n()
   const storeSchema = createStoreSchema(locale)
@@ -500,6 +510,7 @@ function StoreEditor({ storeId, store }: { storeId: string; store: StoreRecord }
     <Fade asChild inView inViewOnce><section className="panel"><form className="form-stack" onSubmit={form.handleSubmit(async (values) => { await persistStore(values).catch(() => undefined) })}>
       {message ? <Notice tone={messageTone}>{message}</Notice> : null}<label>{text({ ja:'店舗名', en:'Store name' })}<input {...form.register('name')} /></label><label>{text({ ja:'業種', en:'Industry' })}<input {...form.register('industry')} /></label><label>{text({ ja:'住所', en:'Address' })}<input {...form.register('address')} /></label><label>{text({ ja:'店舗説明', en:'Store description' })}<textarea rows={4} {...form.register('description')} /></label><label>{text({ ja:'Webサイト', en:'Website' })}<input type="url" {...form.register('websiteUrl')} /></label><label>{text({ ja:'ウェルカムメッセージ', en:'Welcome message' })}<textarea rows={3} {...form.register('welcomeMessage')} /></label><label>{text({ ja:'終了メッセージ', en:'Closing message' })}<textarea rows={3} {...form.register('closingMessage')} /></label><label>{text({ ja:'Google口コミ投稿URL', en:'Google review URL' })}<input type="url" placeholder="https://g.page/r/.../review" {...form.register('googleReviewUrl')} /></label>{form.formState.errors.googleReviewUrl ? <span className="field-error">{form.formState.errors.googleReviewUrl.message}</span> : null}<p className="field-help">{text({ ja:'公開に必要です。Googleの口コミ投稿画面を開くURLを登録します。', en:'Required for publication. Enter the URL that opens the Google review form.' })}</p><label>{text({ ja:'GoogleマップのPlace ID', en:'Google Maps Place ID' })}<input placeholder="ChIJ..." autoCapitalize="none" autoCorrect="off" {...form.register('googlePlaceId')} /></label>{form.formState.errors.googlePlaceId ? <span className="field-error">{form.formState.errors.googlePlaceId.message}</span> : null}<p className="field-help">{text({ ja:'口コミ文の確認後にGoogleマップを開くために使います。', en:'Used to open Google Maps after the review text is confirmed.' })}</p><a className="button button--secondary" href="https://developers.google.com/maps/documentation/javascript/examples/places-placeid-finder" target="_blank" rel="noopener noreferrer"><ExternalLink/>{text({ ja:'Place IDを検索する', en:'Find a Place ID' })}</a><Button type="submit" busy={form.formState.isSubmitting}>{text({ ja:'保存する', en:'Save' })}</Button>
     </form></section></Fade>
+    <StoreGridSchedule storeId={storeId} />
   </div>
 }
 

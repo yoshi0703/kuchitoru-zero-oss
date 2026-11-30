@@ -4,12 +4,15 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { ApiError } from '../../shared/api/http'
 import type * as LocalEvidenceApi from './local-evidence-api'
 import { GeoGridPanel } from './GeoGridPanel'
-import { enqueueGrid, geoGridCsv, getGrid, getGridBudget, listGrids, previewGrid, saveGridBudget, type GridPreview, type GridRunDetail } from './local-evidence-api'
+import { disableGridSchedule, enableGridSchedule, getGridSchedule, enqueueGrid, geoGridCsv, getGrid, getGridBudget, listGrids, previewGrid, saveGridBudget, type GridPreview, type GridRunDetail, type GridSchedule } from './local-evidence-api'
 
-vi.mock('../../shared/i18n', () => ({ useI18n: () => ({ locale: 'en' }) }))
+vi.mock('../../shared/i18n', () => ({ useI18n: () => ({ locale: 'en', text: ({ en }: { en: string }) => en }) }))
 vi.mock('./local-evidence-api', async (importOriginal) => ({
   ...await importOriginal<typeof LocalEvidenceApi>(),
   enqueueGrid: vi.fn(),
+  getGridSchedule: vi.fn(),
+  enableGridSchedule: vi.fn(),
+  disableGridSchedule: vi.fn(),
   getGrid: vi.fn(),
   getGridBudget: vi.fn(),
   saveGridBudget: vi.fn(),
@@ -41,6 +44,7 @@ const detail: GridRunDetail = {
 beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(listGrids).mockResolvedValue([])
+  vi.mocked(getGridSchedule).mockResolvedValue(null)
   vi.mocked(getGridBudget).mockResolvedValue({ dailyUsdMicros: 10000, reservedUsdMicros: 0, reservedPoints: 0, dailyPointLimit: 49, canSet: true })
 })
 
@@ -100,5 +104,49 @@ test('shows the store cap, saves a distinct budget, and keeps an over-budget quo
   requestPreview()
   expect(await screen.findByText('This run would exceed the store’s daily budget.')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Accept estimate and queue run' })).toBeDisabled()
+  expect(enqueueGrid).not.toHaveBeenCalled()
+})
+
+test('recurrence starts off, requires consent on the exact terms, and can be disabled', async () => {
+  vi.mocked(previewGrid).mockResolvedValue(preview)
+  const future = new Date(Date.now() + 8 * 24 * 60 * 60 * 1000)
+  const expiry = new Date(future.getTime() - future.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+  const recorded: GridSchedule = {
+    id: 'synthetic-schedule', status: 'enabled', frequency: 'daily', expiresAt: future.toISOString(),
+    nextOccurrenceAt: future.toISOString(), maxRuns: 3, reservedRuns: 0, lastResult: null, stopReason: null,
+    keyword: spec.keyword, pointsPerRun: 9, taskUsdMicros: tariff.usdMicros, tariffReference: tariff.reference,
+  }
+  vi.mocked(enableGridSchedule).mockImplementation(async () => {
+    vi.mocked(getGridSchedule).mockResolvedValue(recorded)
+    return recorded
+  })
+  vi.mocked(disableGridSchedule).mockImplementation(async () => {
+    const stopped = { ...recorded, status: 'stopped', stopReason: 'GRID_SCHEDULE_REVOKED', nextOccurrenceAt: null } as const
+    vi.mocked(getGridSchedule).mockResolvedValue(stopped)
+    return stopped
+  })
+
+  openGrid()
+  expect(await screen.findByText('Off')).toBeVisible()
+  expect(enableGridSchedule).not.toHaveBeenCalled()
+  requestPreview()
+  const enable = await screen.findByRole('button', { name: 'Approve and enable recurrence' })
+  expect(enable).toBeDisabled()
+  fireEvent.change(screen.getByLabelText('Frequency'), { target: { value: 'daily' } })
+  fireEvent.change(screen.getByLabelText('Expiry (your local time)'), { target: { value: expiry } })
+  fireEvent.change(screen.getByLabelText('Maximum runs'), { target: { value: '2' } })
+  const consent = screen.getByRole('checkbox', { name: /I authorize recurring paid measurements/ })
+  fireEvent.click(consent)
+  fireEvent.change(screen.getByLabelText('Maximum runs'), { target: { value: '3' } })
+  expect(enable).toBeDisabled()
+  fireEvent.click(consent)
+  fireEvent.click(enable)
+  await waitFor(() => expect(enableGridSchedule).toHaveBeenCalledWith('synthetic-store', spec, 'synthetic-quote', {
+    frequency: 'daily', expiresAt: new Date(expiry).toISOString(), maxRuns: 3, authorized: true,
+  }, expect.any(String)))
+  const stop = await screen.findByRole('button', { name: 'Disable recurrence' })
+  fireEvent.click(stop)
+  await waitFor(() => expect(disableGridSchedule).toHaveBeenCalledWith('synthetic-store', recorded.id, expect.any(String)))
+  expect(await screen.findByText(/Stopped ·/)).toBeVisible()
   expect(enqueueGrid).not.toHaveBeenCalled()
 })

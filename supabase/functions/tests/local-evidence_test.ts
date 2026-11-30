@@ -619,18 +619,24 @@ Deno.test("the scheduler claims both grid and legacy rank jobs without the GBP s
   assertEquals(response.status, 200);
   assertEquals(polledIds.sort(), [rankTaskId, taskId].sort());
   assertEquals(
-    calls.slice(0, 2).map(({ name, params }) => [name, params.p_limit]),
+    calls.filter(({ name }) => name.includes("_claim")).map((
+      { name, params },
+    ) => [name, params.p_limit]),
     [
-      ["internal_meo_geo_grid_claim", 2],
-      ["internal_meo_claim_due_rank_jobs", 5],
+      ["internal_meo_geo_grid_claim", 1],
+      ["internal_meo_claim_due_rank_jobs", 2],
     ],
   );
-  assertEquals(calls.slice(2).map(({ name }) => name).sort(), [
-    "internal_meo_complete_rank_job",
-    "internal_meo_geo_grid_complete",
-    "internal_meo_geo_grid_prepare",
-    "internal_meo_worker_prepare_job",
-  ]);
+  assertEquals(
+    calls.filter(({ name }) => !name.includes("_claim")).map(({ name }) => name)
+      .sort(),
+    [
+      "internal_meo_complete_rank_job",
+      "internal_meo_geo_grid_complete",
+      "internal_meo_geo_grid_prepare",
+      "internal_meo_worker_prepare_job",
+    ],
+  );
   const body = await response.json();
   assertEquals(body.scheduled, { gbp_insights_sync: 0 });
   assertEquals(body.completed, 2);
@@ -713,4 +719,49 @@ Deno.test("method-preserving redirects stop a grid paid submission as ambiguous"
       ],
     );
   }
+});
+
+Deno.test("a grid claim that runs out of time after prepare does not dispatch or release", async () => {
+  const credentialCipher = await VersionedCredentialCipher.fromBase64Keys(
+    new Map([[1, btoa(String.fromCharCode(...new Uint8Array(32).fill(8)))]]),
+    1,
+  );
+  const encrypted = await encryptExternalCredential(
+    credentialCipher,
+    storeId,
+    "dataforseo",
+    { login: "synthetic", password: "synthetic" },
+  );
+  const calls: string[] = [];
+  const worker = createGeoGridWorker({
+    credentialCipher,
+    tariff: gridTariff(env),
+    repository: {
+      rpc: async <T>(name: string): Promise<T> => {
+        calls.push(name);
+        return { connection: { provider: "dataforseo", ...encrypted } } as T;
+      },
+    },
+    client: () => ({
+      mapsTask: () => Promise.reject(new Error("unexpected poll")),
+      submitMapsTask: () => Promise.reject(new Error("unexpected submit")),
+    }),
+  });
+  await assertRejects(() =>
+    worker.process({
+      job_id: actorId,
+      store_id: storeId,
+      claim_token: actorId,
+      stage: "submit",
+      attempt_count: 1,
+      max_attempts: 12,
+      provider_task_id: null,
+      payload: {
+        keyword: "synthetic",
+        latitude: 10,
+        longitude: -20,
+        target_place_id: "synthetic-place",
+      },
+    }, () => false), "WORKER_DEADLINE");
+  assertEquals(calls, ["internal_meo_geo_grid_prepare"]);
 });

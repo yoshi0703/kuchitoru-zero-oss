@@ -30,6 +30,29 @@ export type GridPreview = {
   blockedReason: string | null
 }
 
+export type GridScheduleInput = {
+  frequency: 'daily' | 'weekly'
+  expiresAt: string
+  maxRuns: number
+  authorized: true
+}
+
+export type GridSchedule = {
+  id: string
+  frequency: GridScheduleInput['frequency']
+  expiresAt: string
+  nextOccurrenceAt: string | null
+  status: 'enabled' | 'stopped' | 'expired' | 'limit_reached' | 'no_more_occurrences'
+  stopReason: string | null
+  lastResult: string | null
+  reservedRuns: number
+  maxRuns: number
+  keyword: string
+  pointsPerRun: number
+  taskUsdMicros: number
+  tariffReference: string
+}
+
 export type GridRun = {
   id: string
   spec: GridSpec & { source: string; depth: number }
@@ -126,6 +149,19 @@ export const getGridBudget = (storeId: string, signal: AbortSignal) =>
 
 export const saveGridBudget = (storeId: string, dailyUsd: string) =>
   apiRequest<GridBudget>(`${meo(storeId)}/rank/grids/budget`, { method: 'PUT', body: { dailyUsd }, ownerAuth: true })
+
+export const getGridSchedule = (storeId: string, signal: AbortSignal) =>
+  apiRequest<GridSchedule | null>(`${meo(storeId)}/rank/grids/schedule`, { ownerAuth: true, signal })
+
+export const enableGridSchedule = (storeId: string, spec: GridSpec, quoteId: string, input: GridScheduleInput, idempotencyKey: string) =>
+  apiRequest<GridSchedule>(`${meo(storeId)}/rank/grids/schedule`, {
+    method: 'POST', body: { ...spec, quoteId, ...input }, idempotencyKey, ownerAuth: true,
+  })
+
+export const disableGridSchedule = (storeId: string, scheduleId: string, idempotencyKey: string) =>
+  apiRequest<GridSchedule>(`${meo(storeId)}/rank/grids/schedule/${encodeURIComponent(scheduleId)}`, {
+    method: 'DELETE', idempotencyKey, ownerAuth: true,
+  })
 
 export const getLocalAudit = (storeId: string, signal: AbortSignal) =>
   apiRequest<LocalAudit>(`${meo(storeId)}/local-audit`, { ownerAuth: true, signal })

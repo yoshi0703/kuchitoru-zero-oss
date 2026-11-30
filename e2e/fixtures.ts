@@ -58,6 +58,10 @@ export const test = base.extend<GuardFixtures & GuardOptions>({
             status: 200,
           })
         })
+        await page.route('**/functions/v1/meo-api/v1/stores/*/rank/grids/schedule', async (route) => {
+          if (route.request().method() !== 'GET') return route.fallback()
+          await route.fulfill({ json: { success: true, data: null } })
+        })
         await page.route('**/functions/v1/owner-api/v2/stores/*/feature-capabilities', async (route) => {
           await route.fulfill({
             contentType: 'application/json',
