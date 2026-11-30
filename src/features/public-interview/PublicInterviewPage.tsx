@@ -22,6 +22,7 @@ import {
   saveInterviewTurn,
   saveReviewEdit,
   startInterviewSession,
+  type ConsentChoice,
   type InterviewSession,
 } from './public-interview-api'
 import { initialInterviewState, interviewReducer } from './interview-reducer'
@@ -29,6 +30,7 @@ import { useInterviewViewport } from './useInterviewViewport'
 import { CustomQuestionField, type SurveyAnswerValue } from './CustomQuestionField'
 import { getPublicInterviewCopy } from './copy'
 import { GoogleReviewHandoffDialog } from './GoogleReviewHandoffDialog'
+import { SurveySharingChoice, SurveySharingReceipt } from './SurveySharing'
 import { surveySourceContainsJapanese } from './survey-source-language'
 
 declare global {
@@ -102,6 +104,8 @@ export function PublicInterviewPage() {
   const reviewKeyRef = useRef(createIdempotencyKey())
   const rewriteKeyRef = useRef(createIdempotencyKey())
   const saveReviewKeyRef = useRef(createIdempotencyKey())
+  const [consent, setConsent] = useState<ConsentChoice | null>(null)
+  const [sharingReceipt, setSharingReceipt] = useState('')
   const copyHandoffKeyRef = useRef(createIdempotencyKey())
   const googleHandoffKeyRef = useRef(createIdempotencyKey())
   const reviewEditorRef = useRef<HTMLTextAreaElement>(null)
@@ -133,6 +137,8 @@ export function PublicInterviewPage() {
     let cancelled = false
     void getPublicStore(publicSlug).then((store) => {
       if (cancelled) return
+      setConsent(null)
+      setSharingReceipt('')
       const stored = loadInterviewSession(publicSlug)
       if (stored) {
         setAnswers({})
@@ -149,6 +155,8 @@ export function PublicInterviewPage() {
     try {
       const session = await startInterviewSession({publicSlug,turnstileToken,locale,idempotencyKey:startKeyRef.current})
       setAnswers({})
+      setConsent(null)
+      setSharingReceipt('')
       setCurrentQuestionIndex(0)
       saveInterviewSession({publicSlug,sessionId:session.sessionId,sessionToken:session.sessionToken,expiresAt:session.expiresAt,surveyConfig:session.surveyConfig,surveyRevision:session.surveyRevision,locale:session.locale})
       dispatch({type:'SESSION_STARTED',session})
@@ -184,8 +192,10 @@ export function PublicInterviewPage() {
         kind: 'survey' as const,
         surveyRevision: state.session.surveyRevision,
         answers: serializedAnswers,
+        ...(consent !== null && { developerConsent: consent }),
       }
       const result=await saveInterviewTurn({sessionId:state.session.sessionId,sessionToken:state.session.sessionToken,body,idempotencyKey:profileKeyRef.current})
+      if (result.withdrawalReceipt) setSharingReceipt(result.withdrawalReceipt)
       if (result.next.kind!=='ready_for_review') throw new Error(c.surveyCompleteError)
       profileKeyRef.current=createIdempotencyKey()
       dispatch({type:'REVIEW_GENERATING'})
@@ -245,14 +255,23 @@ export function PublicInterviewPage() {
     const complete = isSurveyAnswerComplete(question, value)
     const isLast = currentQuestionIndex === config.questions.length - 1
     const canContinue = !question.required || complete
+    const writtenAnswers = config.questions.flatMap((item) => {
+      const response = answers[item.id]
+      return (item.type === 'short_text' || item.type === 'long_text') && typeof response === 'string' && response.trim()
+        ? [{ id: item.id, label: item.label, value: response.trim() }]
+        : []
+    })
     const advance = () => {
       if (!canContinue) return
       if (isLast) void surveySubmit()
       else setCurrentQuestionIndex((index) => index + 1)
     }
-    return <InterviewShell name={state.store.name} progress={`${currentQuestionIndex + 1} / ${config.questions.length}`}><form className="profile-step survey-step" onSubmit={(event)=>{event.preventDefault();advance()}}><div className="survey-step__progress" aria-hidden="true"><span style={{width:`${((currentQuestionIndex + 1) / config.questions.length) * 100}%`}} /></div>{currentQuestionIndex===0?<div className="survey-step__introduction"><h1>{config.title}</h1><p>{config.description}</p></div>:<h1 className="sr-only">{config.title}</h1>}<p className="survey-step__eyebrow">{c.question} {currentQuestionIndex + 1}</p>{sessionLocale === 'en' && surveySourceContainsJapanese(config) ? <Notice tone="info">{c.sourceJapanese}</Notice> : null}<div className="profile-step__question"><CustomQuestionField locale={sessionLocale} question={question} {...(value===undefined?{}:{value})} idPrefix="public-survey" onChange={(nextValue)=>{profileKeyRef.current=createIdempotencyKey();setAnswers((current)=>nextValue===undefined?Object.fromEntries(Object.entries(current).filter(([id])=>id!==question.id)):{...current,[question.id]:nextValue})}} /></div>{state.error?<Notice tone="error">{state.error}</Notice>:null}<div className="survey-step__actions">{currentQuestionIndex > 0?<Button type="button" variant="quiet" className="survey-step__back" onClick={()=>setCurrentQuestionIndex((index)=>Math.max(index - 1,0))}><ChevronLeft aria-hidden="true" />{c.back}</Button>:<span /> }<Button type="submit" data-testid={isLast?'profile-submit':complete||question.required?'question-next':'question-skip'} disabled={!canContinue} busy={isLast&&state.busy}>{isLast?c.submit:complete||question.required?c.next:c.skip}</Button></div></form></InterviewShell>
+    return <InterviewShell name={state.store.name} progress={`${currentQuestionIndex + 1} / ${config.questions.length}`}><form className="profile-step survey-step" onSubmit={(event)=>{event.preventDefault();advance()}}><div className="survey-step__progress" aria-hidden="true"><span style={{width:`${((currentQuestionIndex + 1) / config.questions.length) * 100}%`}} /></div>{currentQuestionIndex===0?<div className="survey-step__introduction"><h1>{config.title}</h1><p>{config.description}</p></div>:<h1 className="sr-only">{config.title}</h1>}<p className="survey-step__eyebrow">{c.question} {currentQuestionIndex + 1}</p>{sessionLocale === 'en' && surveySourceContainsJapanese(config) ? <Notice tone="info">{c.sourceJapanese}</Notice> : null}<div className="profile-step__question"><CustomQuestionField locale={sessionLocale} question={question} {...(value===undefined?{}:{value})} idPrefix="public-survey" onChange={(nextValue)=>{profileKeyRef.current=createIdempotencyKey();setConsent((current)=>current?.questionId===question.id?{version:1,allow:true}:current);setAnswers((current)=>nextValue===undefined?Object.fromEntries(Object.entries(current).filter(([id])=>id!==question.id)):{...current,[question.id]:nextValue})}} /></div>{isLast && <SurveySharingChoice choice={consent} answers={writtenAnswers} disabled={state.busy} onChange={(choice) => {
+      profileKeyRef.current = createIdempotencyKey()
+      setConsent(choice)
+    }} />}{state.error?<Notice tone="error">{state.error}</Notice>:null}<div className="survey-step__actions">{currentQuestionIndex > 0?<Button type="button" variant="quiet" className="survey-step__back" onClick={()=>setCurrentQuestionIndex((index)=>Math.max(index - 1,0))}><ChevronLeft aria-hidden="true" />{c.back}</Button>:<span /> }<Button type="submit" data-testid={isLast?'profile-submit':complete||question.required?'question-next':'question-skip'} disabled={!canContinue} busy={isLast&&state.busy}>{isLast?c.submit:complete||question.required?c.next:c.skip}</Button></div></form></InterviewShell>
   }
-  if(state.phase==='review-generating') return <InterviewShell name={state.store.name} progress={c.reviewPreparing}><div className="interview-centered">{state.status==='loading'?<LoadingState label={c.generating} />:<><Notice tone="error">{state.error}</Notice><p>{c.answersSaved}</p><Button onClick={()=>void createReview(state.session)}>{c.retry}</Button></>}</div></InterviewShell>
+  if(state.phase==='review-generating') return <InterviewShell name={state.store.name} progress={c.reviewPreparing}><div className="interview-centered">{state.status==='loading'?<LoadingState label={c.generating} />:<><Notice tone="error">{state.error}</Notice><p>{c.answersSaved}</p>{sharingReceipt && <SurveySharingReceipt receipt={sharingReceipt} />}<Button onClick={()=>void createReview(state.session)}>{c.retry}</Button></>}</div></InterviewShell>
   if(state.phase==='review-editing') {
     const save=async()=>{dispatch({type:'REVIEW_STATUS',status:'saving'});try{const result=await saveReviewEdit({sessionId:state.session.sessionId,sessionToken:state.session.sessionToken,review:state.review,idempotencyKey:saveReviewKeyRef.current});saveReviewKeyRef.current=createIdempotencyKey();copyHandoffKeyRef.current=createIdempotencyKey();googleHandoffKeyRef.current=createIdempotencyKey();dispatch({type:'REVIEW_READY',review:result.review,remainingRewrites:result.remainingRewrites});dispatch({type:'REVIEW_STATUS',status:'idle',message:c.saved})}catch{dispatch({type:'REVIEW_STATUS',status:'idle',error:c.saveError})}}
     const rewrite=async()=>{dispatch({type:'REVIEW_STATUS',status:'rewriting'});const attemptKey=rewriteKeyRef.current;rewriteKeyRef.current=createIdempotencyKey();try{const result=await rewriteReview({sessionId:state.session.sessionId,sessionToken:state.session.sessionToken,idempotencyKey:attemptKey,locale:state.session.locale});saveReviewKeyRef.current=createIdempotencyKey();copyHandoffKeyRef.current=createIdempotencyKey();googleHandoffKeyRef.current=createIdempotencyKey();dispatch({type:'REVIEW_READY',review:result.review,remainingRewrites:result.remainingRewrites})}catch{dispatch({type:'REVIEW_STATUS',status:'idle',error:c.generationError})}}
@@ -260,10 +279,10 @@ export function PublicInterviewPage() {
     const copy=async(source:'editor'|'dialog')=>{dispatch({type:'REVIEW_STATUS',status:'copying'});try{const copied=await copyText(state.review);if(!copied)throw new Error(source === 'editor' ? c.copyEditorFallback : c.copyDialogFallback);await recordReviewHandoff({sessionId:state.session.sessionId,sessionToken:state.session.sessionToken,eventType:'review_text_copied',editedReview:state.review,idempotencyKey:copyHandoffKeyRef.current});copyHandoffKeyRef.current=createIdempotencyKey();dispatch({type:'REVIEW_STATUS',status:'idle',message:c.copied})}catch{selectReviewText();dispatch({type:'REVIEW_STATUS',status:'idle',error:source === 'editor' ? c.copyEditorFallback : c.copyDialogFallback})}}
     // Only the confirmation dialog's primary button reaches this: the blank tab must open inside that synchronous click.
     const google=async()=>{if(handoffInFlightRef.current)return;handoffInFlightRef.current=true;const popup=window.open('about:blank','_blank');if(popup)popup.opener=null;dispatch({type:'REVIEW_STATUS',status:'handoff'});try{const result=await recordReviewHandoff({sessionId:state.session.sessionId,sessionToken:state.session.sessionToken,eventType:'google_review_opened',editedReview:state.review,idempotencyKey:googleHandoffKeyRef.current});if(!result.googleReviewUrl)throw new Error(c.googleUrlError);clearInterviewSession(publicSlug);if(popup)popup.location.replace(result.googleReviewUrl);else window.location.assign(result.googleReviewUrl);setHandoffDialogOpen(false);dispatch({type:'COMPLETED'})}catch{popup?.close();setHandoffDialogOpen(false);dispatch({type:'REVIEW_STATUS',status:'idle',error:c.googleOpenError})}finally{handoffInFlightRef.current=false}}
-    return <InterviewShell name={state.store.name} progress={c.reviewCheck}><section className="review-editor"><p className="survey-step__eyebrow">{c.answered}</p><h1>{c.reviewCheck}</h1><p>{c.editBody}</p><label htmlFor="review-editor">{c.reviewText}</label><textarea ref={reviewEditorRef} id="review-editor" data-testid="review-editor" maxLength={800} value={state.review} onChange={(event)=>{saveReviewKeyRef.current=createIdempotencyKey();copyHandoffKeyRef.current=createIdempotencyKey();googleHandoffKeyRef.current=createIdempotencyKey();dispatch({type:'REVIEW_CHANGED',review:event.target.value})}}/><p className="character-count">{state.review.length} / 800 {c.characters}</p>{state.message?<Notice tone="success">{state.message}</Notice>:null}{state.error?<Notice tone="error">{state.error}</Notice>:null}<Button ref={handoffTriggerRef} data-testid="google-handoff" busy={state.status==='handoff'} disabled={state.status!=='idle'&&state.status!=='handoff'} onClick={()=>setHandoffDialogOpen(true)}><MapPinned/>{c.openGoogle}</Button><Button data-testid="review-copy" variant="secondary" busy={state.status==='copying'} disabled={state.status!=='idle'&&state.status!=='copying'} onClick={()=>void copy('editor')}><Clipboard/>{c.copyText}</Button><div className="review-editor__tools"><Button variant="quiet" disabled={state.remainingRewrites===0||state.status!=='idle'} onClick={()=>void rewrite()}><RefreshCw/>{state.error?c.retry:c.regenerate} <small>{c.remaining(state.remainingRewrites)}</small></Button><Button data-testid="review-save" variant="quiet" busy={state.status==='saving'} disabled={state.status!=='idle'&&state.status!=='saving'} onClick={()=>void save()}>{c.saveEdit}</Button></div>{state.store.googleMapsUrl?<a className="button button--secondary" data-testid="google-maps-handoff" href={state.store.googleMapsUrl} target="_blank" rel="noopener noreferrer"><MapPinned/>{c.viewStore}</a>:null}<Button variant="quiet" disabled={state.status!=='idle'} onClick={()=>{clearInterviewSession(publicSlug);dispatch({type:'COMPLETED'})}}>{c.finishWithoutPosting}</Button><GoogleReviewHandoffDialog locale={sessionLocale} open={handoffDialogOpen} triggerRef={handoffTriggerRef} status={state.status==='copying'||state.status==='handoff'?state.status:'idle'} message={state.message} error={state.error} onOpenChange={setHandoffDialogOpen} onCopy={()=>void copy('dialog')} onConfirm={()=>void google()} /></section></InterviewShell>
+    return <InterviewShell name={state.store.name} progress={c.reviewCheck}><section className="review-editor"><p className="survey-step__eyebrow">{c.answered}</p><h1>{c.reviewCheck}</h1><p>{c.editBody}</p>{sharingReceipt && <SurveySharingReceipt receipt={sharingReceipt} />}<label htmlFor="review-editor">{c.reviewText}</label><textarea ref={reviewEditorRef} id="review-editor" data-testid="review-editor" maxLength={800} value={state.review} onChange={(event)=>{saveReviewKeyRef.current=createIdempotencyKey();copyHandoffKeyRef.current=createIdempotencyKey();googleHandoffKeyRef.current=createIdempotencyKey();dispatch({type:'REVIEW_CHANGED',review:event.target.value})}}/><p className="character-count">{state.review.length} / 800 {c.characters}</p>{state.message?<Notice tone="success">{state.message}</Notice>:null}{state.error?<Notice tone="error">{state.error}</Notice>:null}<Button ref={handoffTriggerRef} data-testid="google-handoff" busy={state.status==='handoff'} disabled={state.status!=='idle'&&state.status!=='handoff'} onClick={()=>setHandoffDialogOpen(true)}><MapPinned/>{c.openGoogle}</Button><Button data-testid="review-copy" variant="secondary" busy={state.status==='copying'} disabled={state.status!=='idle'&&state.status!=='copying'} onClick={()=>void copy('editor')}><Clipboard/>{c.copyText}</Button><div className="review-editor__tools"><Button variant="quiet" disabled={state.remainingRewrites===0||state.status!=='idle'} onClick={()=>void rewrite()}><RefreshCw/>{state.error?c.retry:c.regenerate} <small>{c.remaining(state.remainingRewrites)}</small></Button><Button data-testid="review-save" variant="quiet" busy={state.status==='saving'} disabled={state.status!=='idle'&&state.status!=='saving'} onClick={()=>void save()}>{c.saveEdit}</Button></div>{state.store.googleMapsUrl?<a className="button button--secondary" data-testid="google-maps-handoff" href={state.store.googleMapsUrl} target="_blank" rel="noopener noreferrer"><MapPinned/>{c.viewStore}</a>:null}<Button variant="quiet" disabled={state.status!=='idle'} onClick={()=>{clearInterviewSession(publicSlug);dispatch({type:'COMPLETED'})}}>{c.finishWithoutPosting}</Button><GoogleReviewHandoffDialog locale={sessionLocale} open={handoffDialogOpen} triggerRef={handoffTriggerRef} status={state.status==='copying'||state.status==='handoff'?state.status:'idle'} message={state.message} error={state.error} onOpenChange={setHandoffDialogOpen} onCopy={()=>void copy('dialog')} onConfirm={()=>void google()} /></section></InterviewShell>
   }
   if (state.phase==='conversation') return <main className="interview-centered"><Notice tone="info">{c.oldSession}</Notice><Button onClick={()=>{clearInterviewSession(publicSlug);dispatch({type:'STORE_READY',store:state.store})}}>{c.startFixed}</Button></main>
-  return <main className="interview-centered interview-completed"><CheckCircle2 aria-hidden="true" /><h1>{c.thanks}</h1><p>{state.closingMessage}</p><Button onClick={()=>navigate('/')}>{c.finish}</Button></main>
+  return <main className="interview-centered interview-completed"><CheckCircle2 aria-hidden="true" /><h1>{c.thanks}</h1><p>{state.closingMessage}</p>{sharingReceipt && <SurveySharingReceipt receipt={sharingReceipt} />}<Button onClick={()=>navigate('/')}>{c.finish}</Button></main>
 }
 
 function InterviewShell({name,progress,children}:{name:string;progress:string;children:React.ReactNode}){return <main className="interview-shell"><header className="interview-shell__toolbar"><strong><MessageCircle aria-hidden="true" />{name}</strong><span className="interview-shell__status">{progress}</span></header><div className="interview-shell__body">{children}</div></main>}

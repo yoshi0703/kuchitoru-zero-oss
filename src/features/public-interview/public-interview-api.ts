@@ -26,6 +26,7 @@ const sessionSchema = z.object({
 })
 
 const turnSchema = z.object({
+  withdrawalReceipt: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   answerSaved: z.literal(true),
   turnCount: z.number().int().min(0).max(8),
   maxTurns: z.literal(8),
@@ -68,6 +69,7 @@ export type InterviewSession = z.infer<typeof sessionSchema> & { locale: Locale 
 export type InterviewTurnResult = z.infer<typeof turnSchema>
 export type ReviewResult = z.infer<typeof reviewSchema>
 export type ResumeResult = z.infer<typeof resumeSchema>
+export type ConsentChoice = { version: 1; allow: true; questionId?: string; reviewParticipation?: true }
 
 export async function getPublicStore(publicSlug: string): Promise<PublicStore> {
   const data = await apiRequest<unknown>(`/public-interview/stores/${encodeURIComponent(publicSlug)}`)
@@ -103,6 +105,7 @@ export async function saveInterviewTurn(input: {
   sessionToken: string
   body: {
     kind: 'survey'
+    developerConsent?: ConsentChoice
     surveyRevision: number
     answers: Record<string, {
       type: SurveyQuestionType
@@ -182,4 +185,11 @@ export async function recordReviewHandoff(input: {
   return parsed.googleReviewUrl === undefined
     ? { recorded: parsed.recorded }
     : { recorded: parsed.recorded, googleReviewUrl: parsed.googleReviewUrl }
+}
+
+export async function withdrawSurveySharing(receipt: string): Promise<boolean> {
+  const data = await apiRequest<unknown>('/public-interview/feedback-consent/withdraw', {
+    method: 'POST', body: { receipt },
+  })
+  return z.object({ withdrawn: z.boolean() }).parse(data).withdrawn
 }

@@ -16,7 +16,7 @@
     "zod": "npm:zod@4.6.6"
   },
   "tasks": {
-    "check": "deno check --frozen main/index.ts owner-api/index.ts meo-api/index.ts meo-workspace/index.ts public-interview/index.ts meo-jobs/index.ts",
+    "check": "deno check --frozen main/index.ts owner-api/index.ts meo-api/index.ts meo-workspace/index.ts public-interview/index.ts meo-jobs/index.ts developer-api/index.ts",
     "test": "deno test --frozen --allow-env --allow-net=127.0.0.1 --no-check=remote"
   }
 }

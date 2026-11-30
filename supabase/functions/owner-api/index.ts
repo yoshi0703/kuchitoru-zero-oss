@@ -12,6 +12,7 @@ export async function buildOwnerApp(env: Record<string, string | undefined>) {
   const configuredGitSha = env.COMMUNITY_GIT_SHA?.trim() ?? "";
   return createOwnerApp({
     allowedOrigins: parseAllowedOrigins(env.ALLOWED_ORIGINS),
+    developerApiTrustedProxyOrigin: env.DEVELOPER_API_TRUSTED_PROXY_ORIGIN,
     authMiddleware: withSupabase({
       auth: "user",
     }) as unknown as MiddlewareHandler<AppEnv>,
