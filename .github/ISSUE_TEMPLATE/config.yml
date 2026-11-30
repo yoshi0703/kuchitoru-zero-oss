@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem privately / セキュリティ問題の連絡先
+    url: https://github.com/yoshi0703/kuchitoru-zero-oss/security/policy
+    about: Use the private reporting options in the security policy. セキュリティポリシーにある非公開の窓口をご利用ください。

@@ -1,0 +1,22 @@
+name: Feature request / 機能の提案
+description: Describe something a Community user needs to do. Community 版で必要な機能を提案します。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use fictional examples. 架空の店舗やデータで説明してください。
+        [Private security reports / セキュリティ問題の連絡先](https://github.com/yoshi0703/kuchitoru-zero-oss/security/policy)
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do? / どんな作業に必要ですか
+      description: Describe who needs the feature and where their work stops today. 誰がどの場面で困っているかを記入してください。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a successful result look like? / どうなれば解決しますか
+      description: A small example helps maintainers verify the change. 動作を確かめられる例があれば記入してください。
+    validations:
+      required: true
