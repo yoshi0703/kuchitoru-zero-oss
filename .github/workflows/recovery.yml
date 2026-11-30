@@ -1,0 +1,22 @@
+name: Disaster recovery rehearsal
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RECOVERY_PG_BIN: /usr/lib/postgresql/16/bin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check the disposable database guards
+        run: scripts/test-disaster-recovery-guards.sh
+      - name: Rehearse an offline backup, restore, and failed upgrade
+        run: scripts/test-disaster-recovery.sh --disposable
