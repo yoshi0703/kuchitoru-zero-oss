@@ -6,13 +6,17 @@ import {
   requireMutationKey,
   success,
 } from "../_shared/http.ts";
-import { auditLocalEvidence } from "../_shared/local-evidence/audit.ts";
+import {
+  auditLocalEvidence,
+  parseAuditInputs,
+} from "../_shared/local-evidence/audit.ts";
 import {
   GRID_DEPTH,
   GRID_SOURCE,
   GRID_ZOOM,
   gridQuote,
   type GridTariff,
+  parseGridBudget,
   planGrid,
 } from "../_shared/local-evidence/geo-grid.ts";
 import type { AppEnv, JsonObject } from "../_shared/types.ts";
@@ -30,6 +34,14 @@ export type LocalEvidenceDependencies = {
   tariff: GridTariff | null;
   jobsEnabled: boolean;
   now?: () => number;
+};
+
+type GridBudget = {
+  dailyUsdMicros: number | null;
+  reservedUsdMicros: number;
+  reservedPoints: number;
+  dailyPointLimit: number;
+  canSet: boolean;
 };
 
 type GridAccess = {
@@ -67,6 +79,22 @@ const databaseErrors: Record<string, [number, string]> = {
     409,
     "料金または店舗情報が変わりました。プレビューを更新してください。",
   ],
+  AUDIT_SETTINGS_CHANGED: [409, "店舗設定が変わりました。再確認してください。"],
+  AUDIT_OWNER_REQUIRED: [403, "監査の入力は店舗の所有者が保存できます。"],
+  AUDIT_REVISION_CONFLICT: [
+    409,
+    "監査の入力が更新されました。再読み込みしてください。",
+  ],
+  AUDIT_ATTESTATION_REQUIRED: [400, "入力データの出所を確認してください。"],
+  INVALID_AUDIT_INPUTS: [400, "監査の入力を確認してください。"],
+  INVALID_GRID_BUDGET: [400, "店舗の日次予算を確認してください。"],
+  GRID_BUDGET_REQUIRED: [409, "店舗の日次予算を設定してください。"],
+  GRID_BUDGET_LIMIT: [429, "店舗の日次予算の上限に達します。"],
+  GRID_BUDGET_BELOW_RESERVED: [
+    409,
+    "本日の予約済み金額以上を設定してください。",
+  ],
+  INVALID_GRID_COMPETITOR: [400, "競合店の Place ID を確認してください。"],
   GRID_ALREADY_RUNNING: [409, "この店舗のグリッド計測は処理中です。"],
   GRID_DAILY_LIMIT: [429, "本日のグリッド計測上限に達しました。"],
   GRID_NOT_FOUND: [404, "グリッド計測が見つかりません。"],
@@ -98,6 +126,15 @@ export function registerLocalEvidenceRoutes(
     plan: ReturnType<typeof planGrid>,
   ) {
     const access = await run<GridAccess>(c, "internal_meo_geo_grid_access", {});
+    if (
+      plan.competitorPlaceId && plan.competitorPlaceId === access.targetPlaceId
+    ) {
+      throw appError(
+        "INVALID_GRID_COMPETITOR",
+        "店舗と競合店に異なる Place ID を指定してください。",
+        400,
+      );
+    }
     const quote = deps.tariff && access.targetPlaceId
       ? await gridQuote(plan, access.targetPlaceId, deps.tariff)
       : null;
@@ -120,6 +157,20 @@ export function registerLocalEvidenceRoutes(
   app.post(`${BASE}/rank/grids/preview`, async (c) => {
     const plan = planGrid(await readJsonObject(c, 2_048));
     const { access, quote, blockedReason } = await preview(c, plan);
+    const budget = await run<GridBudget>(
+      c,
+      "internal_meo_geo_grid_get_budget",
+      {},
+    );
+    const overLimit = budget.dailyUsdMicros === null
+      ? "GRID_BUDGET_REQUIRED"
+      : budget.reservedPoints + plan.points.length > budget.dailyPointLimit
+      ? "GRID_DAILY_LIMIT"
+      : quote &&
+          budget.reservedUsdMicros + quote.totalUsdMicros >
+            budget.dailyUsdMicros
+      ? "GRID_BUDGET_LIMIT"
+      : null;
     return success(c, {
       plan,
       source: GRID_SOURCE,
@@ -135,7 +186,7 @@ export function registerLocalEvidenceRoutes(
         }
         : null,
       quote: quote && { quoteId: quote.quoteId },
-      blockedReason,
+      blockedReason: blockedReason ?? overLimit,
     });
   });
 
@@ -187,6 +238,21 @@ export function registerLocalEvidenceRoutes(
     `${BASE}/rank/grids`,
     async (c) => success(c, await run(c, "internal_meo_geo_grid_list", {})),
   );
+  app.get(
+    `${BASE}/rank/grids/budget`,
+    async (c) =>
+      success(c, await run(c, "internal_meo_geo_grid_get_budget", {})),
+  );
+  app.put(`${BASE}/rank/grids/budget`, async (c) => {
+    requireMutationKey(c);
+    const body = await readJsonObject(c, 512);
+    return success(
+      c,
+      await run(c, "internal_meo_geo_grid_set_budget", {
+        p_daily_usd_micros: parseGridBudget(body.dailyUsd),
+      }),
+    );
+  });
   app.get(`${BASE}/rank/grids/:runId`, async (c) => {
     const runId = c.req.param("runId");
     if (!runId || !UUID.test(runId)) {
@@ -205,4 +271,26 @@ export function registerLocalEvidenceRoutes(
         new Date((deps.now ?? Date.now)()).toISOString(),
       ),
     ));
+  app.put(`${BASE}/local-audit`, async (c) => {
+    const key = requireMutationKey(c);
+    const input = parseAuditInputs(await readJsonObject(c, 52_000));
+    const hashes = await requestHashes(key, c.req.method, c.req.path, input);
+    const saved = await run<JsonObject>(c, "internal_meo_local_audit_save", {
+      p_expected_revision: input.expectedRevision,
+      p_nap: input.nap,
+      p_jsonld: input.jsonLd,
+      p_verify_settings: input.verifySettings,
+      p_attested: true,
+      p_expected_settings_version: input.expectedSettingsVersion,
+      p_key_hash: hashes.keyHash,
+      p_request_hash: hashes.requestHash,
+    });
+    return success(
+      c,
+      auditLocalEvidence(
+        saved,
+        new Date((deps.now ?? Date.now)()).toISOString(),
+      ),
+    );
+  });
 }

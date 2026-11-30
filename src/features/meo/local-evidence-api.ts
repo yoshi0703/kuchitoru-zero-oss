@@ -6,6 +6,15 @@ export type GridSpec = {
   spacingM: number
   latitude: number
   longitude: number
+  competitorPlaceId?: string
+}
+
+export type GridBudget = {
+  dailyUsdMicros: number | null
+  reservedUsdMicros: number
+  reservedPoints: number
+  dailyPointLimit: number
+  canSet: boolean
 }
 
 type GridCost = { usdMicros: number; reference: string; totalUsdMicros: number }
@@ -49,34 +58,37 @@ export type GridPoint = {
   previousProviderTaskId: string | null
   previousOrganicResults: number | null
   change: number | null
+  competitorPosition?: number | null
+  previousCompetitorPosition?: number | null
+  competitorChange?: number | null
 }
 
 export type GridRunDetail = GridRun & { previousRun: GridRun | null; points: GridPoint[] }
 
+type AuditField = 'name' | 'address' | 'phone' | 'website'
+type FirstPartySource = 'owner_entered_nap' | 'owner_verified_store_settings' | 'owner_supplied_jsonld'
+type FirstPartyProvenance = { firstParty: true; source: FirstPartySource; timestamp: string; unknown: false }
+
+export type AuditInput = {
+  nap: Partial<Record<AuditField, string>>
+  jsonLd: Record<string, unknown> | null
+  verifySettings: boolean
+}
 export type LocalAudit = {
   evaluatedAt: string
-  snapshot: {
-    source: 'saved_jsonld'
-    recordId: string
-    recordedAt: string | null
-    savedStatus: string | null
-    schemaType: string | null
-    validationIssueCount: number | null
-  } | null
+  canEdit: boolean
+  editor: (AuditInput & { revision: string | null; settingsVersion: string | null }) | null
+  snapshot: { recordId: string; schemaType: string | null; provenance: FirstPartyProvenance } | null
   checks: Array<{
-    field: 'name' | 'address' | 'phone' | 'website'
-    owned: {
-      value: string
-      source: 'workspace_profile' | 'store_settings'
-      recordedAt: string | null
-      inputSource: string | null
-    } | null
+    field: AuditField
+    owned: { value: string; provenance: FirstPartyProvenance } | null
     jsonLdValue: string | null
     status: 'match' | 'differs' | 'missing' | 'invalid' | 'unknown'
   }>
   externalChecks: Array<{
     check: 'live_website_jsonld' | 'search_indexing' | 'external_citations' | 'ai_visibility'
     status: 'unknown'
+    provenance: { firstParty: false; source: null; timestamp: null; unknown: true }
   }>
 }
 
@@ -96,8 +108,17 @@ export const listGrids = (storeId: string, signal: AbortSignal) =>
 export const getGrid = (storeId: string, runId: string, signal: AbortSignal) =>
   apiRequest<GridRunDetail>(`${meo(storeId)}/rank/grids/${encodeURIComponent(runId)}`, { ownerAuth: true, signal })
 
+export const getGridBudget = (storeId: string, signal: AbortSignal) =>
+  apiRequest<GridBudget>(`${meo(storeId)}/rank/grids/budget`, { ownerAuth: true, signal })
+
+export const saveGridBudget = (storeId: string, dailyUsd: string) =>
+  apiRequest<GridBudget>(`${meo(storeId)}/rank/grids/budget`, { method: 'PUT', body: { dailyUsd }, ownerAuth: true })
+
 export const getLocalAudit = (storeId: string, signal: AbortSignal) =>
   apiRequest<LocalAudit>(`${meo(storeId)}/local-audit`, { ownerAuth: true, signal })
+
+export const saveLocalAudit = (storeId: string, input: AuditInput & { expectedRevision: string | null; attested: boolean; expectedSettingsVersion: string | null }) =>
+  apiRequest<LocalAudit>(`${meo(storeId)}/local-audit`, { method: 'PUT', body: input, ownerAuth: true })
 
 function csvCell(value: string | number | null) {
   const raw = String(value ?? '')
@@ -111,6 +132,7 @@ export function geoGridCsv(run: GridRunDetail) {
     'source', 'status', 'organic_rank', 'collected_at', 'provider_task_id', 'organic_results', 'error_code',
     'previous_run_id', 'previous_organic_rank', 'previous_collected_at', 'previous_provider_task_id',
     'previous_organic_results', 'rank_improvement', 'depth',
+    'competitor_place_id', 'competitor_rank', 'previous_competitor_rank', 'competitor_rank_improvement',
   ]
   const rows = run.points.map((point) => [
     run.id, run.createdAt, run.spec.keyword, point.row + 1, point.column + 1, point.latitude, point.longitude,
@@ -119,6 +141,8 @@ export function geoGridCsv(run: GridRunDetail) {
     point.position, point.observedAt, point.providerTaskId, point.organicResults, point.errorCode,
     run.previousRun?.id ?? null, point.previousPosition, point.previousObservedAt, point.previousProviderTaskId,
     point.previousOrganicResults, point.change, run.spec.depth,
+    run.spec.competitorPlaceId ?? null, point.competitorPosition ?? null,
+    point.previousCompetitorPosition ?? null, point.competitorChange ?? null,
   ])
   return [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
 }

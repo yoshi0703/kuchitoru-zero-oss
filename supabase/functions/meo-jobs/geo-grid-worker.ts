@@ -40,6 +40,7 @@ type Settle = {
   p_retry_at?: string;
   p_task_id?: string;
   p_position?: number | null;
+  p_competitor_position?: number | null;
   p_organic_results?: number;
 };
 
@@ -88,6 +89,7 @@ export function createGeoGridWorker(deps: {
       };
       const prepared = await deps.repository.rpc<{
         connection?: StoredExternalCredential;
+        competitorPlaceId?: string | null;
         reason?: string;
         retryAt?: string;
       }>("internal_meo_geo_grid_prepare", {
@@ -144,10 +146,16 @@ export function createGeoGridWorker(deps: {
           const position = organic.find((item) =>
             item.placeId === job.payload.target_place_id
           )?.position ?? null;
+          const competitorPosition = prepared.competitorPlaceId
+            ? organic.find((item) =>
+              item.placeId === prepared.competitorPlaceId
+            )?.position ?? null
+            : null;
           evidence = polled.ready
             ? {
               p_state: "completed",
               p_position: position,
+              p_competitor_position: competitorPosition,
               p_organic_results: organic.length,
             }
             : null;
@@ -199,8 +207,17 @@ export function createGeoGridWorker(deps: {
       }
       // If persisting a paid task fails, the lease expires with a submit marker.
       // No automatic resubmission may follow an unknown outcome.
+      if (evidence.p_state === "completed") {
+        await deps.repository.rpc("internal_meo_geo_grid_complete", {
+          ...claim,
+          p_position: evidence.p_position,
+          p_competitor_position: evidence.p_competitor_position,
+          p_organic_results: evidence.p_organic_results,
+        });
+        return "completed";
+      }
       await settle(evidence);
-      return evidence.p_state === "completed" ? "completed" : "submitted";
+      return "submitted";
     },
   };
 }

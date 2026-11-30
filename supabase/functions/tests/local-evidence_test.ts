@@ -96,6 +96,7 @@ Deno.test("preview is free and exposes the missing tariff; submit uses the serve
     await next();
   });
   let targetPlaceId: string | null = placeId;
+  let dailyUsdMicros: number | null = 20_000;
   const deps = {
     tariff: null as ReturnType<typeof gridTariff>,
     jobsEnabled: true,
@@ -108,6 +109,14 @@ Deno.test("preview is free and exposes the missing tariff; submit uses the serve
             canSubmit: true,
             ownerProvider: true,
             connected: true,
+          }
+          : name === "internal_meo_geo_grid_get_budget"
+          ? {
+            dailyUsdMicros,
+            reservedUsdMicros: 0,
+            reservedPoints: 0,
+            dailyPointLimit: 49,
+            canSet: true,
           }
           : { runId: storeId, replayed: false };
         return response as T;
@@ -130,6 +139,7 @@ Deno.test("preview is free and exposes the missing tariff; submit uses the serve
   );
   assertEquals(calls.map((call) => call.name), [
     "internal_meo_geo_grid_access",
+    "internal_meo_geo_grid_get_budget",
   ]);
   assertEquals((await post(prefix, base)).status, 400);
 
@@ -140,10 +150,36 @@ Deno.test("preview is free and exposes the missing tariff; submit uses the serve
   assertEquals(noTarget.quote, null);
   assertEquals(noTarget.blockedReason, "GRID_TARGET_REQUIRED");
   targetPlaceId = placeId;
-  const quote =
-    (await (await post(`${prefix}/preview`, base)).json()).data.quote;
+  dailyUsdMicros = null;
   assertEquals(
-    (await post(prefix, { ...base, quoteId: quote.quoteId, usdMicros: 1 }))
+    (await (await post(`${prefix}/preview`, base)).json()).data.blockedReason,
+    "GRID_BUDGET_REQUIRED",
+  );
+  dailyUsdMicros = 11000;
+  assertEquals(
+    (await (await post(`${prefix}/preview`, base)).json()).data.blockedReason,
+    "GRID_BUDGET_LIMIT",
+  );
+  dailyUsdMicros = 11106;
+  const competitorPlaceId = "AnotherSyntheticPlace";
+  const comparablePlan = { ...base, competitorPlaceId };
+  const preview =
+    (await (await post(`${prefix}/preview`, comparablePlan)).json()).data;
+  assertEquals(preview.blockedReason, null);
+  assertEquals(preview.taskCount, 9);
+  assertEquals(preview.tariff.totalUsdMicros, 11106);
+  assertEquals(
+    (await post(`${prefix}/preview`, { ...base, competitorPlaceId: placeId }))
+      .status,
+    400,
+  );
+  const quote = preview.quote;
+  assertEquals(
+    (await post(prefix, {
+      ...comparablePlan,
+      quoteId: quote.quoteId,
+      usdMicros: 1,
+    }))
       .status,
     202,
   );
@@ -152,42 +188,155 @@ Deno.test("preview is free and exposes the missing tariff; submit uses the serve
   assertEquals(enqueue?.params.p_task_usd_micros, 1234);
   assertEquals(enqueue?.params.p_quote, enqueue?.params.p_current_quote);
   assertEquals(enqueue?.params.p_actor_id, actorId);
+  assertEquals(
+    (enqueue?.params.p_spec as JsonObject).competitorPlaceId,
+    competitorPlaceId,
+  );
+  const otherPrice = await gridQuote(planGrid(comparablePlan), placeId, {
+    usdMicros: 1235,
+    reference: "Synthetic test tariff",
+  });
+  assert(quote.quoteId !== otherPrice.quoteId);
+  const noCompetitor = await gridQuote(planGrid(base), placeId, {
+    usdMicros: 1234,
+    reference: "Synthetic test tariff",
+  });
+  assert(quote.quoteId !== noCompetitor.quoteId);
 });
 
-Deno.test("audit reports source, date, mismatch, missing data and unknown external evidence", () => {
-  const report = auditLocalEvidence({
-    store: { name: "Synthetic", website_url: "https://site.example.test/" },
-    profile: {
-      document: { name: "Synthetic", phone: "03-0000-0100" },
-      source: "manual",
-      updated_at: "2026-08-10T01:00:00.000Z",
+Deno.test("audit excludes quarantined sources and reports first-party provenance", () => {
+  const evaluatedAt = new Date(now).toISOString();
+  const quarantined = {
+    store: {
+      name: "Unverified store",
+      website_url: "https://site.example.test/",
     },
-    jsonLd: {
-      id: storeId,
-      status: "draft",
-      document: {
+    profile: {
+      document: { name: "QUARANTINED_GBP", phone: "03-0000-0100" },
+      source: "manual",
+    },
+    jsonLd: { id: storeId, document: { name: "QUARANTINED_JSONLD" } },
+  };
+  const unknown = auditLocalEvidence(quarantined, evaluatedAt);
+  assert(
+    unknown.checks.every(({ status, owned, jsonLdValue }) =>
+      status === "unknown" && owned === null && jsonLdValue === null
+    ),
+  );
+  assertEquals(unknown.snapshot, null);
+
+  const report = auditLocalEvidence({
+    ...quarantined,
+    canEdit: true,
+    record: {
+      revision: storeId,
+      nap: { name: "Synthetic", phone: "03-0000-0100" },
+      jsonLd: {
         "@type": "LocalBusiness",
         name: "Ｓｙｎｔｈｅｔｉｃ",
         telephone: "03-0000-0101",
       },
-      validation_errors: [],
+      settingsVerified: true,
+      verifiedSettings: { website: "https://verified.example.test/" },
+      provenance: {
+        firstParty: true,
+        source: "owner_attested_audit",
+        timestamp: evaluatedAt,
+        unknown: false,
+      },
     },
-  }, new Date(now).toISOString());
+  }, evaluatedAt);
   assertEquals(report.checks.map((x) => x.status), [
     "match",
     "unknown",
     "differs",
     "missing",
   ]);
-  assertEquals(report.checks[0]?.owned?.inputSource, "manual");
-  assertEquals(report.checks[3]?.owned?.source, "store_settings");
-  assertEquals(report.snapshot?.savedStatus, "draft");
-  assert(report.externalChecks.every(({ status }) => status === "unknown"));
-  assert(
-    auditLocalEvidence({}, new Date(now).toISOString()).checks.every((
-      { status },
-    ) => status === "unknown"),
+  assertEquals(report.checks[0]?.owned?.provenance, {
+    firstParty: true,
+    source: "owner_entered_nap",
+    timestamp: evaluatedAt,
+    unknown: false,
+  });
+  assertEquals(
+    report.checks[3]?.owned?.provenance.source,
+    "owner_verified_store_settings",
   );
+  assertEquals(report.snapshot?.provenance.source, "owner_supplied_jsonld");
+  assert(
+    report.externalChecks.every(({ status, provenance }) =>
+      status === "unknown" && provenance.unknown && !provenance.firstParty
+    ),
+  );
+  assert(!JSON.stringify(report).includes("QUARANTINED"));
+});
+
+Deno.test("owner audit route requires explicit attestation and rejects caller-supplied provenance", async () => {
+  const app = new Hono<AppEnv>();
+  configureHttp(app, new Set());
+  app.use("*", async (c, next) => {
+    c.set(
+      "supabaseContext",
+      { userClaims: { id: actorId } } as SupabaseRequestContext,
+    );
+    await next();
+  });
+  const saved: JsonObject[] = [];
+  registerLocalEvidenceRoutes(app, {
+    tariff: null,
+    jobsEnabled: false,
+    repository: () => ({
+      rpc: async <T>(name: string, params: JsonObject) => {
+        assertEquals(name, "internal_meo_local_audit_save");
+        saved.push(params);
+        return { canEdit: true } as T;
+      },
+    }),
+  });
+  const put = (body: JsonObject) =>
+    app.request(`/meo-api/v1/stores/${storeId}/local-audit`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": actorId,
+      },
+      body: JSON.stringify(body),
+    });
+  const evidence = {
+    nap: { phone: "0300000100" },
+    jsonLd: { name: "Synthetic" },
+    verifySettings: false,
+    expectedRevision: null,
+  };
+  assertEquals((await put({ ...evidence, attested: false })).status, 400);
+  assertEquals(
+    (await put({
+      ...evidence,
+      attested: true,
+      provenance: { source: "manual" },
+    })).status,
+    400,
+  );
+  assertEquals(saved.length, 0);
+  assertEquals((await put({ ...evidence, attested: true })).status, 200);
+  assertEquals(saved[0]?.p_actor_id, actorId);
+  assertEquals(saved[0]?.p_store_id, storeId);
+  assertEquals(saved[0]?.p_attested, true);
+  assertEquals(
+    (await put({ ...evidence, attested: true, verifySettings: true })).status,
+    409,
+  );
+  const expectedSettingsVersion = new Date(now).toISOString();
+  assertEquals(
+    (await put({
+      ...evidence,
+      attested: true,
+      verifySettings: true,
+      expectedSettingsVersion,
+    })).status,
+    200,
+  );
+  assertEquals(saved[1]?.p_expected_settings_version, expectedSettingsVersion);
 });
 
 Deno.test("strict grid provider parsing ignores ads and refuses unknown ranks or unrelated results", async () => {
@@ -264,7 +413,12 @@ Deno.test("grid worker reschedules a confirmed 429, never submits on an ambiguou
     now: () => now,
     repository: {
       rpc: async <T>(name: string, params: JsonObject) => {
-        if (name.endsWith("_prepare")) return { connection } as T;
+        if (name.endsWith("_prepare")) {
+          return {
+            connection,
+            competitorPlaceId: "AnotherSyntheticPlace",
+          } as T;
+        }
         settlements.push(params);
         return params.p_state as T;
       },
@@ -318,5 +472,6 @@ Deno.test("grid worker reschedules a confirmed 429, never submits on an ambiguou
     "completed",
   );
   assertEquals(settlements.at(-1)?.p_position, null);
+  assertEquals(settlements.at(-1)?.p_competitor_position, 1);
   assertEquals(settlements.at(-1)?.p_organic_results, 1);
 });

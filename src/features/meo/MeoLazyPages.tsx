@@ -8,6 +8,8 @@ const GbpInsightsPage = lazy(() => import('./MeoFeaturePages').then((module) => 
 const GbpHealthPage = lazy(() => import('./MeoFeaturePages').then((module) => ({ default: module.GbpHealthPage })))
 const InstagramToGbpPage = lazy(() => import('./MeoFeaturePages').then((module) => ({ default: module.InstagramToGbpPage })))
 
+const LocalAuditPage = lazy(() => import('./LocalAuditPanel').then((module) => ({ default: module.LocalAuditPage })))
+
 function PageFallback() {
   const { locale } = useI18n()
   return <LoadingState label={locale === 'ja' ? '機能を読み込んでいます' : 'Loading feature'} />
@@ -31,4 +33,8 @@ export function LazyGbpHealthPage() {
 
 export function LazyInstagramToGbpPage() {
   return <Suspense fallback={<PageFallback />}><InstagramToGbpPage /></Suspense>
+}
+
+export function LazyLocalAuditPage() {
+  return <Suspense fallback={<PageFallback />}><LocalAuditPage /></Suspense>
 }

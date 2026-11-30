@@ -1,34 +1,30 @@
+import { appError } from "../http.ts";
 import type { JsonObject } from "../types.ts";
 
 const fields = ["name", "address", "phone", "website"] as const;
 type Field = typeof fields[number];
 
-function object(value: unknown): JsonObject {
+function object(value: unknown): JsonObject | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? value as JsonObject
-    : {};
+    : null;
 }
 
-function text(...values: unknown[]): string | null {
-  for (const value of values) {
-    if (typeof value === "string" && value.trim()) return value.trim();
-  }
-  return null;
+function text(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-function address(value: unknown): string | null {
+function schemaAddress(value: unknown): string | null {
   const row = object(value);
-  const lines = row.addressLines ?? row.address_lines;
+  if (!row) return text(value);
   return text(
-    value,
     [
-      text(row.postalCode, row.postal_code),
-      text(row.addressRegion, row.administrativeArea, row.administrative_area),
-      text(row.addressLocality, row.locality),
-      text(row.streetAddress),
-      text(row.addressCountry, row.regionCode, row.region_code),
-      ...(Array.isArray(lines) ? lines.map((line) => text(line)) : []),
-    ].filter(Boolean).join(" "),
+      row.postalCode,
+      row.addressRegion,
+      row.addressLocality,
+      row.streetAddress,
+      row.addressCountry,
+    ].map(text).filter(Boolean).join(" "),
   );
 }
 
@@ -50,40 +46,142 @@ function normalized(field: Field, value: string | null): string | null {
       return null;
     }
   }
-  return field === "address"
-    ? clean.replace(/\s+/gu, "")
-    : clean.replace(/\s+/gu, " ");
+  return text(
+    field === "address"
+      ? clean.replace(/\s+/gu, "")
+      : clean.replace(/\s+/gu, " "),
+  );
 }
 
+export function parseAuditInputs(body: JsonObject) {
+  const nap = object(body.nap);
+  const jsonLd = object(body.jsonLd);
+  if (body.attested !== true) {
+    throw appError(
+      "AUDIT_ATTESTATION_REQUIRED",
+      "入力データの出所を確認してください。",
+      400,
+    );
+  }
+  if (
+    Object.keys(body).some((key) =>
+      ![
+        "nap",
+        "jsonLd",
+        "verifySettings",
+        "expectedRevision",
+        "attested",
+        "expectedSettingsVersion",
+      ]
+        .includes(key)
+    ) ||
+    !nap ||
+    Object.keys(nap).some((key) => !fields.some((field) => field === key)) ||
+    (body.jsonLd !== null && !jsonLd) ||
+    typeof body.verifySettings !== "boolean" ||
+    (body.expectedRevision !== null &&
+      (typeof body.expectedRevision !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          body.expectedRevision,
+        )))
+  ) {
+    throw appError(
+      "INVALID_AUDIT_INPUTS",
+      "監査の入力を確認してください。",
+      400,
+    );
+  }
+
+  const expectedSettingsVersion = body.verifySettings
+    ? text(body.expectedSettingsVersion)
+    : null;
+  if (
+    body.verifySettings &&
+    (!expectedSettingsVersion ||
+      !Number.isFinite(Date.parse(expectedSettingsVersion)))
+  ) {
+    throw appError(
+      "AUDIT_SETTINGS_CHANGED",
+      "店舗設定を再確認してください。",
+      409,
+    );
+  }
+  const normalizedNap: Partial<Record<Field, string>> = {};
+  for (const field of fields) {
+    if (!(field in nap)) continue;
+    const value = text(nap[field]);
+    if (value && value.length <= 2048 && normalized(field, value)) {
+      normalizedNap[field] = value;
+    } else {
+      throw appError(
+        "INVALID_AUDIT_INPUTS",
+        "店舗名、住所、電話番号または URL を確認してください。",
+        400,
+      );
+    }
+  }
+  if (new TextEncoder().encode(JSON.stringify(normalizedNap)).length > 7900) {
+    throw appError(
+      "INVALID_AUDIT_INPUTS",
+      "店舗情報のサイズを確認してください。",
+      400,
+    );
+  }
+  if (
+    jsonLd && new TextEncoder().encode(JSON.stringify(jsonLd)).length > 40_000
+  ) {
+    throw appError(
+      "INVALID_AUDIT_INPUTS",
+      "JSON-LD のサイズを確認してください。",
+      400,
+    );
+  }
+
+  return {
+    nap: normalizedNap,
+    jsonLd,
+    verifySettings: body.verifySettings,
+    expectedSettingsVersion,
+    expectedRevision: body.expectedRevision as string | null,
+  };
+}
+
+function evidenceProvenance(source: string, timestamp: string) {
+  return { firstParty: true, source, timestamp, unknown: false };
+}
+const unknownProvenance = {
+  firstParty: false,
+  source: null,
+  timestamp: null,
+  unknown: true,
+};
+
 export function auditLocalEvidence(input: JsonObject, evaluatedAt: string) {
-  const store = object(input.store);
-  const profile = object(input.profile);
-  const snapshot = object(input.jsonLd);
-  const owned = object(profile.document);
-  const jsonLd = object(snapshot.document);
-  const phone = object(owned.phoneNumbers ?? owned.phone_numbers);
-  const profileValues = {
-    name: text(
-      owned.businessName,
-      owned.business_name,
-      owned.name,
-      owned.title,
-    ),
-    address: address(owned.address ?? owned.storefrontAddress),
-    phone: text(phone.primaryPhone, phone.primary_phone, owned.phone),
-    website: text(owned.websiteUri, owned.website_uri, owned.website_url),
-  };
-  const storeValues = {
-    name: text(store.name),
-    address: text(store.address),
-    phone: null,
-    website: text(store.website_url),
-  };
+  const stored = object(input.record);
+  const provenance = object(stored?.provenance);
+  const revision = text(stored?.revision);
+  const timestamp = text(provenance?.timestamp);
+  const record =
+    revision && timestamp && Number.isFinite(Date.parse(timestamp)) &&
+      provenance?.firstParty === true &&
+      provenance.source === "owner_attested_audit" &&
+      provenance.unknown === false
+      ? {
+        revision,
+        timestamp,
+        nap: object(stored?.nap) ?? {},
+        jsonLd: object(stored?.jsonLd),
+        settings: object(stored?.verifiedSettings) ?? {},
+        settingsVerified: stored?.settingsVerified === true,
+      }
+      : null;
+  const canEdit = input.canEdit === true;
+  const jsonLd = record?.jsonLd;
   const schemaValues = {
-    name: text(jsonLd.name),
-    address: address(jsonLd.address),
-    phone: text(jsonLd.telephone),
-    website: text(jsonLd.url),
+    name: text(jsonLd?.name),
+    address: schemaAddress(jsonLd?.address),
+    phone: text(jsonLd?.telephone),
+    website: text(jsonLd?.url),
   };
   const schemaKeys = {
     name: "name",
@@ -91,42 +189,53 @@ export function auditLocalEvidence(input: JsonObject, evaluatedAt: string) {
     phone: "telephone",
     website: "url",
   };
-  const snapshotId = text(snapshot.id);
-  const snapshotSource = snapshotId
-    ? {
-      source: "saved_jsonld",
-      recordId: snapshotId,
-      recordedAt: text(snapshot.updated_at, snapshot.created_at),
-      savedStatus: text(snapshot.status),
-      schemaType: text(jsonLd["@type"]),
-      validationIssueCount: Array.isArray(snapshot.validation_errors)
-        ? snapshot.validation_errors.length
-        : null,
-    }
-    : null;
   return {
     evaluatedAt,
-    snapshot: snapshotSource,
+    canEdit,
+    editor: canEdit
+      ? {
+        revision: record?.revision ?? null,
+        settingsVersion: text(input.settingsVersion),
+        nap: record?.nap ?? {},
+        jsonLd: jsonLd ?? null,
+        verifySettings: record?.settingsVerified ?? false,
+      }
+      : null,
+    snapshot: record && jsonLd
+      ? {
+        recordId: record.revision,
+        schemaType: text(jsonLd["@type"]),
+        provenance: evidenceProvenance(
+          "owner_supplied_jsonld",
+          record.timestamp,
+        ),
+      }
+      : null,
     checks: fields.map((field) => {
-      const ownedValue = profileValues[field] ?? storeValues[field];
+      const manual = text(record?.nap[field]);
+      const settings = record?.settingsVerified && field !== "phone"
+        ? text(record.settings[field])
+        : null;
+      const ownedValue = manual ?? settings;
       const ownedComparable = normalized(field, ownedValue);
       const schemaComparable = normalized(field, schemaValues[field]);
       return {
         field,
-        owned: ownedValue === null ? null : {
-          value: ownedValue,
-          source: profileValues[field] ? "workspace_profile" : "store_settings",
-          recordedAt: profileValues[field]
-            ? text(profile.updated_at)
-            : text(store.updated_at),
-          inputSource: profileValues[field] ? text(profile.source) : null,
-        },
+        owned: record && ownedValue && ownedComparable
+          ? {
+            value: ownedValue,
+            provenance: evidenceProvenance(
+              manual ? "owner_entered_nap" : "owner_verified_store_settings",
+              record.timestamp,
+            ),
+          }
+          : null,
         jsonLdValue: schemaValues[field],
-        status: ownedComparable === null || !snapshotSource
+        status: !ownedComparable || !jsonLd
           ? "unknown"
           : !Object.hasOwn(jsonLd, schemaKeys[field])
           ? "missing"
-          : schemaComparable === null
+          : !schemaComparable
           ? "invalid"
           : ownedComparable === schemaComparable
           ? "match"
@@ -134,10 +243,14 @@ export function auditLocalEvidence(input: JsonObject, evaluatedAt: string) {
       };
     }),
     externalChecks: [
-      { check: "live_website_jsonld", status: "unknown" },
-      { check: "search_indexing", status: "unknown" },
-      { check: "external_citations", status: "unknown" },
-      { check: "ai_visibility", status: "unknown" },
-    ],
+      "live_website_jsonld",
+      "search_indexing",
+      "external_citations",
+      "ai_visibility",
+    ].map((check) => ({
+      check,
+      status: "unknown",
+      provenance: unknownProvenance,
+    })),
   };
 }

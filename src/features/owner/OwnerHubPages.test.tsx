@@ -147,6 +147,7 @@ test('Google集客ハブは公開順に並べ、利用できる機能だけを�
   const nav = screen.getByRole('navigation', { name: 'Google集客メニュー' })
   const rows = within(nav).getAllByTestId(/^owner-hub-/u)
   expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual([
+    'owner-hub-local-audit',
     'owner-hub-meo_workspace',
     'owner-hub-gbp_health',
     'owner-hub-instagram_to_gbp',
@@ -154,6 +155,7 @@ test('Google集客ハブは公開順に並べ、利用できる機能だけを�
     'owner-hub-meo_rank',
     'owner-hub-review_reply',
   ])
+  expect(within(nav).getByRole('link', { name: /ローカル SEO・AIO 監査/ })).toHaveAttribute('href', `/dashboard/stores/${storeId}/meo/local-audit`)
   expect(within(nav).getByRole('link', { name: /MEO管理/ })).toHaveAttribute(
     'href',
     `/dashboard/stores/${storeId}/meo/workspace/profile`,

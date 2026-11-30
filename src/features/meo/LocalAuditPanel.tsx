@@ -1,7 +1,11 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
+import { ApiError } from '../../shared/api/http'
 import { useI18n } from '../../shared/i18n'
-import { Button, Notice, Panel } from '../../shared/ui/ui'
-import { getLocalAudit } from './local-evidence-api'
+import { Button, Notice, PageTitle, Panel } from '../../shared/ui/ui'
+import { ownerStorePath, useActiveStoreId } from '../owner/store-scope'
+import { getLocalAudit, saveLocalAudit, type AuditInput, type LocalAudit } from './local-evidence-api'
 import './local-evidence.css'
 
 const fields = {
@@ -26,10 +30,91 @@ const checks = {
   ai_visibility: ['AI 回答への掲載', 'Visibility in AI answers'],
 } as const
 
-const inputSources: Record<string, readonly [string, string]> = {
-  manual: ['手入力', 'Manual entry'],
-  google_business: ['Google ビジネス プロフィール', 'Google Business Profile'],
-  csv: ['CSV インポート', 'CSV import'],
+const sources = {
+  owner_entered_nap: ['所有者が入力した情報', 'Owner-entered details'],
+  owner_verified_store_settings: ['所有者が確認した店舗設定', 'Owner-verified store settings'],
+  owner_supplied_jsonld: ['所有者が入力した JSON-LD', 'Owner-supplied JSON-LD'],
+} as const
+
+const auditFields = ['name', 'address', 'phone', 'website'] as const
+
+function LocalAuditEditor({ storeId, initial }: { storeId: string; initial: NonNullable<LocalAudit['editor']> }) {
+  const { locale } = useI18n()
+  const t = (ja: string, en: string) => locale === 'ja' ? ja : en
+  const client = useQueryClient()
+  const [attested, setAttested] = useState(false)
+  const [invalidJson, setInvalidJson] = useState(false)
+  const save = useMutation({
+    mutationFn: (input: AuditInput) => saveLocalAudit(storeId, {
+      ...input, expectedRevision: initial.revision, attested,
+      expectedSettingsVersion: input.verifySettings ? initial.settingsVersion : null,
+    }),
+    onSuccess: (data) => client.setQueryData(['local-seo-audit', storeId], data),
+  })
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const nap: AuditInput['nap'] = {}
+    for (const field of auditFields) {
+      const value = String(form.get(field) ?? '').trim()
+      if (value) nap[field] = value
+    }
+
+    const document = String(form.get('jsonLd') ?? '').trim()
+    let jsonLd: AuditInput['jsonLd'] = null
+    if (document) {
+      try {
+        const parsed: unknown = JSON.parse(document)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          setInvalidJson(true)
+          return
+        }
+        jsonLd = parsed as Record<string, unknown>
+      } catch {
+        setInvalidJson(true)
+        return
+      }
+    }
+    setInvalidJson(false)
+    save.mutate({ nap, jsonLd, verifySettings: form.has('verifySettings') })
+  }
+
+  return (
+    <form className="local-evidence-editor" onSubmit={submit}>
+      <fieldset disabled={save.isPending}>
+        <legend>{t('監査に使う自社データ', 'First-party audit inputs')}</legend>
+        <p>{t('店舗が直接管理する情報だけを入力してください。空欄の項目は確認済みの店舗設定がなければ不明になります。', 'Enter details your business controls. Blank fields stay unknown unless covered by verified store settings.')}</p>
+        <div className="meo-form-grid">
+          {auditFields.map((field) => (
+            <label key={field}>{t(fields[field][0], fields[field][1])}
+              <input name={field} type={field === 'website' ? 'url' : field === 'phone' ? 'tel' : 'text'} maxLength={2048} defaultValue={initial.nap[field]} />
+            </label>
+          ))}
+        </div>
+        <label>{t('自社で管理する JSON-LD（任意）', 'Business-owned JSON-LD (optional)')}
+          <textarea name="jsonLd" rows={6} maxLength={40000} defaultValue={initial.jsonLd ? JSON.stringify(initial.jsonLd, null, 2) : ''} />
+        </label>
+        <p><Link to={ownerStorePath(storeId, '/store')}>{t('現在の店舗設定を確認', 'Review current store settings')}</Link></p>
+        <label className="local-evidence-check">
+          <input type="checkbox" name="verifySettings" />
+          {t('現在の店舗設定の名称・住所・Webサイトは自社で管理する情報です。空欄の項目に使うことを確認しました。', 'I verified that the current store name, address, and website are first-party and may fill blank fields.')}
+        </label>
+        {initial.verifySettings ? <p>{t('今回も店舗設定を使う場合は、確認欄を選択してください。', 'Confirm the current store settings again to keep using them after this save.')}</p> : null}
+        <label className="local-evidence-check">
+          <input type="checkbox" name="attested" required checked={attested} onChange={(event) => setAttested(event.target.checked)} />
+          {t('入力した情報と JSON-LD は自社が管理しています。外部のプロフィールや CSV から転記していません。', 'I attest that my business controls these inputs and JSON-LD and that I did not copy them from an external profile or CSV.')}
+        </label>
+        <Button type="submit" busy={save.isPending} disabled={!attested}>{t('監査の入力を保存', 'Save audit inputs')}</Button>
+      </fieldset>
+      {invalidJson ? <Notice tone="error">{t('JSON オブジェクトを入力してください。', 'Enter a valid JSON object.')}</Notice> : null}
+      {save.isError ? <Notice tone="error">
+        {save.error instanceof ApiError && ['AUDIT_REVISION_CONFLICT', 'AUDIT_SETTINGS_CHANGED'].includes(save.error.code)
+          ? t('入力が更新されました。ページを再読み込みしてください。', 'The evidence changed. Reload the page before saving again.')
+          : t('入力を保存できませんでした。内容を確認してください。', 'Could not save the audit inputs. Check the fields and try again.')}
+      </Notice> : null}
+    </form>
+  )
 }
 
 export function LocalAuditPanel({ storeId }: { storeId: string }) {
@@ -41,41 +126,48 @@ export function LocalAuditPanel({ storeId }: { storeId: string }) {
     queryFn: ({ signal }) => getLocalAudit(storeId, signal),
     retry: false,
   })
-  const stamp = (value: string | null) => value ? new Date(value).toLocaleString(locale) : t('不明', 'Unknown')
+  const stamp = (value: string) => new Date(value).toLocaleString(locale)
+
   return (
     <Panel className="local-evidence-audit">
-      <h2>{t('ローカル SEO・AIO の証跡監査', 'Local SEO and AIO evidence audit')}</h2>
       {audit.isPending ? <p role="status">{t('監査データを読み込んでいます。', 'Loading audit evidence.')}</p> : null}
       {audit.isError ? <Notice tone="error">
         {t('監査データを読み込めませんでした。', 'Could not load audit evidence.')}
         <Button type="button" variant="secondary" onClick={() => void audit.refetch()}>{t('再読込', 'Reload')}</Button>
       </Notice> : null}
       {audit.data ? <>
+        {audit.data.editor ? <LocalAuditEditor key={`${storeId}-${audit.data.editor.revision ?? 'new'}`} storeId={storeId} initial={audit.data.editor} /> : null}
+        <h2>{t('監査結果', 'Audit findings')}</h2>
         <p>{t('確認時刻', 'Evaluated at')} {stamp(audit.data.evaluatedAt)}</p>
         {audit.data.snapshot ? (
-          <p>{t('保存した JSON-LD', 'Saved JSON-LD')} · {audit.data.snapshot.recordId} · {stamp(audit.data.snapshot.recordedAt)} · {t('型', 'Type')} {audit.data.snapshot.schemaType ?? t('不明', 'Unknown')} · {t('保存時の状態', 'Saved status')} {audit.data.snapshot.savedStatus ?? t('不明', 'Unknown')} · {t('記録された検証指摘数', 'Recorded validation issues')} {audit.data.snapshot.validationIssueCount ?? t('不明', 'Unknown')}</p>
-        ) : <p>{t('保存した JSON-LD の証拠がありません。', 'No saved JSON-LD evidence is available.')}</p>}
+          <p>{local(sources[audit.data.snapshot.provenance.source])} · {stamp(audit.data.snapshot.provenance.timestamp)} · {t('型', 'Type')} {audit.data.snapshot.schemaType ?? t('不明', 'Unknown')}</p>
+        ) : <p>{t('所有者が入力した JSON-LD はありません。', 'Owner-supplied JSON-LD is unknown.')}</p>}
         <dl>
           {audit.data.checks.map((check) => (
             <div key={check.field}>
               <dt><strong>{local(fields[check.field])} · {local(statuses[check.status])}</strong></dt>
-              <dd>{check.owned ? <>
-                {check.owned.source === 'workspace_profile' ? t('保存済みプロフィール', 'Saved workspace profile') : t('店舗設定', 'Store settings')}
-                {check.owned.inputSource ? ` (${inputSources[check.owned.inputSource]?.[locale === 'ja' ? 0 : 1] ?? check.owned.inputSource})` : ''}
-                {' · '}{stamp(check.owned.recordedAt)}{' · '}{check.owned.value}
-              </> : t('店舗側の値は不明', 'Owned value unknown')}</dd>
+              <dd>{check.owned
+                ? <>{local(sources[check.owned.provenance.source])} · {stamp(check.owned.provenance.timestamp)} · {check.owned.value}</>
+                : t('店舗側の値は不明', 'Owned value unknown')}</dd>
               <dd>JSON-LD · {check.jsonLdValue ?? '—'}</dd>
             </div>
           ))}
         </dl>
         <h3>{t('公開情報の確認', 'External checks')}</h3>
-        <ul>
-          {audit.data.externalChecks.map(({ check, status }) => (
-            <li key={check}>{local(checks[check])} · {local(statuses[status])}</li>
-          ))}
-        </ul>
+        <ul>{audit.data.externalChecks.map(({ check, status }) => (
+          <li key={check}>{local(checks[check])} · {local(statuses[status])}</li>
+        ))}</ul>
         <p>{t('公開情報の確認には別途証跡が必要です。', 'External checks require separate evidence.')}</p>
       </> : null}
     </Panel>
   )
+}
+
+export function LocalAuditPage() {
+  const { text } = useI18n()
+  const storeId = useActiveStoreId()
+  return <div className="owner-page">
+    <PageTitle title={text({ ja: 'ローカル SEO・AIO 監査', en: 'Local SEO and AIO audit' })} />
+    <LocalAuditPanel storeId={storeId} />
+  </div>
 }

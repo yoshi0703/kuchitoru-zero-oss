@@ -4,13 +4,15 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { ApiError } from '../../shared/api/http'
 import type * as LocalEvidenceApi from './local-evidence-api'
 import { GeoGridPanel } from './GeoGridPanel'
-import { enqueueGrid, geoGridCsv, getGrid, listGrids, previewGrid, type GridPreview, type GridRunDetail } from './local-evidence-api'
+import { enqueueGrid, geoGridCsv, getGrid, getGridBudget, listGrids, previewGrid, saveGridBudget, type GridPreview, type GridRunDetail } from './local-evidence-api'
 
 vi.mock('../../shared/i18n', () => ({ useI18n: () => ({ locale: 'en' }) }))
 vi.mock('./local-evidence-api', async (importOriginal) => ({
   ...await importOriginal<typeof LocalEvidenceApi>(),
   enqueueGrid: vi.fn(),
   getGrid: vi.fn(),
+  getGridBudget: vi.fn(),
+  saveGridBudget: vi.fn(),
   listGrids: vi.fn(),
   previewGrid: vi.fn(),
 }))
@@ -28,17 +30,18 @@ const sample = {
   pendingCount: 0, observedCount: 1, tariff,
 }
 const detail: GridRunDetail = {
-  ...sample, previousRun: null,
+  ...sample, spec: { ...sample.spec, competitorPlaceId: 'SyntheticCompetitor' }, previousRun: null,
   points: [{
     row: 0, column: 0, latitude: 10, longitude: -20, status: 'completed', errorCode: null, position: null,
     observedAt: '2026-08-01T02:00:00Z', providerTaskId: 'synthetic-task', organicResults: 8,
-    previousPosition: null, previousObservedAt: null, previousProviderTaskId: null, previousOrganicResults: null, change: null,
+    competitorPosition: 4, previousPosition: null, previousObservedAt: null, previousProviderTaskId: null, previousOrganicResults: null, change: null,
   }],
 }
 
 beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(listGrids).mockResolvedValue([])
+  vi.mocked(getGridBudget).mockResolvedValue({ dailyUsdMicros: 10000, reservedUsdMicros: 0, reservedPoints: 0, dailyPointLimit: 49, canSet: true })
 })
 
 function openGrid() {
@@ -79,6 +82,23 @@ test('retries the accepted quote with the same key and shows evidence for an uno
   expect(vi.mocked(enqueueGrid).mock.calls[0]?.[3]).toBe(vi.mocked(enqueueGrid).mock.calls[1]?.[3])
   expect(await screen.findByRole('button', { name: '1, 1 · Not observed' })).toBeVisible()
   expect(screen.getByText('synthetic-task')).toBeVisible()
+  expect(screen.getByText('Competitor rank').nextElementSibling).toHaveTextContent('4')
+  expect(geoGridCsv(detail)).toContain('"SyntheticCompetitor","4"')
   expect(geoGridCsv(detail)).toContain('"\'=synthetic ""search"""')
   expect(geoGridCsv(detail)).toContain('"not_observed","","2026-08-01T02:00:00Z","synthetic-task"')
+})
+
+
+test('shows the store cap, saves a distinct budget, and keeps an over-budget quote disabled', async () => {
+  vi.mocked(saveGridBudget).mockResolvedValue({ dailyUsdMicros: 8000, reservedUsdMicros: 0, reservedPoints: 0, dailyPointLimit: 49, canSet: true })
+  vi.mocked(previewGrid).mockResolvedValue({ ...preview, blockedReason: 'GRID_BUDGET_LIMIT' })
+  openGrid()
+  const input = await screen.findByLabelText('Daily budget (USD)')
+  fireEvent.change(input, { target: { value: '0.008' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save budget' }))
+  await waitFor(() => expect(saveGridBudget).toHaveBeenCalledWith('synthetic-store', '0.008'))
+  requestPreview()
+  expect(await screen.findByText('This run would exceed the store’s daily budget.')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Accept estimate and queue run' })).toBeDisabled()
+  expect(enqueueGrid).not.toHaveBeenCalled()
 })

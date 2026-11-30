@@ -29,10 +29,44 @@ export function gridTariff(
     : null;
 }
 
+export function parseGridBudget(value: unknown) {
+  const amount = typeof value === "string" ? value.trim() : "";
+  if (!/^\d{1,3}(\.\d{1,6})?$/.test(amount)) {
+    throw appError(
+      "INVALID_GRID_BUDGET",
+      "店舗の日次予算を確認してください。",
+      400,
+    );
+  }
+  const micros = Math.round(Number(amount) * 1_000_000);
+  if (micros < 1 || micros > 490_000_000) {
+    throw appError(
+      "INVALID_GRID_BUDGET",
+      "店舗の日次予算を確認してください。",
+      400,
+    );
+  }
+  return micros;
+}
+
 const roundCoordinate = (value: number) => Number(value.toFixed(7)) || 0;
 
 export function planGrid(body: Record<string, unknown>) {
   const { size, spacingM, latitude, longitude } = body;
+  const competitorPlaceId = typeof body.competitorPlaceId === "string"
+    ? body.competitorPlaceId.trim()
+    : "";
+  if (
+    (body.competitorPlaceId !== undefined &&
+      typeof body.competitorPlaceId !== "string") ||
+    (competitorPlaceId && !/^[A-Za-z0-9_-]{10,255}$/.test(competitorPlaceId))
+  ) {
+    throw appError(
+      "INVALID_GRID_COMPETITOR",
+      "競合店の Place ID を確認してください。",
+      400,
+    );
+  }
   const keyword = typeof body.keyword === "string"
     ? body.keyword.trim().replace(/\s+/gu, " ")
     : "";
@@ -90,7 +124,14 @@ export function planGrid(body: Record<string, unknown>) {
       points.push({ row, column, latitude: pointLat, longitude: pointLng });
     }
   }
-  return { keyword, size, spacingM, ...center, points };
+  return {
+    keyword,
+    size,
+    spacingM,
+    ...center,
+    ...(competitorPlaceId ? { competitorPlaceId } : {}),
+    points,
+  };
 }
 
 export async function gridQuote(

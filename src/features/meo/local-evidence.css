@@ -51,3 +51,19 @@
 .local-evidence-audit ul {
   padding-inline-start: 1.3rem;
 }
+
+.local-evidence-editor fieldset {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.local-evidence-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+
+.local-evidence-check input {
+  width: auto;
+  flex: 0 0 auto;
+}
