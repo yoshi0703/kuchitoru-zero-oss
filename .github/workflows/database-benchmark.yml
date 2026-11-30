@@ -1,0 +1,32 @@
+name: Database benchmark
+on:
+  pull_request:
+    paths:
+      - 'benchmarks/store-survey-revisions/**'
+      - '.github/workflows/database-benchmark.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  survey-revisions:
+    name: Measure owner survey revision reads
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Prepare PostgreSQL 17
+        run: docker pull postgres:17.10-bookworm
+      - name: Run the three store sizes in an isolated container
+        run: python3 -B benchmarks/store-survey-revisions/run.py --output "$RUNNER_TEMP/benchmark"
+      - name: Preserve samples, percentiles and database counters
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: survey-revision-benchmark
+          path: ${{ runner.temp }}/benchmark
+          if-no-files-found: error
+          retention-days: 14
