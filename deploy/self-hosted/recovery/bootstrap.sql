@@ -4,7 +4,13 @@ create role authenticated;
 create role service_role bypassrls;
 
 create schema auth;
-create table auth.users (id uuid primary key, email text not null unique);
+create table auth.users (
+  id uuid primary key,
+  email text not null unique,
+  email_confirmed_at timestamptz,
+  banned_until timestamptz,
+  is_anonymous boolean not null default false
+);
 
 create function auth.jwt() returns jsonb
 language sql stable

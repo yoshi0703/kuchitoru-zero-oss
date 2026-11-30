@@ -11,3 +11,13 @@ description: Analyze first-party visitor reviews and feedback for a Kuchitoru Ze
 4. A `review` draft requires the visitor to be actively participating and choose to save their own exact wording. Call `create_draft` with `visitorParticipating: true`, verbatim `visitorText`, the store ID, and the first-party record. Stop if participation, evidence, or wording is uncertain. Leave authorship with the visitor and keep the draft internal. Invented or rewritten testimonials are outside this workflow.
 
 Use only first-party material. Report gaps in feedback access or provenance. For a requested draft, generate a new idempotency key, retain the same key and payload for an uncertain retry, and report the draft ID and status when returned.
+
+## Example
+
+**Request**
+
+> Summarize the consented QR feedback for Harbor Café in October 2026.
+
+**Sample output**
+
+> Six shared responses dated October 3–27 were available. Four mentioned clear signage and two raised wait times. The views of visitors who did not share feedback are unknown. This summary is read-only.
