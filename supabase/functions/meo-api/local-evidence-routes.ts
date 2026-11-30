@@ -267,15 +267,19 @@ export function registerLocalEvidenceRoutes(
     success(
       c,
       auditLocalEvidence(
-        await run<JsonObject>(c, "internal_meo_local_audit_inputs", {}),
+        await run<JsonObject>(c, "internal_meo_local_audit_faq_inputs", {}),
         new Date((deps.now ?? Date.now)()).toISOString(),
       ),
     ));
   app.put(`${BASE}/local-audit`, async (c) => {
     const key = requireMutationKey(c);
-    const input = parseAuditInputs(await readJsonObject(c, 52_000));
+    const input = parseAuditInputs(await readJsonObject(c, 62_000));
     const hashes = await requestHashes(key, c.req.method, c.req.path, input);
-    const saved = await run<JsonObject>(c, "internal_meo_local_audit_save", {
+    const operation = input.faq
+      ? "internal_meo_local_audit_faq_save"
+      : "internal_meo_local_audit_save";
+    const saved = await run<JsonObject>(c, operation, {
+      ...(input.faq ? { p_faq: input.faq } : {}),
       p_expected_revision: input.expectedRevision,
       p_nap: input.nap,
       p_jsonld: input.jsonLd,

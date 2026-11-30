@@ -5,7 +5,8 @@ import { ApiError } from '../../shared/api/http'
 import { useI18n } from '../../shared/i18n'
 import { Button, Notice, PageTitle, Panel } from '../../shared/ui/ui'
 import { ownerStorePath, useActiveStoreId } from '../owner/store-scope'
-import { getLocalAudit, saveLocalAudit, type AuditInput, type LocalAudit } from './local-evidence-api'
+import { getLocalAudit, saveLocalAudit, type AuditInput, type FaqEvidence, type LocalAudit } from './local-evidence-api'
+import { FaqAuditFields, FaqAuditFinding } from './LocalAuditFaq'
 import './local-evidence.css'
 
 const fields = {
@@ -38,6 +39,13 @@ const sources = {
 
 const auditFields = ['name', 'address', 'phone', 'website'] as const
 const settingsFields = ['name', 'address', 'website'] as const
+
+function faqFromForm(form: FormData): FaqEvidence | undefined {
+  const sourceUrl = String(form.get('faqSourceUrl') ?? '').trim()
+  const question = String(form.get('faqQuestion') ?? '').trim()
+  const answer = String(form.get('faqAnswer') ?? '').trim()
+  return sourceUrl || question || answer ? { sourceUrl, question, answer } : undefined
+}
 
 function LocalAuditEditor({ storeId, initial }: { storeId: string; initial: NonNullable<LocalAudit['editor']> }) {
   const { locale } = useI18n()
@@ -81,7 +89,8 @@ function LocalAuditEditor({ storeId, initial }: { storeId: string; initial: NonN
       }
     }
     setInvalidJson(false)
-    save.mutate({ nap, jsonLd, verifySettings: settingsConfirmed })
+    const faq = faqFromForm(form)
+    save.mutate({ nap, jsonLd, ...(faq ? { faq } : {}), verifySettings: settingsConfirmed })
   }
 
   return (
@@ -99,6 +108,7 @@ function LocalAuditEditor({ storeId, initial }: { storeId: string; initial: NonN
         <label>{t('自社で管理する JSON-LD（任意）', 'Business-owned JSON-LD (optional)')}
           <textarea name="jsonLd" rows={6} maxLength={40000} defaultValue={initial.jsonLd ? JSON.stringify(initial.jsonLd, null, 2) : ''} />
         </label>
+        <FaqAuditFields initial={initial.faq} />
         <p><Link to={ownerStorePath(storeId, '/store')}>{t('現在の店舗設定を確認', 'Review current store settings')}</Link></p>
         {initial.settingsToConfirm && initial.settingsVersion ? <div className="local-evidence-settings">
           <p>{t('申告対象となる現在の店舗設定', 'Store settings to attest to')}</p>
@@ -170,9 +180,13 @@ export function LocalAuditPanel({ storeId }: { storeId: string }) {
             </div>
           ))}
         </dl>
+        <FaqAuditFinding comparison={audit.data.faqComparison} />
         <h3>{t('公開情報の確認', 'External checks')}</h3>
         <ul>{audit.data.externalChecks.map(({ check, status }) => (
-          <li key={check}>{local(checks[check])} · {local(statuses[status])}</li>
+          <li key={check}>
+            <span>{local(checks[check])} · {local(statuses[status])}</span>
+            {check === 'ai_visibility' ? <div>{t('外部 AI 回答での推奨', 'Recommendations in third-party AI answers')} · {local(statuses.unknown)}</div> : null}
+          </li>
         ))}</ul>
       </> : null}
     </Panel>
