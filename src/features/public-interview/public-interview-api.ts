@@ -27,6 +27,7 @@ const sessionSchema = z.object({
 
 const turnSchema = z.object({
   withdrawalReceipt: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  complaintWithdrawalReceipt: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   answerSaved: z.literal(true),
   turnCount: z.number().int().min(0).max(8),
   maxTurns: z.literal(8),
@@ -71,6 +72,8 @@ export type ReviewResult = z.infer<typeof reviewSchema>
 export type ResumeResult = z.infer<typeof resumeSchema>
 export type ConsentChoice = { version: 1; allow: true; questionId?: string; reviewParticipation?: true }
 
+export type ComplaintConsentChoice = { version: 1; allow: true; questionId: string }
+
 export async function getPublicStore(publicSlug: string): Promise<PublicStore> {
   const data = await apiRequest<unknown>(`/public-interview/stores/${encodeURIComponent(publicSlug)}`)
   return publicStoreSchema.parse(data)
@@ -106,6 +109,7 @@ export async function saveInterviewTurn(input: {
   body: {
     kind: 'survey'
     developerConsent?: ConsentChoice
+    complaintConsent?: ComplaintConsentChoice
     surveyRevision: number
     answers: Record<string, {
       type: SurveyQuestionType
