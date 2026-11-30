@@ -3,10 +3,10 @@
 [日本語](recovery.md)
 
 This rehearsal exercises the Community database on synthetic data. It needs an
-unprivileged shell and preinstalled PostgreSQL 16 or newer server and client
+unprivileged shell and PostgreSQL 17 server and client
 tools, including the `pgcrypto` extension. The rehearsal runs without network
-access. The GitHub Actions workflow runs on manual dispatch and uses the
-PostgreSQL binaries already installed on its Ubuntu runner.
+access. GitHub Actions runs it on relevant pull requests and on manual dispatch.
+The PostgreSQL container has a read-only checkout and no network access during the rehearsal.
 
 From the repository root, run:
 

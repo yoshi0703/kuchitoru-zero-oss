@@ -40,6 +40,7 @@ work_dir=$(cd "$work_dir" && pwd -P)
 data_dir="$work_dir/data"
 socket_dir="$work_dir/socket"
 archive="$work_dir/community.dump"
+: > "$work_dir/pgpass"
 
 local_command() {
   env -i PATH=/usr/bin:/bin LC_ALL=C PSQLRC=/dev/null "$@"
@@ -66,7 +67,7 @@ db_command() {
   database=$1
   shift
   local_command PGHOST="$socket_dir" PGPORT=5432 PGUSER=postgres PGDATABASE="$database" \
-    PGPASSFILE=/dev/null PGCONNECT_TIMEOUT=5 "$@"
+    PGPASSFILE="$work_dir/pgpass" PGCONNECT_TIMEOUT=5 "$@"
 }
 
 sql() {

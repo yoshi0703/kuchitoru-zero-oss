@@ -1,6 +1,13 @@
 name: Disaster recovery rehearsal
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/recovery.yml'
+      - 'deploy/self-hosted/migrate.sh'
+      - 'deploy/self-hosted/recovery/**'
+      - 'scripts/test-disaster-recovery*.sh'
+      - 'supabase/migrations/**'
   workflow_dispatch:
 
 permissions:
@@ -10,8 +17,6 @@ jobs:
   rehearsal:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    env:
-      RECOVERY_PG_BIN: /usr/lib/postgresql/16/bin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -19,4 +24,10 @@ jobs:
       - name: Check the disposable database guards
         run: scripts/test-disaster-recovery-guards.sh
       - name: Rehearse an offline backup, restore, and failed upgrade
-        run: scripts/test-disaster-recovery.sh --disposable
+        run: |
+          docker run --rm --network none --read-only --user postgres \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/repo,readonly" \
+            --tmpfs /tmp:rw,mode=1777 --workdir /repo \
+            --env RECOVERY_PG_BIN=/usr/lib/postgresql/17/bin \
+            --entrypoint /bin/sh postgres:17.12-bookworm \
+            scripts/test-disaster-recovery.sh --disposable
