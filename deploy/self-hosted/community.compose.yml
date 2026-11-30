@@ -4,6 +4,14 @@ services:
     volumes:
       - community-db-data:/var/lib/postgresql/data
 
+  supavisor:
+    # The image sets RLIMIT_NOFILE to 100000 before starting migrations.
+    # Set the container limit explicitly so it starts with lower daemon defaults.
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+
   functions:
     volumes:
       - ../../../supabase/functions:/home/deno/functions:ro,z

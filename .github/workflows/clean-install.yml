@@ -1,0 +1,45 @@
+name: Clean self-host installation
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/clean-install.yml'
+      - '.github/scripts/*clean-install.mjs'
+      - 'scripts/self-host.sh'
+      - 'deploy/self-hosted/**'
+      - 'Dockerfile'
+      - 'docker/**'
+      - 'supabase/migrations/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    name: Install the official Compose bundle from an empty checkout
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      COMPOSE_PROJECT_NAME: community-ci-install
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24.19.0
+      - name: Bootstrap and validate the pinned bundle
+        run: |
+          test ! -e deploy/self-hosted/supabase
+          ./scripts/self-host.sh bootstrap
+          ./scripts/self-host.sh config
+      - name: Start the distribution on the disposable runner
+        run: ./scripts/self-host.sh up
+      - name: Check the pooler, web app, authentication, functions and empty store list
+        run: node .github/scripts/check-clean-install.mjs
+      - name: Classify startup or endpoint failures
+        if: ${{ failure() && hashFiles('deploy/self-hosted/supabase/.supabase-version') != '' }}
+        run: node .github/scripts/diagnose-clean-install.mjs
+      - name: Stop the disposable installation
+        if: ${{ always() && hashFiles('deploy/self-hosted/supabase/.supabase-version') != '' }}
+        run: ./scripts/self-host.sh down
