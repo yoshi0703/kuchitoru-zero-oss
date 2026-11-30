@@ -151,7 +151,7 @@ Deno.test("Community capabilities and version expose no installer secrets", asyn
       (provider) => ({ provider, available: false }),
     ),
     integrations: {
-      googleBusiness: true,
+      googleBusiness: false,
       instagram: true,
       dataForSeo: true,
     },
