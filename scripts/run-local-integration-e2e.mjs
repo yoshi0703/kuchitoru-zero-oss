@@ -151,6 +151,8 @@ try {
     ),
     KUCHITORU_INTEGRATION_TURNSTILE_SECRET: turnstileSecret,
     KUCHITORU_INTEGRATION_TURNSTILE_TOKEN: turnstileToken,
+    KUCHITORU_INTEGRATION_DEVELOPER_TURNSTILE_TOKENS: Array.from({ length: 3 }, () =>
+      randomBytes(32).toString('base64url')).join(','),
   }
   const result = spawnSync(
     'corepack',

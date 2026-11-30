@@ -21,7 +21,7 @@
     "test:edge": "deno test --frozen --config supabase/functions/deno.json --allow-env supabase/functions",
     "format:edge": "deno fmt --check supabase/functions",
     "lint:edge": "deno lint supabase/functions",
-    "typecheck:edge": "deno check --frozen --config supabase/functions/deno.json supabase/functions/main/index.ts supabase/functions/owner-api/index.ts supabase/functions/meo-api/index.ts supabase/functions/meo-workspace/index.ts supabase/functions/meo-jobs/index.ts supabase/functions/public-interview/index.ts",
+    "typecheck:edge": "deno check --frozen --config supabase/functions/deno.json supabase/functions/main/index.ts supabase/functions/owner-api/index.ts supabase/functions/meo-api/index.ts supabase/functions/meo-workspace/index.ts supabase/functions/meo-jobs/index.ts supabase/functions/public-interview/index.ts supabase/functions/developer-api/index.ts",
     "test:db": "supabase test db --local supabase/tests/database",
     "test:e2e": "playwright test",
     "test:e2e:integration": "node scripts/run-local-integration-e2e.mjs",
@@ -56,7 +56,7 @@
     "react-use-measure": "2.1.7",
     "tailwind-merge": "3.6.0",
     "workbox-window": "7.4.1",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -70,9 +70,9 @@
     "@types/react": "19.2.17",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "6.0.3",
-    "@vitest/coverage-v8": "4.1.10",
+    "@vitest/coverage-v8": "4.1.12",
     "deno": "2.9.2",
-    "eslint": "10.9.1",
+    "eslint": "10.15.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "eslint-plugin-react-refresh": "0.5.3",
     "globals": "17.7.0",
@@ -81,9 +81,9 @@
     "supabase": "2.109.1",
     "tailwindcss": "4.3.2",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.63.0",
-    "vite": "8.2.2",
+    "typescript-eslint": "8.73.0",
+    "vite": "8.2.4",
     "vite-plugin-pwa": "1.3.0",
-    "vitest": "4.1.10"
+    "vitest": "4.1.12"
   }
 }

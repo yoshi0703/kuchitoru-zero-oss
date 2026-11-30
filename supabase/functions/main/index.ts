@@ -1,6 +1,7 @@
 import * as jose from "jose";
 
 const COMMUNITY_FUNCTIONS = new Set([
+  "developer-api",
   "meo-api",
   "meo-jobs",
   "meo-workspace",
@@ -82,7 +83,12 @@ export function createMainHandler(input: {
   env: Record<string, string>;
 }): (request: Request) => Promise<Response> {
   return async (request) => {
-    if (request.method !== "OPTIONS" && input.env.VERIFY_JWT === "true") {
+    const pathname = new URL(request.url).pathname;
+    const serviceName = communityFunctionName(pathname);
+    if (
+      request.method !== "OPTIONS" && input.env.VERIFY_JWT === "true" &&
+      serviceName !== "developer-api"
+    ) {
       let token: string;
       try {
         token = bearerToken(request);
@@ -94,11 +100,9 @@ export function createMainHandler(input: {
       }
     }
 
-    const pathname = new URL(request.url).pathname;
     if (pathname === "/" || pathname === "") {
       return json(400, { msg: "Missing function name" });
     }
-    const serviceName = communityFunctionName(pathname);
     if (!serviceName) {
       return json(404, { msg: "Function not found" });
     }

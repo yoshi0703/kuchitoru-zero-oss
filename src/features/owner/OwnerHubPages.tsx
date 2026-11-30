@@ -320,5 +320,15 @@ export function SettingsHubPage() {
     },
   ]
 
+  if (storeQuery.data) {
+    items.push({
+      id: 'developer-evidence',
+      to: ownerStorePath(storeId, '/developer-evidence'),
+      icon: ClipboardList,
+      title: text({ ja: '開発者APIの根拠データ', en: 'Developer API evidence' }),
+      status: '',
+    })
+  }
+
   return <GroupedHubPage title={text({ ja: '設定', en: 'Settings' })} items={items} label={text({ ja: '設定メニュー', en: 'Settings menu' })} />
 }
