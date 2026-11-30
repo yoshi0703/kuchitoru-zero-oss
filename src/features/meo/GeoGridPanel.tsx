@@ -5,6 +5,7 @@ import { useI18n, type Locale } from '../../shared/i18n'
 import { createIdempotencyKey } from '../../shared/lib/idempotency'
 import { Button, Notice, Panel } from '../../shared/ui/ui'
 import { enqueueGrid, geoGridCsv, getGrid, getGridBudget, listGrids, previewGrid, saveGridBudget, type GridPoint, type GridRunDetail } from './local-evidence-api'
+import { GridSchedulePanel } from './GridSchedulePanel'
 import './local-evidence.css'
 
 const reasons: Record<string, [string, string]> = {
@@ -218,6 +219,14 @@ export function GeoGridPanel({ storeId }: { storeId: string }) {
             {t('料金を確認して計測を予約', 'Accept estimate and queue run')}
           </Button>
         </div>
+      ) : null}
+      {budget.data?.canSet ? (
+        <GridSchedulePanel
+          key={storeId}
+          storeId={storeId}
+          preview={quote}
+          dailyBudget={budget.data.dailyUsdMicros}
+        />
       ) : null}
       {enqueue.isSuccess ? <Notice tone="success">{t('計測をキューに登録しました。', 'Grid run queued.')}</Notice> : null}
       {enqueue.isError ? <Notice tone="error">{errorText(enqueue.error)}</Notice> : null}

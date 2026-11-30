@@ -50,6 +50,7 @@ function optionalGroup(
 
 export async function buildMeoJobsApp(
   env: Record<string, string | undefined>,
+  readGridTariff = () => gridTariff(env),
 ) {
   if (env.MEO_JOBS_ENABLED !== "true") throw new Error("MEO_JOBS_DISABLED");
   const schedulerToken = required(env, "MEO_JOBS_TOKEN", 32);
@@ -67,6 +68,17 @@ export async function buildMeoJobsApp(
     "GOOGLE_BUSINESS_CLIENT_SECRET",
     "GOOGLE_BUSINESS_REDIRECT_URI",
   ]);
+  const geoGrid = createGeoGridWorker({
+    repository: rpc,
+    credentialCipher,
+    client: (credential) =>
+      new DataForSeoClient({
+        ...credential,
+        // Never forward a grid request or its BYOK credentials to a redirect.
+        fetcher: (input, init) => fetch(input, { ...init, redirect: "error" }),
+      }),
+    tariff: readGridTariff,
+  });
   return createMeoJobsApp({
     schedulerToken,
     repository: () => repository,
@@ -79,12 +91,18 @@ export async function buildMeoJobsApp(
       })
       : undefined,
     dataForSeoFactory: (credential) => new DataForSeoClient(credential),
-    geoGrid: createGeoGridWorker({
-      repository: rpc,
-      credentialCipher,
-      client: (credential) => new DataForSeoClient(credential),
-      tariff: gridTariff(env),
-    }),
+    geoGrid: {
+      ...geoGrid,
+      async claim(limit, workerId, leaseSeconds) {
+        // A recurring reservation failure must not block existing worker queues.
+        try {
+          await geoGrid.scheduleDue(limit);
+        } catch {
+          console.error("GRID_RECURRING_SCHEDULER_FAILED");
+        }
+        return await geoGrid.claim(limit, workerId, leaseSeconds, true);
+      },
+    },
     workerId: env.MEO_JOBS_WORKER_ID?.trim() || "meo-jobs",
     defaultLimit: boundedInteger(env.MEO_JOBS_BATCH_LIMIT, 10, 1, 25),
     leaseSeconds: boundedInteger(env.MEO_JOBS_LEASE_SECONDS, 180, 30, 600),
@@ -92,6 +110,15 @@ export async function buildMeoJobsApp(
 }
 
 if (import.meta.main) {
-  const app = await buildMeoJobsApp(Deno.env.toObject());
+  const app = await buildMeoJobsApp(
+    Deno.env.toObject(),
+    () =>
+      gridTariff({
+        MEO_GEO_GRID_TASK_USD: Deno.env.get("MEO_GEO_GRID_TASK_USD"),
+        MEO_GEO_GRID_TARIFF_REFERENCE: Deno.env.get(
+          "MEO_GEO_GRID_TARIFF_REFERENCE",
+        ),
+      }),
+  );
   Deno.serve(app.fetch);
 }
