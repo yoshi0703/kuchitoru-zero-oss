@@ -30,19 +30,22 @@ if (pooler.status !== 0 || pooler.stdout?.trim() !== '1') {
 }
 console.log('Verified the Supavisor session endpoint with a read-only SQL query.')
 
-async function request(path, { key, token, body } = {}) {
+async function request(path, { key, token, body, method, mutationKey, expectedStatus } = {}) {
   const response = await fetch(gateway + path, {
-    method: body ? 'POST' : 'GET',
+    method: method ?? (body ? 'POST' : 'GET'),
     headers: {
-      apikey: key,
+      ...(key && { apikey: key }),
       ...(token && { Authorization: `Bearer ${token}` }),
+      ...(mutationKey && { 'Idempotency-Key': mutationKey }),
       ...(body && { 'Content-Type': 'application/json' }),
     },
     body: body && JSON.stringify(body),
     redirect: 'error',
     signal: AbortSignal.timeout(60000),
   })
-  if (!response.ok) throw new Error(`${path.split('?')[0]} returned HTTP ${response.status}`)
+  if (expectedStatus !== undefined ? response.status !== expectedStatus : !response.ok) {
+    throw new Error(`${path.split('?')[0]} returned HTTP ${response.status}`)
+  }
   return response.json()
 }
 
@@ -73,3 +76,34 @@ assert.ok(version.data.dbSchemaVersion)
 const stores = await request('/functions/v1/owner-api/v2/stores', auth)
 assert.deepEqual(stores.data, [])
 console.log('Verified a clean Compose installation with the authenticated Community API.')
+
+const ownerBase = '/functions/v1/owner-api/v2'
+const scopedLocations = '/functions/v1/developer-api/v1/locations'
+const store = await request(`${ownerBase}/stores`, {
+  ...auth,
+  mutationKey: randomUUID(),
+  body: { name: 'Synthetic Compose QA store' },
+})
+const issued = await request(`${ownerBase}/developer-tokens`, {
+  ...auth,
+  expectedStatus: 201,
+  mutationKey: randomUUID(),
+  body: {
+    label: 'Compose smoke test',
+    locationIds: [store.data.id],
+    scopes: ['locations:read'],
+  },
+})
+assert.ok(typeof issued.data.secret === 'string' && issued.data.secret.length > 0)
+const developer = { token: issued.data.secret }
+const page = await request(scopedLocations, { ...developer, expectedStatus: 200 })
+assert.deepEqual(page.data.map(({ id }) => id), [store.data.id])
+assert.equal(page.data[0].provenance.source, 'location_registry')
+assert.equal(page.nextCursor, null)
+
+await request(`${ownerBase}/developer-tokens/${issued.data.token.id}`, {
+  ...auth, method: 'DELETE', mutationKey: randomUUID(), expectedStatus: 200,
+})
+const revoked = await request(scopedLocations, { ...developer, expectedStatus: 401 })
+assert.equal(revoked.error.code, 'UNAUTHORIZED')
+console.log('Verified developer token issuance, scoped access and revocation through the Compose gateway.')
