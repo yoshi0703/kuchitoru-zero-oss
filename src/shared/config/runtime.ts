@@ -41,7 +41,8 @@ const publicRuntimeConfig = resolvePublicRuntimeConfig(
 export const runtimeConfig = Object.freeze({
   ...publicRuntimeConfig,
   googleAuthEnabled: import.meta.env.VITE_GOOGLE_AUTH_ENABLED === 'true',
-  isE2ETestMode: import.meta.env.VITE_E2E_TEST_MODE === '1',
+  // Fixture consumers also gate on DEV so Vite can discard their test branches.
+  isE2ETestMode: import.meta.env.DEV && import.meta.env.VITE_E2E_TEST_MODE === '1',
 })
 
 export const hasSupabaseConfiguration =

@@ -1,0 +1,58 @@
+name: Browser compatibility
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: browser-compat-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  browser-compat:
+    name: Chromium, Firefox, WebKit, and mobile Chromium
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CI: 'true'
+      DO_NOT_TRACK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+        with:
+          run_install: false
+          version: 10.34.4
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          cache: pnpm
+          node-version: 24.19.0
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/assert-no-external-api-env.mjs
+      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+      # These checks intercept the synthetic survey in Playwright. The real
+      # local Supabase integration runs separately in ci.yml.
+      - name: Run compatibility and screenshot checks
+        env:
+          PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/kuchitoru-browser-compat
+        run: >-
+          pnpm exec playwright test e2e/browser-compat.spec.ts
+          --project=chromium --project=firefox --project=webkit --project=mobile-chromium
+      - name: Upload synthetic survey screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: synthetic-survey-browser-screenshots
+          path: ${{ runner.temp }}/kuchitoru-browser-compat/test-results/**/browser-compat-*.png
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verify the production build excludes dev fixtures
+        env:
+          VITE_APP_ORIGIN: http://127.0.0.1:4173
+          VITE_SUPABASE_URL: http://127.0.0.1:56321
+        run: |
+          pnpm build
+          node scripts/verify-production-fixtures.mjs
