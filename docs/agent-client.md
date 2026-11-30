@@ -19,16 +19,16 @@ For automation, pipe a token directly from your secret manager into `auth login 
 
 ## CLI
 
-`kuchitoru.mjs --help` lists commands. `kuchitoru.mjs operations` lists the input and output schemas from the MCP registry. Use `<operation> --help` for a single operation.
+`kuchitoru.mjs --help` lists commands. `kuchitoru.mjs operations` lists the input and output schemas from the MCP registry. Use `<operation> --help` for a single operation. Set the example ID variables to UUIDs from your authorized location, proposal, and evidence records.
 
 ```sh
-./packages/agent-client/bin/kuchitoru.mjs location --location-id demo-location
-./packages/agent-client/bin/kuchitoru.mjs feedback --location-id demo-location --limit 10
-./packages/agent-client/bin/kuchitoru.mjs feedback --location-id demo-location --limit 10 --cursor 'cursor-from-previous-page'
-./packages/agent-client/bin/kuchitoru.mjs proposal --location-id demo-location --proposal-id demo-proposal
+./packages/agent-client/bin/kuchitoru.mjs location --location-id "$kuchitoru_location_id"
+./packages/agent-client/bin/kuchitoru.mjs feedback --location-id "$kuchitoru_location_id" --limit 10
+./packages/agent-client/bin/kuchitoru.mjs feedback --location-id "$kuchitoru_location_id" --limit 10 --cursor "$kuchitoru_next_cursor"
+./packages/agent-client/bin/kuchitoru.mjs proposal --location-id "$kuchitoru_location_id" --proposal-id "$kuchitoru_proposal_id"
 ```
 
-List operations accept a positive integer `limit` and an opaque `cursor`. Pass the last response’s `nextCursor` unchanged. A null cursor ends pagination. The CLI writes successful JSON to stdout and an error envelope to stderr. Exit code `2` indicates invalid usage or operation arguments. Exit code `1` indicates a runtime failure.
+List operations accept a `limit` from 1 to 100 and an opaque `cursor`. Set `kuchitoru_next_cursor` to the last response’s `nextCursor` for the same location and collection. A null cursor ends pagination. The CLI writes successful JSON to stdout and an error envelope to stderr. Exit code `2` indicates invalid usage or operation arguments. Exit code `1` indicates a runtime failure.
 
 Mutation input comes from `--input path.json` or `--input -` for stdin. The following synthetic example records a proposal for operator review.
 
@@ -36,11 +36,11 @@ Mutation input comes from `--input path.json` or `--input -` for stdin. The foll
 kuchitoru_idempotency_key=$(node -p 'require("node:crypto").randomUUID()')
 ./packages/agent-client/bin/kuchitoru.mjs create-proposal --input - <<JSON
 {
-  "locationId": "demo-location",
+  "locationId": "$kuchitoru_location_id",
   "idempotencyKey": "$kuchitoru_idempotency_key",
   "title": "Review entrance signage",
   "summary": "Check whether the hours sign is visible from the sidewalk.",
-  "evidence": [{"id": "demo-feedback", "source": "first_party"}]
+  "evidence": [{"id": "$kuchitoru_evidence_id", "source": "first_party"}]
 }
 JSON
 ```
@@ -49,20 +49,52 @@ Generate a fresh key, preferably a UUID, for each new mutation. The client sends
 
 ## Local MCP
 
-Launch the server as a stdio child process on the same machine and under the same account as the credential file. Example Codex configuration using an absolute checkout path.
+Run the server as a local stdio child process on the same machine and under the same account as the credential file. Replace the absolute checkout path in these examples.
 
-```toml
-[mcp_servers.kuchitoru]
-command = "node"
-args = ["/absolute/path/to/kuchitoru-zero-oss/packages/agent-client/bin/kuchitoru-mcp.mjs"]
+### Codex CLI
+
+Register the local process with the Codex CLI. [Codex MCP documentation](https://developers.openai.com/codex/mcp)
+
+```sh
+codex mcp add kuchitoru -- node /absolute/path/to/kuchitoru-zero-oss/packages/agent-client/bin/kuchitoru-mcp.mjs
 ```
 
-Use the host’s equivalent local stdio settings when it uses another config format. Pass `KUCHITORU_CONFIG` as a path in the host’s process environment only when using a separate credential file. Credential entry happens through the CLI.
+### Claude Code
+
+Select the local stdio transport. [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp)
+
+```sh
+claude mcp add --transport stdio kuchitoru -- node /absolute/path/to/kuchitoru-zero-oss/packages/agent-client/bin/kuchitoru-mcp.mjs
+```
+
+### Cursor
+
+Add the server to `.cursor/mcp.json` for a project or `~/.cursor/mcp.json` for your account. [Cursor MCP documentation](https://prod.cursor.com/docs/mcp)
+
+```json
+{
+  "mcpServers": {
+    "kuchitoru": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/absolute/path/to/kuchitoru-zero-oss/packages/agent-client/bin/kuchitoru-mcp.mjs"]
+    }
+  }
+}
+```
+
+Pass `KUCHITORU_CONFIG` as a path in the server’s environment only when using a separate credential file. Credential entry happens through the CLI. Project tests cover the CLI and MCP protocol using synthetic fixtures. Interactive host sessions are outside the test coverage.
+
+### ChatGPT
+
+ChatGPT documents public HTTPS Streamable HTTP MCP endpoints and Secure MCP Tunnel for eligible workspaces connecting to private stdio or HTTP MCP servers. Kuchitoru provides only the local stdio process. Remote MCP hosting and tunnel provisioning are outside this project. [ChatGPT connection documentation](https://developers.openai.com/plugins/deploy/connect-chatgpt) [Secure MCP Tunnel documentation](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+
+### Protocol
 
 The server reads and writes one JSON-RPC message per line. The host sends `initialize` and then the `notifications/initialized` notification before tool discovery or execution. For example, after initialization the host can send:
 
 ```json
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_feedback","arguments":{"locationId":"demo-location","limit":10}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_feedback","arguments":{"locationId":"<authorized location UUID>","limit":10}}}
 ```
 
 For MCP versions from `2025-06-18`, `tools/list` advertises an `outputSchema` for each tool. Successful calls return a `structuredContent` object validated against that schema and carry the same JSON in a text content block. Older versions receive the text block. Developer API failures use `isError: true` with an error envelope in text. Malformed RPC messages, unknown tools, and invalid tool arguments receive JSON-RPC errors.
@@ -90,11 +122,11 @@ Single responses use `{data: {...}}`. Lists use `{data: [...], nextCursor: strin
 
 Draft, proposal, and report inputs require a nonempty `evidence` array of `{id, source: "first_party"}` references for the selected location. Use IDs from the operator’s authorized records. Drafts accept `type` values `review`, `review_reply`, or `post`. A `review` additionally requires `visitorParticipating: true` and the participating visitor’s verbatim `visitorText`. The client checks that the returned draft text is identical. The operator’s API must verify evidence ownership, source, and participation. Preserve the visitor’s authorship and choice throughout. For a reply or post, use only the evidence references. Proposals and reports include `title` and `summary`.
 
-The client projects responses to the fields in [the operation registry](../packages/agent-client/src/operations.mjs). Location results require `id`, `status`, and a structured `provenance` object with `firstParty: true`, `source: "location_registry"`, a `timestamp`, and `unknown: false`. The other content projections require `provenance: "first_party"` for feedback, analysis, rankings, audits, improvement items, drafts, proposals, and reports. History exposes normalized metadata. An unrecognized provenance or invalid response shape stops the operation. The configured API is responsible for providing accurate provenance. Drafts and proposals are internal records for operator review. The registry contains only the tabled operations.
+The client projects responses to the fields in [the operation registry](../packages/agent-client/src/operations.mjs). Location results require `id`, `status`, and structured `provenance`. Other operations carry `provenance: "first_party"`, a recognized source, an observation timestamp, and an explicit `unknown` flag. Audit checks can report unknown coverage, and a null ranking indicates an observation without a measured rank. Feedback contains only consented QR responses. Review participation is a separate choice, and a withdrawal removes the response from subsequent reads and invalidates dependent replays. The registry contains the 12 canonical operations in the table.
 
-Stream D’s synthetic tests exercise the frozen routes, pagination, mutation fields, and response projections above. A provisional check against Stream C `ebb4933b0679b5244a9a8ddce13b82c85861eaec` verified location paging, status, structured provenance, and scoped token behavior. That intermediate C commit uses top-level proposal and report routes with fixed status payloads. It returns `422 ENDPOINT_UNAVAILABLE` for feedback, feedback analysis, rankings, audit, improvements, history, and drafts on its own routes. Stream D’s store-scoped paths for those operations return `404` against the intermediate API.
+Stream D targets the canonical routes in Stream C `a8027a13fa3c5e730f42ec05d4f5d65ff6671037`. Scope or evidence restrictions can still prevent an operation for a particular location. The client surfaces the API error and requires valid first-party results.
 
-The local Playwright case in `e2e/agent-platform.integration.ts` uses explicitly confirmed synthetic users. It checks store isolation, token revocation, and the CLI and MCP location contracts. Final C and E commits are required to verify consented QR feedback, evidence, draft availability, and signed event metadata in integration CI.
+The local Playwright case in `e2e/agent-platform.integration.ts` uses explicitly confirmed synthetic users. It checks the required OpenAPI routes, store isolation, token revocation, QR submissions with and without consent, draft replay and withdrawal, and CLI and MCP response shapes. On a combined C+D checkout, the existing `test:e2e:integration` CI step runs this case alongside the owner and developer API suites. Signed event metadata and delivery verification require the aligned Stream E commit.
 
 ## Agent Skills
 

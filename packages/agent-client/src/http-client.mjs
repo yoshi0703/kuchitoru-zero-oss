@@ -108,6 +108,11 @@ export async function callDeveloperApi(loadCredentials, name, input) {
   if (!result || containsCredential(result, token)) {
     throw new ClientError('INVALID_RESPONSE', 'The Developer API returned an unexpected or unsafe response.')
   }
+  const resultLocation = name === 'location' ? result.data.id : result.data.locationId
+  if ((resultLocation && resultLocation.toLowerCase() !== args.locationId.toLowerCase()) ||
+      (name === 'proposal' && result.data.id.toLowerCase() !== args.proposalId.toLowerCase())) {
+    throw new ClientError('INVALID_RESPONSE', 'The Developer API returned a record outside the requested scope.')
+  }
   if (name === 'create_draft' && result.data.type !== args.type) {
     throw new ClientError('INVALID_RESPONSE', 'The Developer API returned a different draft type.')
   }

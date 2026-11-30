@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { validate } from '../src/schema.mjs'
-import { api, evidence, fixture, key, locationRecord, mcpSession, one, page, token } from './fixture.mjs'
+import { api, artifactRecord, draftRecord, evidence, fixture, ids, key, locationRecord, mcpSession, one, page, token } from './fixture.mjs'
 
 const initialization = (protocolVersion) => ({
   id: 'init', method: 'initialize', params: {
@@ -11,9 +11,9 @@ const initialization = (protocolVersion) => ({
 
 test('MCP negotiates and gates the handshake, lists schemas, and executes only valid operations', { timeout: 10_000 }, async (t) => {
   const { env, requests } = await fixture(t, (req) => {
-    if (req.url.startsWith(`${api}/locations?`)) return page([locationRecord('demo')], 'opaque-fixture-cursor')
-    if (req.url.includes('/proposals')) return one({ id: 'proposal-1', status: 'pending', provenance: 'first_party' })
-    if (req.url.endsWith('/drafts')) return one({ id: 'draft-1', type: 'post', provenance: 'first_party' })
+    if (req.url.startsWith(`${api}/locations?`)) return page([locationRecord(ids.location)], 'opaque-fixture-cursor')
+    if (req.url.includes('/proposals')) return one(artifactRecord('proposal'))
+    if (req.url.endsWith('/drafts')) return one(draftRecord('post'))
     return [404, { error: { code: 'ENDPOINT_UNAVAILABLE', message: `Unexpected ${token}` } }]
   })
   const mcp = mcpSession(t, env)
@@ -39,17 +39,19 @@ test('MCP negotiates and gates the handshake, lists schemas, and executes only v
     'list_locations', 'get_location', 'list_feedback', 'get_feedback_analysis', 'list_rankings', 'get_location_audit',
     'list_improvements', 'list_location_history', 'create_draft', 'create_proposal', 'create_report', 'get_proposal',
   ])
-  assert.ok(tools.every((tool) => tool.inputSchema.additionalProperties === false))
+  assert.ok(tools.every(({ inputSchema }) => inputSchema.oneOf
+    ? inputSchema.oneOf.every((variant) => variant.additionalProperties === false)
+    : inputSchema.additionalProperties === false))
   assert.ok(tools.every((tool) => tool.outputSchema.type === 'object' && tool.outputSchema.additionalProperties === false))
   assert.deepEqual(tools.find((tool) => tool.name === 'list_locations').outputSchema.required, ['data', 'nextCursor'])
   assert.deepEqual(tools.find((tool) => tool.name === 'get_proposal').outputSchema.required, ['data'])
   assert.equal(tools.find((tool) => tool.name === 'create_proposal').annotations.readOnlyHint, false)
 
   for (const [name, args] of [
-    ['execute_proposal', { proposalId: 'proposal-1' }], ['constructor', {}],
-    ['get_location', { locationId: 'demo', provider: 'gbp' }], ['list_locations', null],
-    ['list_locations', { limit: '3' }], ['get_proposal', { proposalId: 'proposal-1' }],
-    ['locations', {}], ['create_draft', { locationId: 'demo', type: 'review', evidence, idempotencyKey: key }],
+    ['execute_proposal', { proposalId: ids.proposal }], ['constructor', {}],
+    ['get_location', { locationId: ids.location, provider: 'gbp' }], ['list_locations', null],
+    ['list_locations', { limit: '3' }], ['get_proposal', { proposalId: ids.proposal }],
+    ['locations', {}], ['create_draft', { locationId: ids.location, type: 'review', evidence, idempotencyKey: key }],
   ]) {
     mcp.send({ id: 'bad', method: 'tools/call', params: { name, arguments: args } })
     assert.equal((await mcp.receive()).error.code, -32602)
@@ -58,44 +60,44 @@ test('MCP negotiates and gates the handshake, lists schemas, and executes only v
 
   mcp.send({ id: 2, method: 'tools/call', params: { name: 'list_locations', arguments: { limit: 3 } } })
   const list = (await mcp.receive()).result
-  assert.deepEqual(list.structuredContent, { data: [locationRecord('demo')], nextCursor: 'opaque-fixture-cursor' })
+  assert.deepEqual(list.structuredContent, { data: [locationRecord(ids.location)], nextCursor: 'opaque-fixture-cursor' })
   assert.deepEqual(JSON.parse(list.content[0].text), list.structuredContent)
   assert.deepEqual(validate(tools.find((tool) => tool.name === 'list_locations').outputSchema, list.structuredContent),
     list.structuredContent)
   const proposal = { title: 'Synthetic proposal', summary: 'Review window signage.', evidence }
   mcp.send({
     id: 3, method: 'tools/call', params: {
-      name: 'create_proposal', arguments: { ...proposal, locationId: 'demo', idempotencyKey: key },
+      name: 'create_proposal', arguments: { ...proposal, locationId: ids.location, idempotencyKey: key },
     },
   })
   assert.deepEqual((await mcp.receive()).result.structuredContent, {
-    data: { id: 'proposal-1', status: 'pending', provenance: 'first_party' },
+    data: artifactRecord('proposal'),
   })
   assert.deepEqual(requests[1], {
-    method: 'POST', url: `${api}/locations/demo/proposals`, token: `Bearer ${token}`, key, body: proposal,
+    method: 'POST', url: `${api}/locations/${ids.location}/proposals`, token: `Bearer ${token}`, key, body: proposal,
   })
   mcp.send({ id: 4, method: 'tools/call', params: {
-    name: 'get_proposal', arguments: { locationId: 'demo', proposalId: 'proposal-1' },
+    name: 'get_proposal', arguments: { locationId: ids.location, proposalId: ids.proposal },
   } })
   const status = (await mcp.receive()).result
-  assert.deepEqual(status.structuredContent, { data: { id: 'proposal-1', status: 'pending', provenance: 'first_party' } })
+  assert.deepEqual(status.structuredContent, { data: artifactRecord('proposal') })
   assert.deepEqual(validate(tools.find((tool) => tool.name === 'get_proposal').outputSchema, status.structuredContent),
     status.structuredContent)
-  assert.equal(requests[2].url, `${api}/locations/demo/proposals/proposal-1`)
+  assert.equal(requests[2].url, `${api}/locations/${ids.location}/proposals/${ids.proposal}`)
   mcp.send({ id: 5, method: 'tools/call', params: {
-    name: 'create_draft', arguments: { locationId: 'demo', type: 'post', evidence, idempotencyKey: key },
+    name: 'create_draft', arguments: { locationId: ids.location, type: 'post', evidence, idempotencyKey: key },
   } })
   assert.deepEqual((await mcp.receive()).result.structuredContent,
-    { data: { id: 'draft-1', type: 'post', provenance: 'first_party' } })
+    { data: draftRecord('post') })
   assert.deepEqual(requests[3], {
-    method: 'POST', url: `${api}/locations/demo/drafts`, token: `Bearer ${token}`, key, body: { type: 'post', evidence },
+    method: 'POST', url: `${api}/locations/${ids.location}/drafts`, token: `Bearer ${token}`, key, body: { type: 'post', evidence },
   })
-  mcp.send({ id: 6, method: 'tools/call', params: { name: 'get_location_audit', arguments: { locationId: 'demo' } } })
+  mcp.send({ id: 6, method: 'tools/call', params: { name: 'get_location_audit', arguments: { locationId: ids.location } } })
   const unavailable = (await mcp.receive()).result
   assert.equal(unavailable.isError, true)
   assert.equal(unavailable.structuredContent, undefined)
   assert.equal(JSON.parse(unavailable.content[0].text).error.status, 404)
-  assert.deepEqual(requests.slice(4).map(({ url }) => url), [`${api}/locations/demo/audit`])
+  assert.deepEqual(requests.slice(4).map(({ url }) => url), [`${api}/locations/${ids.location}/audit`])
   await mcp.close()
 })
 
@@ -113,12 +115,12 @@ test('MCP returns safe tool errors on missing endpoints and supports older text 
   const list = (await mcp.receive()).result
   assert.deepEqual(JSON.parse(list.content[0].text), { data: [], nextCursor: null })
   assert.equal(list.structuredContent, undefined)
-  mcp.send({ id: 1, method: 'tools/call', params: { name: 'get_location_audit', arguments: { locationId: 'demo' } } })
+  mcp.send({ id: 1, method: 'tools/call', params: { name: 'get_location_audit', arguments: { locationId: ids.location } } })
   const reply = await mcp.receive()
   assert.equal(reply.result.isError, true)
   assert.equal(reply.result.structuredContent, undefined)
   assert.equal(JSON.parse(reply.result.content[0].text).error.status, 404)
   assert.ok(!reply.result.content[0].text.includes(token))
-  assert.deepEqual(requests.map(({ url }) => url), [`${api}/locations`, `${api}/locations/demo/audit`])
+  assert.deepEqual(requests.map(({ url }) => url), [`${api}/locations`, `${api}/locations/${ids.location}/audit`])
   await mcp.close()
 })

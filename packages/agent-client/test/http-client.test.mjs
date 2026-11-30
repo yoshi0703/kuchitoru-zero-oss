@@ -2,30 +2,49 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { loadCredentials, normalizeOrigin } from '../src/config.mjs'
 import { callDeveloperApi } from '../src/http-client.mjs'
-import { api, evidence, fixture, key, locationRecord, one, page, token } from './fixture.mjs'
+import {
+  api, artifactRecord, draftRecord, evidence, feedbackRecord, firstParty, fixture, ids, key,
+  locationRecord, one, page, timestamp, token,
+} from './fixture.mjs'
 
 test('the HTTP registry routes every read and write to the Developer API', async (t) => {
-  const location = { locationId: 'demo' }
+  const location = { locationId: ids.location }
   const write = { ...location, idempotencyKey: key }
   const body = { title: 'Synthetic title', summary: 'Synthetic summary', evidence }
-  const firstParty = { provenance: 'first_party' }
+  const path = `/locations/${ids.location}`
   const cases = [
     ['locations', {}, '/locations', page([])],
-    ['location', location, '/locations/demo', one(locationRecord('demo'))],
-    ['feedback', location, '/locations/demo/feedback', page([{ id: 'feedback-1', ...firstParty }])],
-    ['feedback_analysis', location, '/locations/demo/feedback/analysis', one(firstParty)],
-    ['rankings', location, '/locations/demo/rankings', page([{ keyword: 'café', rank: 4, ...firstParty }])],
-    ['audit', location, '/locations/demo/audit', one(firstParty)],
-    ['improvements', location, '/locations/demo/improvements', page([{ id: 'item-1', ...firstParty }])],
-    ['history', location, '/locations/demo/history', page([{ id: 'event-1' }])],
-    ['proposal', { ...location, proposalId: 'proposal-1' }, '/locations/demo/proposals/proposal-1',
-      one({ id: 'proposal-1', ...firstParty })],
-    ['create_draft', { ...write, type: 'review_reply', evidence }, '/locations/demo/drafts',
-      one({ id: 'draft-1', type: 'review_reply', ...firstParty })],
-    ['create_draft', { ...write, type: 'post', evidence }, '/locations/demo/drafts',
-      one({ id: 'draft-2', type: 'post', ...firstParty })],
-    ['create_proposal', { ...write, ...body }, '/locations/demo/proposals', one({ id: 'proposal-1', ...firstParty })],
-    ['create_report', { ...write, ...body }, '/locations/demo/reports', one({ id: 'report-1', ...firstParty })],
+    ['location', location, path, one(locationRecord(ids.location))],
+    ['feedback', location, `${path}/feedback`, page([feedbackRecord()])],
+    ['feedback_analysis', location, `${path}/feedback/analysis`, one(firstParty('qr_survey', {
+      feedbackCount: 2, ratedCount: 2, averageRating: 4.5, lowRatingCount: 0, highRatingCount: 2,
+      summary: 'Two shared responses', themes: [],
+    }))],
+    ['rankings', location, `${path}/rankings`, page([firstParty('manual_first_party', {
+      id: ids.feedback, keyword: 'café', rank: null, unknown: true, observedAt: timestamp,
+      sourceUrl: 'https://owned.example/observation',
+    })])],
+    ['audit', location, `${path}/audit`, one(firstParty('first_party_diagnosis', {
+      id: ids.location, summary: 'Coverage is incomplete', findings: [], updatedAt: timestamp, unknown: true,
+      checks: [{ metric: 'hours', state: 'unknown', unknown: true, evidenceId: null, observedAt: null }],
+    }))],
+    ['improvements', location, `${path}/improvements`, page([firstParty('first_party_diagnosis', {
+      id: ids.feedback, title: 'Review hours', summary: 'First-party observation', status: 'suggested', evidence,
+    })])],
+    ['history', location, `${path}/history`, page([firstParty('qr_survey', {
+      id: ids.history, kind: 'qr_survey', status: 'recorded', createdAt: timestamp,
+    })])],
+    ['proposal', { ...location, proposalId: ids.proposal }, `${path}/proposals/${ids.proposal}`,
+      one(artifactRecord('proposal'))],
+    ['proposal', { ...location, proposalId: ids.proposal }, `${path}/proposals/${ids.proposal}`,
+      one(firstParty('developer_proposal', {
+        id: ids.proposal, ...location, kind: 'verify_location_status', status: 'proposed',
+      }))],
+    ['create_draft', { ...write, type: 'review_reply', evidence }, `${path}/drafts`, one(draftRecord('review_reply'))],
+    ['create_draft', { ...write, type: 'post', evidence }, `${path}/drafts`,
+      one(draftRecord('post', 'Synthetic business post', ids.post))],
+    ['create_proposal', { ...write, ...body }, `${path}/proposals`, one(artifactRecord('proposal'))],
+    ['create_report', { ...write, ...body }, `${path}/reports`, one(artifactRecord('report'))],
   ]
   const { env, requests } = await fixture(t, (_, count) => cases[count - 1][3])
   for (const [index, [name, args, path, [, result]]] of cases.entries()) {
@@ -40,17 +59,18 @@ test('the HTTP registry routes every read and write to the Developer API', async
 })
 
 test('location projection requires status and structured first-party registry provenance', async (t) => {
-  const record = locationRecord('demo')
+  const record = locationRecord(ids.location)
   const responses = [
     one({ ...record, status: undefined }),
     one({ ...record, provenance: undefined }),
     one({ ...record, provenance: 'first_party' }),
     one({ ...record, provenance: { ...record.provenance, firstParty: false } }),
     one({ ...record, provenance: { ...record.provenance, unknown: true } }),
+    one(locationRecord(ids.otherLocation)),
   ]
   const { env } = await fixture(t, (_, count) => responses[count - 1])
   for (let index = 0; index < responses.length; index++) {
-    await assert.rejects(callDeveloperApi(() => loadCredentials(env), 'location', { locationId: 'demo' }), {
+    await assert.rejects(callDeveloperApi(() => loadCredentials(env), 'location', { locationId: ids.location }), {
       code: 'INVALID_RESPONSE',
     })
   }
@@ -81,25 +101,27 @@ test('HTTP failures preserve status and Retry-After without disclosing raw messa
 test('HTTP fails closed for unsafe responses, unexpected envelopes, redirects, and unknown operations', async (t) => {
   const destination = await fixture(t, () => page([]))
   const responses = [
-    page([{ id: 'fixture', text: 'Missing provenance.' }]),
-    page([{ id: 'fixture', provenance: 'gbp', text: 'Third-party text.' }]),
-    page([{ id: 'fixture', provenance: 'unknown', text: 'Unknown text.' }]),
-    one([{ id: 'fixture', provenance: 'first_party' }]),
+    page([feedbackRecord({ provenance: undefined, text: 'Missing provenance.' })]),
+    page([feedbackRecord({ provenance: 'gbp', text: 'Third-party text.' })]),
+    page([feedbackRecord({ provenance: 'unknown', text: 'Unknown text.' })]),
+    page([feedbackRecord({ source: 'gbp', text: 'Mislabeled third-party text.' })]),
+    page([feedbackRecord({ unknown: true, text: 'Unknown source text.' })]),
+    one([feedbackRecord()]),
     [200, { data: [], nextCursor: 123 }],
     [200, { data: [], nextCursor: null, error: { code: 'BAD_RESPONSE', message: 'Mixed envelope' } }],
-    page([{ id: 'fixture', provenance: 'first_party', text: token }]),
+    page([feedbackRecord({ text: token })]),
     [307, {}, { location: `${destination.origin}/redirected` }],
   ]
   const { env, requests } = await fixture(t, (_, count) => responses[count - 1])
   for (let index = 0; index < responses.length; index++) {
-    await assert.rejects(callDeveloperApi(() => loadCredentials(env), 'feedback', { locationId: 'demo' }), {
+    await assert.rejects(callDeveloperApi(() => loadCredentials(env), 'feedback', { locationId: ids.location }), {
       code: index === responses.length - 1 ? 'REDIRECT_BLOCKED' : 'INVALID_RESPONSE',
     })
   }
   await assert.rejects(callDeveloperApi(() => loadCredentials(env), 'constructor', {}), { code: 'UNKNOWN_OPERATION' })
   assert.equal(destination.requests.length, 0)
   assert.equal(requests.length, responses.length)
-  assert.ok(requests.every((request) => request.url === `${api}/locations/demo/feedback`))
+  assert.ok(requests.every((request) => request.url === `${api}/locations/${ids.location}/feedback`))
   assert.equal(normalizeOrigin('https://operator.invalid/'), 'https://operator.invalid')
   assert.equal(normalizeOrigin('http://[::1]:8080'), 'http://[::1]:8080')
 })

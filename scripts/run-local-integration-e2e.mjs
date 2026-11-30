@@ -135,6 +135,8 @@ try {
   const turnstileToken = randomBytes(32).toString('base64url')
   const environment = {
     ...process.env,
+    KUCHITORU_INTEGRATION_AGENT_TURNSTILE_TOKENS: Array.from({ length: 2 }, () =>
+      randomBytes(32).toString('base64url')).join(','),
     KUCHITORU_INTEGRATION_API_URL: statusValue(status, 'API_URL'),
     KUCHITORU_INTEGRATION_EDGE_ENV_FILE: edgeEnvironmentFile(turnstileSecret),
     KUCHITORU_INTEGRATION_PUBLISHABLE_KEY: statusValue(

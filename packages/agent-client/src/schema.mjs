@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 export const string = (options = {}) => ({ type: 'string', ...options })
 export const integer = (options = {}) => ({ type: 'integer', ...options })
 export const array = (items, options = {}) => ({ type: 'array', items, ...options })
@@ -13,6 +15,11 @@ export function isObject(value) {
 // unrecognized response fields before the result reaches stdout or an agent.
 export function validate(schema, value, project = false) {
   if (schema.enum && !schema.enum.includes(value)) return undefined
+  if (schema.oneOf) {
+    const matches = schema.oneOf.map((branch) => validate(branch, value, project))
+      .filter((item) => item !== undefined)
+    return matches.length === 1 ? matches[0] : undefined
+  }
   if (Array.isArray(schema.type)) {
     for (const type of schema.type) {
       const checked = validate({ ...schema, type }, value, project)
@@ -39,7 +46,10 @@ export function validate(schema, value, project = false) {
       if (!Array.isArray(value) || value.length < (schema.minItems ?? 0) ||
           value.length > (schema.maxItems ?? Infinity)) return undefined
       const items = value.map((item) => validate(schema.items, item, project))
-      return items.includes(undefined) ? undefined : items
+      if (items.includes(undefined)) return undefined
+      if (schema.uniqueItems && items.some((item, index) =>
+        items.slice(0, index).some((previous) => isDeepStrictEqual(previous, item)))) return undefined
+      return items
     }
     case 'string':
       if (typeof value !== 'string' || value.length < (schema.minLength ?? 0) ||
@@ -47,7 +57,10 @@ export function validate(schema, value, project = false) {
       if (schema.pattern && !new RegExp(schema.pattern, 'u').test(value)) return undefined
       return value
     case 'integer':
-      if (!Number.isSafeInteger(value) || value < (schema.minimum ?? -Infinity) ||
+      if (!Number.isSafeInteger(value)) return undefined
+      // falls through
+    case 'number':
+      if (!Number.isFinite(value) || value < (schema.minimum ?? -Infinity) ||
           value > (schema.maximum ?? Infinity)) return undefined
       return value
     case 'boolean':

@@ -11,12 +11,29 @@ import { saveCredentials } from '../src/config.mjs'
 
 export const token = 'synthetic-fixture-token-001'
 export const api = '/functions/v1/developer-api/v1'
-export const evidence = [{ id: 'feedback-1', source: 'first_party' }]
+const fixtureId = (suffix) => `00000000-aaaa-4aaa-8aaa-${String(suffix).padStart(12, '0')}`
+export const ids = Object.freeze({
+  location: fixtureId(1), otherLocation: fixtureId(2), feedback: fixtureId(3), draft: fixtureId(4),
+  post: fixtureId(5), proposal: fixtureId(6), report: fixtureId(7), history: fixtureId(8),
+})
+export const evidence = [{ id: ids.feedback, source: 'first_party' }]
 export const key = '11111111-1111-4111-8111-111111111111'
+export const timestamp = '2037-10-21T07:28:00Z'
+export const firstParty = (source, fields) => ({ provenance: 'first_party', source, timestamp, unknown: false, ...fields })
+export const feedbackRecord = (fields = {}) => firstParty('qr_survey', {
+  id: ids.feedback, createdAt: timestamp, reviewParticipation: false, ...fields,
+})
+export const draftRecord = (type, text = 'Synthetic internal draft', id = ids.draft) => firstParty('developer_draft', {
+  id, locationId: ids.location, type, status: 'draft', text, evidence, createdAt: timestamp,
+})
+export const artifactRecord = (kind) => firstParty(`developer_${kind}`, {
+  id: ids[kind], locationId: ids.location, status: kind === 'proposal' ? 'proposed' : 'recorded',
+  title: 'Synthetic record', summary: 'First-party fixture', evidence, createdAt: timestamp,
+})
 export const locationRecord = (id) => ({
   id,
   status: 'draft',
-  provenance: { firstParty: true, source: 'location_registry', timestamp: '2037-10-21T07:28:00Z', unknown: false },
+  provenance: { firstParty: true, source: 'location_registry', timestamp, unknown: false },
 })
 
 export function startBin(name, args, env) {

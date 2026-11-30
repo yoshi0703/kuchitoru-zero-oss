@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { chmod, readFile, stat, symlink, writeFile } from 'node:fs/promises'
 import test from 'node:test'
-import { api, cli, evidence, fixture, key, locationRecord, one, page, token } from './fixture.mjs'
+import { api, artifactRecord, cli, draftRecord, evidence, fixture, ids, key, locationRecord, one, page, token } from './fixture.mjs'
 
 test('CLI discovers operations, saves a private origin-bound token, paginates, and logs out', async (t) => {
   const cursor = 'a+/= &'
   const { origin, env, requests } = await fixture(t, (_, count) =>
-    count === 1 ? page([{ ...locationRecord('demo'), name: 'Unverified profile field' }], cursor) : page([]), { saved: false })
+    count === 1 ? page([{ ...locationRecord(ids.location), name: 'Unverified profile field' }], cursor) : page([]), { saved: false })
 
   const discovery = await cli(env, ['operations'])
   assert.equal(discovery.code, 0)
@@ -27,7 +27,7 @@ test('CLI discovers operations, saves a private origin-bound token, paginates, a
 
   const first = await cli(env, ['locations', '--limit', '4'])
   assert.deepEqual(JSON.parse(first.out), {
-    data: [locationRecord('demo')], nextCursor: cursor,
+    data: [locationRecord(ids.location)], nextCursor: cursor,
   })
   const second = await cli(env, ['locations', '--cursor', cursor])
   assert.deepEqual(JSON.parse(second.out), { data: [], nextCursor: null })
@@ -57,7 +57,7 @@ test('CLI rejects insecure origins, token input, credentials, and operation opti
   for (const args of [
     ['location', '--location-id', '..'], ['location', '--location-id', 'demo\n'],
     ['location', '--location-id', 'a%2fb'], ['locations', '--limit', '1.4'],
-    ['locations', '--limit', '0'], ['locations', '--origin', 'https://other.invalid'],
+    ['locations', '--limit', '0'], ['locations', '--limit', '101'], ['locations', '--origin', 'https://other.invalid'],
     ['provider-call'], ['publish'], ['locations', '--token', token],
   ]) {
     const result = await cli(env, args)
@@ -76,10 +76,9 @@ test('CLI rejects insecure origins, token input, credentials, and operation opti
 
 test('CLI validates draft evidence and participation before mutation, and preserves literal review text', async (t) => {
   const visitorText = '  I liked the window seat.\nSynthetic fixture.  '
-  const input = { type: 'review', locationId: 'demo', evidence, visitorParticipating: true, visitorText, idempotencyKey: key }
+  const input = { type: 'review', locationId: ids.location, evidence, visitorParticipating: true, visitorText, idempotencyKey: key }
   const { env, requests } = await fixture(t, (_, count) => one({
-    id: 'draft-1', type: 'review', provenance: 'first_party',
-    text: count === 1 ? visitorText : 'Rewritten customer quote.',
+    ...draftRecord('review', count === 1 ? visitorText : 'Rewritten customer quote.'),
     rawProviderResponse: { review: 'external' },
   }))
   for (const invalid of [
@@ -87,9 +86,10 @@ test('CLI validates draft evidence and participation before mutation, and preser
     { ...input, visitorParticipating: false },
     { ...input, visitorText: undefined },
     { ...input, evidence: [] },
-    { ...input, evidence: [{ id: 'feedback-1', source: 'gbp' }] },
-    { ...input, evidence: [{ id: 'feedback-1', source: 'unknown' }] },
-    { ...input, evidence: [{ id: 'feedback-1' }] },
+    { ...input, evidence: [evidence[0], { id: ids.feedback.toUpperCase(), source: 'first_party' }] },
+    { ...input, evidence: [{ id: ids.feedback, source: 'gbp' }] },
+    { ...input, evidence: [{ id: ids.feedback, source: 'unknown' }] },
+    { ...input, evidence: [{ id: ids.feedback }] },
     { ...input, type: 'post' },
     { ...input, idempotencyKey: undefined },
     { ...input, idempotencyKey: `${key}\n` },
@@ -101,11 +101,11 @@ test('CLI validates draft evidence and participation before mutation, and preser
   assert.equal(requests.length, 0)
   const result = await cli(env, ['create-draft', '--input', '-'], JSON.stringify(input))
   assert.deepEqual(JSON.parse(result.out), {
-    data: { id: 'draft-1', type: 'review', provenance: 'first_party', text: visitorText },
+    data: draftRecord('review', visitorText),
   })
   const body = { type: 'review', evidence, visitorParticipating: true, visitorText }
   assert.deepEqual(requests[0], {
-    method: 'POST', url: `${api}/locations/demo/drafts`, token: `Bearer ${token}`, key, body,
+    method: 'POST', url: `${api}/locations/${ids.location}/drafts`, token: `Bearer ${token}`, key, body,
   })
   const rejected = await cli(env, ['create-draft', '--input', '-'], JSON.stringify(input))
   assert.equal(JSON.parse(rejected.err).error.code, 'INVALID_RESPONSE')
@@ -113,10 +113,10 @@ test('CLI validates draft evidence and participation before mutation, and preser
 })
 
 test('CLI accepts a JSON mutation file and blocks an embedded bearer credential', async (t) => {
-  const { env, requests } = await fixture(t, () => one({ id: 'report-1', provenance: 'first_party' }))
+  const { env, requests } = await fixture(t, () => one(artifactRecord('report')))
   const inputPath = `${env.KUCHITORU_CONFIG}.input`
   const body = { title: 'Synthetic report', summary: 'One recorded observation.', evidence }
-  const input = { ...body, locationId: 'demo', idempotencyKey: key }
+  const input = { ...body, locationId: ids.location, idempotencyKey: key }
   await writeFile(inputPath, JSON.stringify({ ...input, summary: token }))
   const rejected = await cli(env, ['create-report', '--input', inputPath])
   assert.equal(JSON.parse(rejected.err).error.code, 'INVALID_ARGUMENTS')
@@ -125,23 +125,25 @@ test('CLI accepts a JSON mutation file and blocks an embedded bearer credential'
 
   await writeFile(inputPath, JSON.stringify(input))
   const result = await cli(env, ['create-report', '--input', inputPath])
-  assert.deepEqual(JSON.parse(result.out), { data: { id: 'report-1', provenance: 'first_party' } })
+  assert.deepEqual(JSON.parse(result.out), { data: artifactRecord('report') })
   assert.deepEqual(requests[0], {
-    method: 'POST', url: `${api}/locations/demo/reports`, token: `Bearer ${token}`, key, body,
+    method: 'POST', url: `${api}/locations/${ids.location}/reports`, token: `Bearer ${token}`, key, body,
   })
 })
 
 test('CLI requires a location for proposal lookup and keeps each lookup store-scoped', async (t) => {
-  const result = { id: 'proposal-1', provenance: 'first_party' }
-  const { env, requests } = await fixture(t, () => one(result))
+  const result = artifactRecord('proposal')
+  const { env, requests } = await fixture(t, (_, count) => count === 1 ? one(result) : [
+    404, { error: { code: 'NOT_FOUND', message: 'Proposal is outside the requested store.' } },
+  ])
   assert.equal((await cli(env, ['proposal', '--proposal-id', result.id])).code, 2)
   assert.equal(requests.length, 0)
-  for (const locationId of ['demo-a', 'demo-b']) {
-    const reply = await cli(env, ['proposal', '--location-id', locationId, '--proposal-id', result.id])
-    assert.deepEqual(JSON.parse(reply.out), { data: result })
-  }
+  const valid = await cli(env, ['proposal', '--location-id', ids.location, '--proposal-id', result.id])
+  assert.deepEqual(JSON.parse(valid.out), { data: result })
+  const denied = await cli(env, ['proposal', '--location-id', ids.otherLocation, '--proposal-id', result.id])
+  assert.equal(JSON.parse(denied.err).error.status, 404)
   assert.deepEqual(requests.map(({ url }) => url), [
-    `${api}/locations/demo-a/proposals/proposal-1`,
-    `${api}/locations/demo-b/proposals/proposal-1`,
+    `${api}/locations/${ids.location}/proposals/${result.id}`,
+    `${api}/locations/${ids.otherLocation}/proposals/${result.id}`,
   ])
 })
