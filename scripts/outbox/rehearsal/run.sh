@@ -168,10 +168,14 @@ quiet env DENO_DIR="$deno_cache" "$deno_bin" cache --frozen \
 # The real handler loads SDKs that read env during import. Give it only the
 # local Docker socket and cache location, with no inherited credentials.
 qr() {
-  quiet env -i PATH="$PATH" DENO_DIR="$deno_cache" DOCKER_HOST="$docker_socket" "$deno_bin" run \
+  if ! env -i PATH="$PATH" DENO_DIR="$deno_cache" DOCKER_HOST="$docker_socket" "$deno_bin" run \
     --cached-only --frozen --config "$edge_config" --allow-net=127.0.0.1 --allow-env \
     --allow-run="$docker_bin" --allow-read="$temp/qr.jwt" \
-    "$script_dir/qr-consent.ts" "$docker_bin" "$n8n" "$temp/qr.jwt" "$@"
+    "$script_dir/qr-consent.ts" "$docker_bin" "$n8n" "$temp/qr.jwt" "$@" >"$temp/qr.log" 2>&1; then
+    # Never print raw service output, tokens, receipts, request bodies or URLs.
+    LC_ALL=C awk '/^QR fixture scenario=[0-9]+ phase=(initialization|start|submit|receipts|withdraw|replay)( http=[0-9][0-9][0-9] expected=[0-9][0-9][0-9])?$/' "$temp/qr.log" >&2
+    return 1
+  fi
 }
 qr
 sql_is 'select count(*) from api.interview_sessions where interview_complete' 3
@@ -270,18 +274,21 @@ pg --command 'drop trigger outbox_rehearsal_fail_enqueue on private.feedback_com
 
 stage='QR survey consent matrix, cross-tenant denial, replay, and independent withdrawal'
 qr webhook "$original_disclosure" "$other_disclosure" '' "$foreign_disclosure"
+stage='completed QR submissions and independent consent records'
 sql_is 'select count(*) from api.interview_sessions where interview_complete' 12
 sql_is 'select count(*) from private.developer_api_survey_consent' 3
 sql_is 'select count(*) from private.developer_api_survey_consent where withdrawn_at is not null' 1
 sql_is 'select count(*) from private.developer_api_survey_consent where review_withdrawal_hash is not null and not review_participation and withdrawn_at is null' 1
 sql_is 'select count(*) from private.feedback_complaint_consents' 4
 sql_is 'select count(*) from private.feedback_complaint_consents where withdrawn_at is not null' 1
+stage='internal complaint source and access checks'
 sql_is "select count(*) from private.feedback_complaint_candidates(
   'e1000000-0000-4000-8000-000000000002', null, null, null, 25)
   where answer = 'Synthetic fixture: we waited too long.' and theme = 'wait_time'" 3
 sql_is "select api.internal_feedback_complaints_v1(
   'e5000000-0000-4000-8000-000000000001', 'e5000000-0000-4000-8000-000000000005',
   'e1000000-0000-4000-8000-000000000002', null, null)->>'error'" FORBIDDEN
+stage='signed notification source and destination checks'
 sql_is 'select count(*) from private.outbox_feedback_consents' 4
 sql_is 'select count(*) from private.outbox_feedback_consents where withdrawn_at is not null' 1
 sql_is "select count(*) from private.outbox_events event
@@ -291,6 +298,7 @@ sql_is "select count(*) from private.outbox_events event
     and disclosure.destination_id = delivery.destination_id
   where event.event_type = 'feedback.received' and event.origin = 'public_interview'
     and event.source_operation = 'qr_feedback_consent'" 4
+stage='signed QR delivery to the registered n8n receiver'
 serve_attempt feedback
 settle 204
 sql_is "select count(*) from public.outbox_example_events where event_type = 'feedback.received'" 1

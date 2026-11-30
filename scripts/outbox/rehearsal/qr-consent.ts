@@ -77,6 +77,11 @@ const server = Deno.serve({
 }, app.fetch);
 const base = `http://127.0.0.1:${server.addr.port}/public-interview`;
 
+// All diagnostics are fixed rehearsal labels and HTTP status numbers.
+let phase = "initialization";
+let scenario = 0;
+let statusMismatch = "";
+
 async function request<T>(
   path: string,
   expected: number,
@@ -93,6 +98,7 @@ async function request<T>(
     signal: AbortSignal.timeout(20_000),
   });
   if (response.status !== expected) {
+    statusMismatch = ` http=${response.status} expected=${expected}`;
     const error = await response.json().catch(() => null);
     const safeCode = [
       "STORE_NOT_AVAILABLE",
@@ -137,6 +143,8 @@ type Session = {
 };
 
 function start() {
+  scenario++;
+  phase = "start";
   return request<Session>("/sessions", 201, {
     method: "POST",
     headers: { "idempotency-key": crypto.randomUUID() },
@@ -237,7 +245,9 @@ async function submit(
       options.expectRollback ? 500 : 200,
       mutation,
     );
+  phase = "submit";
   const result = await turn();
+  phase = "receipts";
   if (options.expectRollback) return;
   if (
     !result.answerSaved ||
@@ -262,6 +272,7 @@ async function submit(
       body: JSON.stringify({ receipt }),
     });
   for (const purpose of options.withdraw ?? []) {
+    phase = "withdraw";
     const receipt = result[receiptFields[purpose]];
     if (!receipt) throw new Error("Missing public QR withdrawal receipt");
     for (const other of Object.keys(receiptFields) as Purpose[]) {
@@ -276,6 +287,7 @@ async function submit(
       throw new Error("Public QR withdrawal failed");
     }
   }
+  phase = "replay";
   const replay = await turn();
   if (
     !replay.answerSaved ||
@@ -399,6 +411,11 @@ try {
       await submit(session, { developer });
     }
   }
+} catch (error) {
+  console.error(
+    `QR fixture scenario=${scenario} phase=${phase}${statusMismatch}`,
+  );
+  throw error;
 } finally {
   await server.shutdown();
 }
