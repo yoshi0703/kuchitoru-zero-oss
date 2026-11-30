@@ -18,10 +18,21 @@ type Evidence = {
   eligible: true | false
 }
 
+type Diagnosis = {
+  audit: {
+    checks: {
+      metric: 'hours' | 'contact' | 'accessibility' | 'survey_published'
+      state: 'present' | 'missing' | 'unknown'
+      observedAt: string | null
+    }[]
+  }
+  feedbackAnalysis: { feedbackCount: number; ratedCount: number; averageRating: number | null }
+}
+
 export function DeveloperEvidencePage() {
   const locationId = useActiveStoreId()
   const { user } = useAuth()
-  const { locale, text } = useI18n()
+  const { locale, text, formatNumber } = useI18n()
   const path = `/owner-api/v2/stores/${locationId}/developer-evidence`
   const query = useQuery({
     queryKey: ['developer-evidence', user?.id, locationId],
@@ -32,10 +43,34 @@ export function DeveloperEvidencePage() {
   const [error, setError] = useState(false)
   const [copiedId, setCopiedId] = useState('')
   const createAttempt = useRef<{ payload: string; key: string } | null>(null)
+  const [showDiagnosis, setShowDiagnosis] = useState(false)
+  const diagnosis = useQuery({
+    queryKey: ['developer-diagnosis', user?.id, locationId],
+    queryFn: ({ signal }) => apiRequest<Diagnosis>(`${path}/diagnosis`, { ownerAuth: true, signal }),
+    enabled: showDiagnosis && query.isSuccess,
+    retry: false,
+    gcTime: 0,
+  })
   const labels = {
     owned_website: text({ ja: '自社ウェブサイト', en: 'Owned website check' }),
     owned_profile: text({ ja: '店舗のアンケート公開状況', en: 'Location survey status' }),
     manual_first_party: text({ ja: '自社データの手動測定', en: 'Manual measurement of owned data' }),
+  }
+  const checkLabels = {
+    hours: text({ ja: '営業時間', en: 'Opening hours' }),
+    contact: text({ ja: '連絡先', en: 'Contact details' }),
+    accessibility: text({ ja: 'アクセシビリティ', en: 'Accessibility' }),
+    survey_published: text({ ja: '店舗のアンケート公開状況', en: 'Location survey status' }),
+  }
+  const stateLabels = {
+    present: text({ ja: '確認済み', en: 'Present' }),
+    missing: text({ ja: 'なし', en: 'Missing' }),
+    unknown: text({ ja: '不明', en: 'Unknown' }),
+  }
+
+  async function refreshEvidence() {
+    if (showDiagnosis) await Promise.all([query.refetch(), diagnosis.refetch()])
+    else await query.refetch()
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -64,7 +99,7 @@ export function DeveloperEvidencePage() {
       })
       createAttempt.current = null
       form.reset()
-      await query.refetch()
+      await refreshEvidence()
     } catch {
       setError(true)
     } finally {
@@ -78,7 +113,7 @@ export function DeveloperEvidencePage() {
     setError(false)
     try {
       await apiRequest(`${path}/${id}`, { method: 'DELETE', ownerAuth: true })
-      await query.refetch()
+      await refreshEvidence()
     } catch {
       setError(true)
     } finally {
@@ -94,6 +129,43 @@ export function DeveloperEvidencePage() {
       en: 'The operation failed. Check your store role, the registered website and evidence URL, and the required fields.',
     })}</Notice>}
     {query.data && <>
+      {query.isSuccess && <Panel>
+        <h2>{text({ ja: '開発者APIの診断', en: 'Developer API diagnosis' })}</h2>
+        <Button type="button" variant="secondary" busy={diagnosis.isFetching} onClick={() => {
+          if (showDiagnosis) void diagnosis.refetch()
+          else setShowDiagnosis(true)
+        }}>
+          {showDiagnosis
+            ? text({ ja: '診断を更新', en: 'Refresh diagnosis' })
+            : text({ ja: '診断を表示', en: 'Show diagnosis' })}
+        </Button>
+        {showDiagnosis && !diagnosis.isFetching && diagnosis.isError && <Notice tone="error">{text({
+          ja: '診断を取得できませんでした。店舗の管理権限を確認してください。',
+          en: 'Could not load the diagnosis. Check your access to this location.',
+        })}</Notice>}
+        {showDiagnosis && !diagnosis.isFetching && diagnosis.isSuccess && <>
+          <dl>
+            {diagnosis.data.audit.checks.map(({ metric, state, observedAt }) => <div key={metric}>
+              <dt>{checkLabels[metric]}</dt>
+              <dd>{stateLabels[state]}{observedAt && <> · <time dateTime={observedAt}>{new Date(observedAt).toLocaleString(locale)}</time></>}</dd>
+            </div>)}
+            <div>
+              <dt>{text({ ja: '共有に同意した回答', en: 'Consented responses' })}</dt>
+              <dd>{formatNumber(diagnosis.data.feedbackAnalysis.feedbackCount)}</dd>
+            </div>
+            <div>
+              <dt>{text({ ja: '評価あり', en: 'Rated responses' })}</dt>
+              <dd>{formatNumber(diagnosis.data.feedbackAnalysis.ratedCount)}</dd>
+            </div>
+            <div>
+              <dt>{text({ ja: '平均評価', en: 'Average rating' })}</dt>
+              <dd>{diagnosis.data.feedbackAnalysis.averageRating === null
+                ? stateLabels.unknown
+                : formatNumber(diagnosis.data.feedbackAnalysis.averageRating)}</dd>
+            </div>
+          </dl>
+        </>}
+      </Panel>}
       <Panel>
         <h2>{text({ ja: '根拠を記録', en: 'Record evidence' })}</h2>
         <form className="form-stack" onSubmit={(event) => void save(event)}>
