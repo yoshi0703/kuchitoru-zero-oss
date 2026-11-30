@@ -104,7 +104,7 @@ for migration in "$root"/supabase/migrations/*.sql; do
     pg --single-transaction --file - <"$script_dir/upgrade-assert.sql" >/dev/null
   fi
   case "$version" in
-    202611302[0-3]*)
+    202611302[0-3]*|20261201000005_outbox_feedback_disclosures.sql)
       stage="producer boundary after $version"
       pg --file - <"$script_dir/migration-boundary.sql" >/dev/null
       ;;
@@ -167,10 +167,13 @@ quiet env DENO_DIR="$deno_cache" "$deno_bin" cache --frozen \
   --config "$edge_config" "$script_dir/qr-consent.ts"
 # The real handler loads SDKs that read env during import. Give it only the
 # local Docker socket and cache location, with no inherited credentials.
-quiet env -i PATH="$PATH" DENO_DIR="$deno_cache" DOCKER_HOST="$docker_socket" "$deno_bin" run \
-  --cached-only --frozen --config "$edge_config" --allow-net=127.0.0.1 --allow-env \
-  --allow-run="$docker_bin" --allow-read="$temp/qr.jwt" \
-  "$script_dir/qr-consent.ts" "$docker_bin" "$n8n" "$temp/qr.jwt"
+qr() {
+  quiet env -i PATH="$PATH" DENO_DIR="$deno_cache" DOCKER_HOST="$docker_socket" "$deno_bin" run \
+    --cached-only --frozen --config "$edge_config" --allow-net=127.0.0.1 --allow-env \
+    --allow-run="$docker_bin" --allow-read="$temp/qr.jwt" \
+    "$script_dir/qr-consent.ts" "$docker_bin" "$n8n" "$temp/qr.jwt" "$@"
+}
+qr
 sql_is 'select count(*) from api.interview_sessions where interview_complete' 3
 sql_is 'select count(*) from private.developer_api_survey_consent' 1
 sql_is 'select count(*) from private.outbox_events' 0
@@ -227,12 +230,117 @@ sql_is "select string_agg(attempt.http_status::text, ',' order by attempt.attemp
   where d.attempt_count = 2 and d.state = 'delivered'" '503,204'
 printf '%s\n' 'n8n recorded four authorized events. Redelivery, tampering, stale signatures, and exact replay were checked.'
 
+stage='disclosed destination setup'
+pg --single-transaction --file - <"$script_dir/feedback-fixture.sql" >/dev/null
+original_disclosure=$(pg --command "select id from private.outbox_feedback_disclosures
+  where recipient_label = 'Synthetic rehearsal receiver'")
+other_disclosure=$(pg --command "select id from private.outbox_feedback_disclosures
+  where recipient_label = 'Synthetic other receiver'")
+replacement=$(pg --command "select id from private.outbox_destinations
+  where url = 'https://replacement.example.com/receiver'")
+
+stage='QR submission rollback on enqueue failure'
+pg --file - >/dev/null <<'SQL'
+create function private.outbox_rehearsal_fail_enqueue() returns trigger language plpgsql as $$
+begin
+  raise exception 'Synthetic enqueue failure';
+end;
+$$;
+create trigger outbox_rehearsal_fail_enqueue before insert on private.outbox_events
+  for each row when (new.event_type = 'feedback.received')
+  execute function private.outbox_rehearsal_fail_enqueue();
+SQL
+qr rollback "$original_disclosure"
+sql_is 'select count(*) from api.interview_sessions where interview_complete' 3
+sql_is 'select count(*) from private.outbox_feedback_consents' 0
+pg --command 'drop trigger outbox_rehearsal_fail_enqueue on private.outbox_events;
+  drop function private.outbox_rehearsal_fail_enqueue()' >/dev/null
+
+stage='QR webhook opt-in, absent, denied, other store, wrong version, replay, and withdrawal'
+qr webhook "$original_disclosure" "$other_disclosure"
+sql_is 'select count(*) from api.interview_sessions where interview_complete' 11
+sql_is 'select count(*) from private.developer_api_survey_consent' 1
+sql_is 'select count(*) from private.outbox_feedback_consents' 4
+sql_is 'select count(*) from private.outbox_feedback_consents where withdrawn_at is not null' 1
+sql_is "select count(*) from private.outbox_events event
+  join private.outbox_feedback_consents consent on consent.id = event.resource_id
+  join private.outbox_feedback_disclosures disclosure on disclosure.id = consent.disclosure_id
+  join private.outbox_deliveries delivery on delivery.event_id = event.id
+    and disclosure.destination_id = delivery.destination_id
+  where event.event_type = 'feedback.received' and event.origin = 'public_interview'
+    and event.source_operation = 'qr_feedback_consent'" 4
+serve_attempt feedback
+settle 204
+sql_is "select count(*) from public.outbox_example_events where event_type = 'feedback.received'" 1
+sql_is 'set role service_role; select api.internal_outbox_claim_v2()' '{"skipped": true}'
+printf '%s\n' 'n8n accepted one signed QR notification. Omitted, denied, wrong-store and wrong-version choices sent nothing. Replay and withdrawal were verified.'
+
+stage='consent withdrawal after claim'
+pg --command 'set role service_role; select api.internal_outbox_claim_v2()' >"$temp/claim.json"
+sql_is "select api.internal_withdraw_outbox_feedback_v1(consent.withdrawal_hash)
+  from private.outbox_feedback_consents consent
+  join private.outbox_events event on event.resource_id = consent.id
+  join private.outbox_deliveries delivery on delivery.event_id = event.id
+  where event.event_type = 'feedback.received' and delivery.state = 'in_progress'" t
+docker exec -i "$n8n" node /tmp/outbox-rehearsal/rehearsal/probe.mjs withdrawn <"$temp/claim.json"
+sql_is 'select count(*) from private.outbox_feedback_consents where withdrawn_at is not null' 2
+printf '%s\n' 'Withdrawal after claim stopped the signed request before any HTTP bytes were sent.'
+
+stage='disclosure change before dispatch'
+pg --command 'set role service_role; select api.internal_outbox_claim_v2()' >"$temp/claim.json"
+pg --file - >/dev/null <<'SQL'
+begin;
+do $$
+declare
+  v_delivery private.outbox_deliveries;
+  v_disclosure private.outbox_feedback_disclosures;
+begin
+  select delivery.* into strict v_delivery
+    from private.outbox_deliveries delivery join private.outbox_events event on event.id = delivery.event_id
+    where delivery.state = 'in_progress' and event.event_type = 'feedback.received';
+  select * into strict v_disclosure from private.outbox_feedback_disclosures
+    where destination_id = v_delivery.destination_id and disabled_at is null;
+  if not private.outbox_delivery_is_authorized(v_delivery.event_id, v_delivery.destination_id) then
+    raise exception 'Expected the leased QR notification to be authorized';
+  end if;
+
+  begin
+    update private.outbox_destinations set url = 'https://receiver.example.com/different-path'
+      where id = v_delivery.destination_id;
+    raise exception 'An in-place URL change bypassed the destination constraint';
+  exception when invalid_parameter_value then null;
+  end;
+
+  -- Introduce a mismatch in the snapshot inside this rollback-only fixture.
+  update private.outbox_feedback_disclosures set destination_url = 'https://receiver.example.com/different-path'
+    where id = v_disclosure.id;
+  if private.outbox_delivery_is_authorized(v_delivery.event_id, v_delivery.destination_id) then
+    raise exception 'A URL mismatch inherited a previous disclosure';
+  end if;
+  update private.outbox_feedback_disclosures set destination_url = v_disclosure.destination_url,
+    recipient_token_id = (select id from private.developer_api_tokens where token_hash = repeat('7', 64))
+    where id = v_disclosure.id;
+  if private.outbox_delivery_is_authorized(v_delivery.event_id, v_delivery.destination_id) then
+    raise exception 'A recipient mismatch inherited a previous disclosure';
+  end if;
+end;
+$$;
+rollback;
+SQL
+qr replacement "$original_disclosure" "$other_disclosure" "$replacement"
+docker exec -i "$n8n" node /tmp/outbox-rehearsal/rehearsal/probe.mjs changed <"$temp/claim.json"
+sql_is 'select count(*) from private.outbox_feedback_consents' 4
+sql_is "select count(*) from private.outbox_deliveries delivery
+  join private.outbox_destinations destination on destination.id = delivery.destination_id
+  where destination.url in ('https://other.example.com/receiver', 'https://replacement.example.com/receiver')" 0
+printf '%s\n' 'A replacement disclosure could not inherit a previous offer or a leased delivery.'
+
 stage='recipient and destination changes before dispatch'
 pg --single-transaction --file - <"$script_dir/dispatch-fixture.sql" >/dev/null
 pg --command 'set role service_role; select api.internal_outbox_claim_v2()' >"$temp/claim.json"
 pg --single-transaction --file - <"$script_dir/dispatch-revoke.sql" >/dev/null
 docker exec -i "$n8n" node /tmp/outbox-rehearsal/rehearsal/probe.mjs revoked <"$temp/claim.json"
-sql_is 'select count(*) from public.outbox_example_events' 4
-sql_is "select count(*) from private.outbox_attempts where outcome = 'authorization_denied'" 1
-sql_is "select count(*) from private.outbox_deliveries where state = 'cancelled'" 2
+sql_is 'select count(*) from public.outbox_example_events' 5
+sql_is "select count(*) from private.outbox_attempts where outcome = 'authorization_denied'" 3
+sql_is "select count(*) from private.outbox_deliveries where state = 'cancelled'" 5
 printf '%s\n' 'Wrong-store registration, changed destination, and post-claim recipient revocation sent no webhook.'

@@ -51,6 +51,7 @@ export const router = createBrowserRouter([
   { path: '/auth/callback', element: <AuthCallbackPage /> },
   { path: '/auth/update-password', element: <UpdatePasswordPage /> },
   { path: '/survey-sharing', element: <SurveySharingPage /> },
+  { path: '/survey-webhook-sharing', element: <SurveySharingPage webhook /> },
   { path: '/s/:publicSlug', element: <PublicInterviewPage /> },
   {
     element: <RequireAuth />,

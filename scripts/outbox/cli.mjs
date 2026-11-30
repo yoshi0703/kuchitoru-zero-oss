@@ -38,7 +38,16 @@ async function main([command, id, url, recipientTokenId, ...extra], env) {
     if (command === 'register' && id && url && recipientTokenId) {
       return await registerDestination(databaseRpc(env), id, url, recipientTokenId)
     }
-    if (command === 'disable' && uuid.test(id) && url === undefined) {
+    if (command === 'enable-feedback' && uuid.test(id) && url && recipientTokenId === undefined) {
+      return await databaseRpc(env)('internal_outbox_enable_feedback_disclosure', {
+        p_destination_id: id,
+        p_recipient_label: url,
+      })
+    }
+    if (command === 'disable-feedback' && uuid.test(id) && url === undefined) {
+      return await databaseRpc(env)('internal_outbox_disable_feedback_disclosure', { p_disclosure_id: id })
+    }
+    if (command === 'disable' && uuid.test(id) && url === undefined && recipientTokenId === undefined) {
       return await databaseRpc(env)('internal_outbox_disable_destination', { p_destination_id: id })
     }
     if (command === 'signing-key' && uuid.test(id) && url === undefined) {
@@ -50,7 +59,7 @@ async function main([command, id, url, recipientTokenId, ...extra], env) {
       return { settled: await runBatch(databaseRpc(env), key) }
     }
   }
-  throw new Error('Usage: cli.mjs register <store-uuid> <url> <recipient-token-uuid> | disable <destination-uuid> | signing-key <destination-uuid> | run')
+  throw new Error('Usage: cli.mjs register <store-uuid> <url> <recipient-token-uuid> | enable-feedback <destination-uuid> <public-recipient-label> | disable-feedback <disclosure-uuid> | disable <destination-uuid> | signing-key <destination-uuid> | run')
 }
 
 if (import.meta.main) {

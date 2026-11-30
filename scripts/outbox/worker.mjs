@@ -7,6 +7,7 @@ import {
 import { destinationKey, signDelivery, uuid } from './signature.mjs'
 
 const eventOrigins = new Map([
+  ['feedback.received', 'public_interview'],
   ['report.generated', 'developer_report'],
   ['proposal.created', 'developer_proposal'],
 ])

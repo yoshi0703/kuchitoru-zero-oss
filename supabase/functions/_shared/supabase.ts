@@ -570,10 +570,32 @@ export class SupabaseRepository
   }
 
   async claimTurn(input: JsonObject): Promise<JsonObject> {
-    const rpc = Object.hasOwn(input, "p_withdrawal_hash")
+    const rpc = Object.hasOwn(input, "p_webhook_disclosure_id")
+      ? "internal_claim_outbox_consented_survey_v1"
+      : Object.hasOwn(input, "p_withdrawal_hash")
       ? "internal_claim_consented_survey_v1"
       : "internal_claim_interview_turn";
     return object(await this.rpc(rpc, input));
+  }
+
+  async feedbackWebhookOffer(
+    sessionId: string,
+    tokenHash: string,
+    bindNew: boolean,
+  ): Promise<JsonObject | null> {
+    return nullableObject(
+      await this.rpc("internal_get_outbox_feedback_offer_v1", {
+        p_session_id: sessionId,
+        p_token_hash: tokenHash,
+        p_bind_new: bindNew,
+      }),
+    );
+  }
+
+  withdrawFeedbackWebhook(receiptHash: string): Promise<boolean> {
+    return this.rpc<boolean>("internal_withdraw_outbox_feedback_v1", {
+      p_withdrawal_hash: receiptHash,
+    });
   }
 
   withdrawDeveloperConsent(receiptHash: string): Promise<boolean> {
