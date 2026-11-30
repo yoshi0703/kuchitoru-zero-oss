@@ -9,6 +9,10 @@ import { ownerStorePath, useActiveStoreId } from '../owner/store-scope'
 import { meoFeatureDefinition, type MeoFeatureKey } from './feature-registry'
 import { meoFeatureCapabilitiesQueryOptions } from './meo-api'
 
+const GBP_PAUSED_FEATURES = new Set<MeoFeatureKey>([
+  'gbp_insights', 'gbp_health',
+])
+
 export function MeoFeatureRoute({ featureKey, children }: { featureKey: MeoFeatureKey; children: ReactNode }) {
   const { locale } = useI18n()
   const storeId = useActiveStoreId()
@@ -35,9 +39,10 @@ export function MeoFeatureRoute({ featureKey, children }: { featureKey: MeoFeatu
     return <Navigate to={ownerStorePath(storeId)} replace />
   }
 
-  if (capability.status !== 'available') {
-    const isPaused = capability.status === 'paused'
-    const releaseLabel = capability.releaseAt
+  const policyPaused = GBP_PAUSED_FEATURES.has(featureKey)
+  if (policyPaused || capability.status !== 'available') {
+    const isPaused = policyPaused || capability.status === 'paused'
+    const releaseLabel = !policyPaused && capability.releaseAt
       ? new Intl.DateTimeFormat(localeTag(locale), { dateStyle: 'long', timeZone: 'Asia/Tokyo' }).format(new Date(capability.releaseAt))
       : null
     return (
@@ -50,7 +55,9 @@ export function MeoFeatureRoute({ featureKey, children }: { featureKey: MeoFeatu
           <div className="meo-unavailable__copy">
             <h2>{isPaused ? (en ? 'Temporarily paused' : 'ただいま一時停止しています') : (en ? 'Coming soon' : '現在準備中です')}</h2>
             <p>
-              {capability.reason && !en
+              {policyPaused
+                ? (en ? 'This feature is currently unavailable.' : 'この機能は現在利用できません。')
+                : capability.reason && !en
                 ? capability.reason
                 : releaseLabel
                   ? (en ? `Scheduled for ${releaseLabel}.` : `${releaseLabel}に公開予定です。`)

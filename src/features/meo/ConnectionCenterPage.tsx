@@ -1,24 +1,20 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ExternalLink, KeyRound, Link2, PlugZap, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { ApiError } from '../../shared/api/http'
 import { useI18n, type Locale } from '../../shared/i18n'
-import { createIdempotencyKey } from '../../shared/lib/idempotency'
-import { Button, LoadingState, Notice, PageTitle, Panel, Switch } from '../../shared/ui/ui'
+import { Button, LoadingState, Notice, PageTitle, Panel } from '../../shared/ui/ui'
 import { ownerStorePath, useActiveStoreId } from '../owner/store-scope'
 import { meoFeatureCapabilitiesQueryOptions } from './meo-api'
 import type { MeoFeatureKey } from './feature-registry'
 import {
   completeMeoOauthConnection,
   disconnectMeoProvider,
-  getGoogleBusinessLocations,
+  eraseGoogleBusinessData,
   getMeoConnections,
-  getMeoExternalWriteSettings,
   saveDataForSeoConnection,
-  selectGoogleBusinessLocation,
   startMeoOauthConnection,
-  updateMeoExternalWriteSettings,
   type MeoConnection,
   type MeoExternalProvider,
   type MeoOauthProvider,
@@ -43,7 +39,6 @@ const PROVIDER_LABELS: Record<Locale, Record<MeoExternalProvider, string>> = {
 function connectionStatus(connection: MeoConnection | undefined, locale: Locale = 'ja'): string {
   if (!connection) return locale === 'ja' ? '未接続' : 'Not connected'
   if (connection.status !== 'active') return locale === 'ja' ? '要再接続' : 'Reconnect required'
-  if (connection.provider === 'google_business' && !connection.locationName) return locale === 'ja' ? '店舗を選択してください' : 'Select a location'
   return locale === 'ja' ? '接続済み' : 'Connected'
 }
 
@@ -60,6 +55,7 @@ export function ConnectionCenterPage() {
       ? 'oauth:complete'
       : null
   ))
+  const [eraseStoreId, setEraseStoreId] = useState<string | null>(null)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const capabilitiesQuery = useQuery(meoFeatureCapabilitiesQueryOptions(storeId))
@@ -68,13 +64,6 @@ export function ConnectionCenterPage() {
       .filter((feature) => feature.status !== 'hidden')
       .map((feature) => feature.key),
   ), [capabilitiesQuery.data])
-  const googleFeatureKeys: MeoFeatureKey[] = [
-    'review_reply',
-    'gbp_insights',
-    'gbp_health',
-    'instagram_to_gbp',
-  ]
-  const showGoogle = googleFeatureKeys.some((key) => visibleKeys.has(key))
   const showInstagram = visibleKeys.has('instagram_to_gbp')
   const showDataForSeo = visibleKeys.has('meo_rank')
   const connectionsQuery = useQuery({
@@ -82,42 +71,12 @@ export function ConnectionCenterPage() {
     queryFn: () => getMeoConnections(storeId),
     retry: false,
   })
-  const externalWritesQueryKey = ['meo-external-writes', storeId] as const
-  const externalWritesQuery = useQuery({
-    queryKey: externalWritesQueryKey,
-    queryFn: () => getMeoExternalWriteSettings(storeId),
-    retry: false,
-  })
-  const externalWritesMutation = useMutation({
-    mutationFn: (enabled: boolean) => updateMeoExternalWriteSettings(
-      storeId,
-      enabled,
-      createIdempotencyKey(),
-    ),
-    onMutate: () => {
-      setMessage('')
-      setError('')
-    },
-    onSuccess: (settings) => {
-      queryClient.setQueryData(externalWritesQueryKey, settings)
-      setMessage(settings.enabled
-        ? (en ? 'Writes to external services are enabled.' : '外部サービスへの書き込みを有効にしました。')
-        : (en ? 'Writes to external services are disabled.' : '外部サービスへの書き込みを無効にしました。'))
-    },
-  })
   const byProvider = useMemo(
     () => new Map((connectionsQuery.data ?? []).map((connection) => [connection.provider, connection])),
     [connectionsQuery.data],
   )
   const googleConnection = byProvider.get('google_business')
   const instagramConnection = byProvider.get('instagram')
-  const showExternal = showGoogle || showInstagram || showDataForSeo
-  const locationsQuery = useQuery({
-    queryKey: ['meo-google-locations', storeId],
-    queryFn: () => getGoogleBusinessLocations(storeId),
-    enabled: showGoogle && googleConnection?.status === 'active' && !googleConnection.locationName,
-    retry: false,
-  })
 
   const refresh = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: ['meo-connections', storeId] })
@@ -155,6 +114,11 @@ export function ConnectionCenterPage() {
       failClosed(en ? 'For your security, this connection URL was rejected. Start again with “Connect”.' : '安全のため、URLの形式が違う接続は受け付けませんでした。「接続する」からもう一度やり直してください。')
       return
     }
+    if (provider === 'google_business') {
+      clearMeoOauthCallbackFragment()
+      failClosed(en ? 'Business Profile connections are currently paused.' : 'ビジネスプロフィールの接続は現在停止しています。')
+      return
+    }
     if (!provider || !state || !code || !matchingProof) {
       clearMeoOauthCallbackFragment()
       failClosed(en ? 'The security check failed, so nothing was connected. Start again with “Connect”.' : '安全確認ができなかったため、接続していません。「接続する」からもう一度やり直してください。')
@@ -181,19 +145,14 @@ export function ConnectionCenterPage() {
       provider,
       { state, code, verifier: proof.verifier },
       proof.idempotencyKey,
-    ).then(async (result) => {
-      setSearchParams({
-        connection: result.selectLocation ? 'select_location' : 'connected',
-        provider,
-      }, { replace: true })
-      setMessage(result.selectLocation
-        ? (en ? 'Connected. Now select the Google location to use.' : '接続できました。続けて、利用するGoogle店舗を選んでください。')
-        : (en ? `Connected to ${PROVIDER_LABELS[locale][provider]}.` : `${PROVIDER_LABELS[locale][provider]}へ接続しました。`))
+    ).then(async () => {
+      setSearchParams({ connection: 'connected', provider }, { replace: true })
+      setMessage(en ? `Connected to ${PROVIDER_LABELS[locale][provider]}.` : `${PROVIDER_LABELS[locale][provider]}へ接続しました。`)
       await refresh()
     }).catch(async (caught) => {
       if (caught instanceof ApiError && caught.code === 'PROVIDER_RESULT_SETTLEMENT_FAILED') {
         setSearchParams({ connection: 'attention_required' }, { replace: true })
-        setError(en ? 'The Google connection may already be saved. Do not reconnect; report the displayed status to an administrator.' : 'Google接続は保存済みの可能性があります。再接続せず、表示された接続状態を管理者へお知らせください。')
+        setError(en ? 'The connection may already be saved. Do not reconnect; report the displayed status to an administrator.' : '接続は保存済みの可能性があります。再接続せず、表示された接続状態を管理者へお知らせください。')
         await refresh()
         return
       }
@@ -267,13 +226,11 @@ export function ConnectionCenterPage() {
   const callbackStatus = searchParams.get('connection')
   const callbackMessage = callbackStatus === 'connected'
     ? (en ? 'Connected to the external service.' : '外部サービスへ接続しました。')
-    : callbackStatus === 'select_location'
-      ? (en ? 'Google is connected. Select the location to use.' : 'Googleの接続が完了しました。利用する店舗を選んでください。')
-      : callbackStatus === 'cancelled'
-        ? (en ? 'Connection cancelled. No settings were changed.' : '接続をキャンセルしました。設定は変わっていません。')
-        : callbackStatus === 'failed'
-          ? (en ? 'The connection could not be completed. Try again.' : '接続を完了できませんでした。もう一度お試しください。')
-          : null
+    : callbackStatus === 'cancelled'
+      ? (en ? 'Connection cancelled. No settings were changed.' : '接続をキャンセルしました。設定は変わっていません。')
+      : callbackStatus === 'failed'
+        ? (en ? 'The connection could not be completed. Try again.' : '接続を完了できませんでした。もう一度お試しください。')
+        : null
 
   const providerPanel = (
     provider: MeoOauthProvider,
@@ -291,28 +248,6 @@ export function ConnectionCenterPage() {
           </span>
         </div>
         {connection?.displayName ? <p className="field-help">{en ? 'Connected account: ' : '接続先：'}{connection.displayName}</p> : null}
-        {provider === 'google_business' && connection?.status === 'active' && !connection.locationName ? (
-          <div className="form-stack">
-            {locationsQuery.isLoading ? <LoadingState label={en ? 'Checking Google locations' : 'Googleの店舗を確認しています'} /> : null}
-            {locationsQuery.isError ? <Notice tone="error">{en ? 'Google locations could not be loaded. Reconnect and try again.' : 'Googleの店舗一覧を取得できませんでした。再接続してお試しください。'}</Notice> : null}
-            {(locationsQuery.data ?? []).map((location) => (
-              <Button
-                key={location.name}
-                type="button"
-                variant="secondary"
-                busy={pending === `location:${location.name}`}
-                disabled={pending !== null}
-                onClick={() => void run(
-                  `location:${location.name}`,
-                  () => selectGoogleBusinessLocation(storeId, location.name),
-                  en ? `${location.title} is now the selected location.` : `${location.title}を利用する店舗に設定しました。`,
-                )}
-              >
-                {location.title}{location.storefrontAddress ? (en ? ` (${location.storefrontAddress})` : `（${location.storefrontAddress}）`) : ''}
-              </Button>
-            ))}
-          </div>
-        ) : null}
         {canManageConnection ? (
           <div className="meo-connection-card__actions">
             <Button
@@ -358,57 +293,39 @@ export function ConnectionCenterPage() {
       <Panel className="meo-connection-card">
         <div className="meo-connection-card__header">
           <div>
-            <h2>{en ? 'Writes to external services' : '外部サービスへの書き込み'}</h2>
-            <p>
-              {en
-                ? 'Replies and posts to Google are disabled by default. Each send still requires confirmation after this setting is enabled.'
-                : 'Googleへの返信や投稿は初期状態で無効です。有効にした後も、送信するたびに確認が必要です。'}
-            </p>
+            <h2>{PROVIDER_LABELS[locale].google_business}</h2>
+            <p>{en ? 'Business Profile features are currently paused.' : 'ビジネスプロフィール機能は現在停止しています。'}</p>
           </div>
-          <Switch
-            checked={externalWritesQuery.data?.enabled === true}
-            label={en ? 'Allow replies and posts to Google' : 'Googleへの返信と投稿を許可'}
-            disabled={
-              !externalWritesQuery.isSuccess
-              || externalWritesQuery.data.canManage !== true
-              || externalWritesMutation.isPending
-            }
-            aria-busy={externalWritesMutation.isPending}
-            onClick={() => externalWritesMutation.mutate(!externalWritesQuery.data?.enabled)}
-          />
         </div>
-        {externalWritesQuery.isLoading ? (
-          <LoadingState label={en ? 'Checking the external write setting' : '外部書き込みの設定を確認しています'} />
-        ) : null}
-        {externalWritesQuery.isError ? (
-          <Notice tone="warning">
-            {en
-              ? 'The external write setting could not be loaded, so changes are disabled.'
-              : '外部書き込みの設定を取得できないため、変更できません。'}
-          </Notice>
-        ) : null}
-        {externalWritesQuery.isSuccess && !externalWritesQuery.data.canManage ? (
-          <Notice tone="info">
-            {en
-              ? 'Only store owners and administrators can change this setting.'
-              : 'この設定を変更できるのは、店舗のオーナーまたは管理者です。'}
-          </Notice>
-        ) : null}
-        {externalWritesMutation.isError ? (
-          <Notice tone="error">
-            {en
-              ? 'The setting could not be updated. Reload the page to check its current value.'
-              : '設定を変更できませんでした。再読み込みして、現在の設定を確認してください。'}
-          </Notice>
+        {connectionsQuery.isSuccess ? (
+          <div className="meo-connection-card__actions">
+            {googleConnection ? (
+              <Button type="button" variant="quiet" disabled={pending !== null} onClick={() => disconnect('google_business')}>
+                <Trash2 aria-hidden="true" />{en ? 'Disconnect Google Business Profile' : 'Googleビジネスプロフィールの接続を解除'}
+              </Button>
+            ) : null}
+            {eraseStoreId === storeId ? (
+              <>
+                <Notice tone="warning">{en ? 'This disconnects the profile for this store and permanently removes data identified as Google Business Profile content. First-party and unclassified records remain stored. Paused records stay hidden. Manual insights, manual diagnoses, BYOK draft records, and content-free audit records are kept.' : 'この店舗の接続を解除し、Googleビジネスプロフィール由来と確認できるデータを完全に削除します。店舗自身のデータと出所を確認できないデータは保存され、停止対象の記録は非表示のままです。手入力のインサイト、手動診断、BYOKの返信案生成記録、内容を含まない監査記録も保持します。'}</Notice>
+                <Button type="button" variant="danger" disabled={pending !== null} onClick={() => void run(
+                  'google_business:erase',
+                  async () => { await eraseGoogleBusinessData(storeId); setEraseStoreId(null) },
+                  en ? 'Identified Business Profile data erased.' : 'Googleビジネスプロフィール由来と確認できるデータを削除しました。',
+                )}>{en ? 'Confirm erasure' : '削除を確定'}</Button>
+                <Button type="button" variant="quiet" disabled={pending !== null} onClick={() => setEraseStoreId(null)}>{en ? 'Cancel' : 'キャンセル'}</Button>
+              </>
+            ) : (
+              <Button type="button" variant="quiet" disabled={pending !== null} onClick={() => setEraseStoreId(storeId)}>{en ? 'Erase identified Business Profile data' : 'ビジネスプロフィール由来と確認できるデータを削除'}</Button>
+            )}
+          </div>
         ) : null}
       </Panel>
       {connectionsQuery.isSuccess ? (
         <div className="meo-connection-grid">
-          {showGoogle ? providerPanel('google_business', en ? 'Review replies, analytics, and posts' : '口コミ返信、分析、投稿') : null}
           {showInstagram || instagramConnection
             ? providerPanel(
                 'instagram',
-                en ? 'Import posts; publishing always requires confirmation' : '投稿を読み込みます。Googleへの公開には毎回確認が必要です',
+                en ? 'Instagram connection' : 'Instagram連携',
                 showInstagram,
               )
             : null}
@@ -436,9 +353,6 @@ export function ConnectionCenterPage() {
             </Panel>
           ) : null}
         </div>
-      ) : null}
-      {!showExternal && !instagramConnection && !capabilitiesQuery.isLoading && !capabilitiesQuery.isError ? (
-        <Notice tone="info">{en ? 'Required connections will appear here as new Google growth features become available.' : 'Google集客の新機能が公開されると、必要な接続だけここに表示されます。'}</Notice>
       ) : null}
       <Panel className="meo-connection-card">
         <div className="meo-connection-card__header">

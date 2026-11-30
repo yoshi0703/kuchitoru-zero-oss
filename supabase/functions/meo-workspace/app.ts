@@ -1,3 +1,9 @@
+import { isGbpSourceUrl } from "../_shared/google-review-link.ts";
+import {
+  denyGbp,
+  GBP_POLICY_DISABLED,
+  isGbpCitation,
+} from "../_shared/gbp-policy.ts";
 import { type Context, Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import {
@@ -79,6 +85,35 @@ const EDIT_ROLES: readonly WorkspaceRole[] = ["owner", "admin", "editor"];
 const RFC3339_CURSOR_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 const RESOURCE_SET = new Set<WorkspaceResource>(workspaceResources);
+
+// Legacy manual and CSV labels do not establish provenance for these resources.
+const GBP_WORKSPACE_RESOURCES = new Set<WorkspaceResource>([
+  "profile",
+  "snapshots",
+  "reviews",
+  "media",
+  "insights",
+  "jsonld",
+]);
+
+function requireWorkspacePolicy(
+  resource: WorkspaceResource,
+  action?: string,
+  payload?: Record<string, unknown>,
+): void {
+  if (
+    GBP_WORKSPACE_RESOURCES.has(resource) ||
+    (resource === "aio_citations" &&
+      (isGbpCitation(payload?.directory, payload?.listingUrl) ||
+        isGbpSourceUrl(payload?.websiteUrl))) ||
+    (resource === "aio_observations" && Array.isArray(payload?.citedUrls) &&
+      payload.citedUrls.some(isGbpSourceUrl)) ||
+    (resource === "posts" &&
+      (action === "record_publish_confirmation" ||
+        (Array.isArray(payload?.mediaAssetIds) &&
+          payload.mediaAssetIds.length > 0)))
+  ) denyGbp();
+}
 
 function actorId(context: SupabaseRequestContext): string {
   const value = context.userClaims?.id;
@@ -267,6 +302,74 @@ async function authorize(
   return { actorId: id, repository, authorization };
 }
 
+function withoutGbpObservationUrls(value: unknown): unknown {
+  if (
+    !value || typeof value !== "object" || !("cited_urls" in value) ||
+    !Array.isArray(value.cited_urls)
+  ) return value;
+  return {
+    ...value,
+    cited_urls: value.cited_urls.filter((url) => !isGbpSourceUrl(url)),
+  };
+}
+
+function safeWorkspaceReadback(
+  resource: WorkspaceResource,
+  value: unknown,
+): unknown {
+  if (!value || typeof value !== "object") return value;
+  if ("items" in value && Array.isArray(value.items)) {
+    if (
+      resource === "aio_citations" || resource === "aio_observations" ||
+      resource === "change_requests"
+    ) {
+      return {
+        ...value,
+        items: value.items.map((row) => safeWorkspaceReadback(resource, row))
+          .filter((row) => row !== null),
+      };
+    }
+  }
+  if ("change_request" in value) {
+    return {
+      ...value,
+      change_request: safeWorkspaceReadback(
+        "change_requests",
+        value.change_request,
+      ),
+    };
+  }
+  if (resource === "aio_citations") {
+    const row = value as Record<string, unknown>;
+    if (isGbpCitation(row.source_name, row.url)) return null;
+    const nap = row.nap_snapshot;
+    if (
+      nap && typeof nap === "object" && "website_url" in nap &&
+      isGbpSourceUrl(nap.website_url)
+    ) {
+      const { website_url: _site, ...safeNap } = nap;
+      return { ...row, nap_snapshot: safeNap };
+    }
+    return row;
+  }
+  if (resource === "aio_observations") return withoutGbpObservationUrls(value);
+  if (resource === "change_requests") {
+    if (
+      "resource" in value && "payload" in value &&
+      (value.resource === "aio_observations" ||
+        value.resource === "aio_citations")
+    ) {
+      const payload = safeWorkspaceReadback(value.resource, value.payload);
+      return payload === null ? null : { ...value, payload };
+    }
+    // A successful approval can return the target row directly.
+    return withoutGbpObservationUrls(
+      safeWorkspaceReadback("aio_citations", value),
+    );
+  }
+  return value;
+}
+
 async function listResource(
   c: Context<AppEnv>,
   dependencies: WorkspaceAppDependencies,
@@ -274,6 +377,7 @@ async function listResource(
 ): Promise<Response> {
   const storeId = paramStoreId(c);
   const access = await authorize(c, dependencies, storeId);
+  requireWorkspacePolicy(resource);
   const data = await access.repository.list({
     actorId: access.actorId,
     storeId,
@@ -282,7 +386,7 @@ async function listResource(
     limit: limit(c),
     filters: filters(c, resource),
   });
-  return success(c, data);
+  return success(c, safeWorkspaceReadback(resource, data));
 }
 
 async function mutate(
@@ -305,6 +409,7 @@ async function mutate(
       403,
     );
   }
+  requireWorkspacePolicy(resource, action, payload);
   const normalizedPayload =
     resource === "change_requests" && action === "create"
       ? normalizeChangeRequest(payload)
@@ -344,7 +449,12 @@ async function mutate(
       access.authorization.role === "editor" && resource !== "change_requests"
     ? 202
     : (options.directStatus ?? 200);
-  return success(c, invitation ? { result: data, invitation } : data, status);
+  const readback = safeWorkspaceReadback(resource, data);
+  return success(
+    c,
+    invitation ? { result: readback, invitation } : readback,
+    status,
+  );
 }
 
 function randomToken(): string {
@@ -363,6 +473,7 @@ function safeRepositoryError(error: unknown): Error {
     : typeof (error as { message?: unknown })?.message === "string"
     ? String((error as { message: string }).message)
     : "";
+  if (message.includes(GBP_POLICY_DISABLED)) denyGbp();
   if (
     message.includes("INVITATION_INVALID") ||
     message.includes("INVITATION_EXPIRED") ||
@@ -834,6 +945,7 @@ function normalizeChangeRequest(
     targetSpec.schema,
     input.payload as Record<string, unknown>,
   );
+  requireWorkspacePolicy(resource, action, targetPayload);
   return {
     resource,
     action,
@@ -1207,7 +1319,7 @@ export function createWorkspaceApp(
     `${BASE}/stores/:storeId/aio/jsonld`,
     (c) => listResource(c, dependencies, "jsonld"),
   );
-  app.post(`${BASE}/stores/:storeId/aio/jsonld`, async (c) => {
+  app.post(`${BASE}/stores/:storeId/aio/jsonld`, denyGbp, async (c) => {
     const input = await body(c, jsonLdSchema);
     return mutate(c, dependencies, "jsonld", "save", {
       input,

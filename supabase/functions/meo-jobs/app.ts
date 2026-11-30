@@ -1,3 +1,4 @@
+import { GBP_POLICY_DISABLED } from "../_shared/gbp-policy.ts";
 import { type Context, Hono } from "hono";
 import type { CredentialCipher } from "../_shared/ai-credentials.ts";
 import { AppError, readRequestTextWithinLimit } from "../_shared/http.ts";
@@ -147,10 +148,7 @@ class WorkerFailure extends Error {
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const SAFE_ID_PATTERN = /^[A-Za-z0-9._:@/-]{1,255}$/;
 const MAX_BODY_BYTES = 1_024;
-const JOB_TYPES: IntegrationJobType[] = [
-  "rank_measurement",
-  "gbp_insights_sync",
-];
+const JOB_TYPES: IntegrationJobType[] = ["rank_measurement"];
 
 function secureEqual(left: string, right: string): boolean {
   const encoder = new TextEncoder();
@@ -587,6 +585,9 @@ export async function processIntegrationJob(
 ): Promise<JobOutcome> {
   const now = (dependencies.now ?? Date.now)();
   try {
+    if (!JOB_TYPES.includes(job.jobType)) {
+      throw new WorkerFailure(GBP_POLICY_DISABLED, false);
+    }
     const prepared = await repository.prepareJob(job.jobId, job.claimToken);
     if (!prepared.runnable) {
       throw new WorkerFailure(
@@ -651,10 +652,7 @@ export function createMeoJobsApp(dependencies: MeoJobsDependencies): Hono {
       return c.json({ error: "INVALID_LIMIT" }, 400);
     }
     const repository = dependencies.repository();
-    const evaluatedAt = new Date((dependencies.now ?? Date.now)())
-      .toISOString();
     try {
-      const scheduled = await repository.enqueueDueJobs(evaluatedAt);
       const jobs = await repository.claimDueJobs({
         jobTypes: JOB_TYPES,
         limit: Number(requestedLimit),
@@ -672,7 +670,7 @@ export function createMeoJobsApp(dependencies: MeoJobsDependencies): Hono {
         );
       }
       return c.json({
-        scheduled,
+        scheduled: { gbp_insights_sync: 0 },
         claimed: jobs.length,
         completed: outcomes.filter((value) => value === "completed").length,
         retried: outcomes.filter((value) => value === "retried").length,

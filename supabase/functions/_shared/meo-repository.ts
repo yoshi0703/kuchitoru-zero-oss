@@ -303,6 +303,13 @@ export class MeoRepository {
     );
   }
 
+  async eraseGbpData(actorId: string, storeId: string): Promise<void> {
+    await this.#base.rpc("internal_meo_erase_gbp_data", {
+      p_actor_id: actorId,
+      p_store_id: storeId,
+    });
+  }
+
   async deleteConnection(
     actorId: string,
     storeId: string,
