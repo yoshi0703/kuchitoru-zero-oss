@@ -1,8 +1,17 @@
+import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 
 const STORE_ID = '22222222-2222-4222-8222-222222222222'
 const dashboard = `/dashboard/stores/${STORE_ID}`
 const workspace = `${dashboard}/meo/workspace`
+
+async function waitForLayoutFonts(page: Page) {
+  await page.evaluate(async () => {
+    // Read the new layout so it can request any additional font subsets before we wait.
+    document.documentElement.getBoundingClientRect()
+    await document.fonts.ready
+  })
+}
 
 const capabilities = {
   serverTime: '2026-08-11T00:00:00.000Z',
@@ -203,9 +212,11 @@ test('Zero MEO profile saves locally and the mobile workspace does not overflow'
   await expect(page.getByText('Zeroの店舗情報と新しいスナップショットを保存しました。')).toBeVisible()
 
   await page.setViewportSize({ width: 320, height: 720 })
+  await waitForLayoutFonts(page)
   await page.goto(`${workspace}/reviews`)
   await expect(page.getByRole('heading', { name: '口コミ受信箱', exact: true })).toBeVisible()
   await expect(page.getByText('落ち着いて過ごせました。')).toBeVisible()
+  await waitForLayoutFonts(page)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
 
   const startLines = await page.locator('.meo-workspace-page > [data-meo-workspace-align="start"]').evaluateAll((elements) => (
@@ -228,11 +239,14 @@ test('rank and Google insights histories stay readable on desktop and mobile', a
   await expect(page.getByRole('heading', { name: '過去30日の順位' })).toBeVisible()
   await expect(page.getByText('8位')).toBeVisible()
   await expect(page.getByText('3位')).toBeVisible()
+  await waitForLayoutFonts(page)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1159)
 
   await page.setViewportSize({ width: 320, height: 720 })
+  await waitForLayoutFonts(page)
   await page.goto(`${dashboard}/meo/insights`)
   await expect(page.getByRole('heading', { name: '保存した数字' })).toBeVisible()
   await expect(page.getByText('120回')).toBeVisible()
+  await waitForLayoutFonts(page)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
 })
