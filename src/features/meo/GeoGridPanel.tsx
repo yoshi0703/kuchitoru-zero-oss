@@ -223,6 +223,7 @@ export function GeoGridPanel({ storeId }: { storeId: string }) {
       {budget.data?.canSet ? (
         <GridSchedulePanel
           key={storeId}
+          mode="configure"
           storeId={storeId}
           preview={quote}
           dailyBudget={budget.data.dailyUsdMicros}

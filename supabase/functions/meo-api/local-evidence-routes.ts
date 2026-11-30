@@ -81,6 +81,7 @@ const databaseErrors: Record<string, [number, string]> = {
   STORE_ACCESS_DENIED: [403, "店舗へのアクセス権がありません。"],
   GRID_OWNER_REQUIRED: [403, "自動計測は店舗の所有者が開始できます。"],
   GRID_WORKER_DISABLED: [409, "計測ワーカーが無効です。"],
+  GRID_EXECUTION_DISABLED: [409, "順位計測は現在利用できません。"],
   GRID_TARGET_REQUIRED: [409, "店舗設定にGoogle Place IDを登録してください。"],
   GRID_TARIFF_UNAVAILABLE: [
     409,

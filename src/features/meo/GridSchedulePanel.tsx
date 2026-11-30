@@ -12,6 +12,7 @@ import {
   type GridSchedule,
   type GridScheduleInput,
 } from './local-evidence-api'
+import './local-evidence.css'
 
 const hours = 60 * 60 * 1_000
 
@@ -112,14 +113,16 @@ function ScheduleConsentForm({
   )
 }
 
-export function GridSchedulePanel({
-  storeId, preview, dailyBudget,
-}: {
-  storeId: string
-  preview: GridPreview | undefined
-  dailyBudget: number | null
-}) {
+type SchedulePanelProps = { storeId: string } & (
+  | { mode: 'manage' }
+  | { mode: 'configure'; preview: GridPreview | undefined; dailyBudget: number | null }
+)
+
+export function GridSchedulePanel(props: SchedulePanelProps) {
   const { locale, text } = useI18n()
+  const { storeId, mode } = props
+  const preview = mode === 'configure' ? props.preview : undefined
+  const dailyBudget = mode === 'configure' ? props.dailyBudget : null
   const heading = useId()
   const queryClient = useQueryClient()
   const queryKey = ['geo-grid-schedule', storeId]
@@ -143,7 +146,8 @@ export function GridSchedulePanel({
     onSuccess: (result) => { queryClient.setQueryData(queryKey, result); refresh() },
   })
   const recorded = schedule.data
-  const canRevoke = recorded && recorded.status !== 'stopped' && recorded.status !== 'expired'
+  const rolloutStopped = recorded?.stopReason === 'GRID_SCHEDULE_ROLLOUT_CHANGED'
+  const canRevoke = recorded && (rolloutStopped || (recorded.status !== 'stopped' && recorded.status !== 'expired'))
   const cost = preview?.tariff
   const canAuthorize = Boolean(preview?.quote && cost && dailyBudget !== null
     && cost.totalUsdMicros <= dailyBudget
@@ -158,7 +162,7 @@ export function GridSchedulePanel({
   const formatDate = (value: string) => new Date(value).toLocaleString(locale)
 
   return (
-    <section className="local-evidence-quote" aria-labelledby={heading}>
+    <section className={mode === 'manage' ? 'panel local-evidence-quote' : 'local-evidence-quote'} aria-labelledby={heading}>
       <h3 id={heading}>{text({ ja: '定期グリッド計測', en: 'Recurring grid measurement' })}</h3>
       {schedule.isPending ? <p role="status">{text({ ja: '設定を読み込み中', en: 'Loading schedule' })}</p> : null}
       {schedule.isError ? <Notice tone="error">
@@ -174,17 +178,22 @@ export function GridSchedulePanel({
           {recorded.stopReason === 'GRID_TARIFF_CHANGED' ? <Notice tone="warning">
             {text({ ja: '料金が変わったため停止しました。再開するには新たな承認が必要です。', en: 'The tariff changed. A new authorization is required to resume.' })}
           </Notice> : null}
+          {rolloutStopped ? <Notice tone="warning">
+            {text({ ja: '順位計測の公開状態が変わったため停止しました。公開再開後も自動では再開されません。', en: 'The Rank rollout changed. This authorization will stay stopped when Rank returns.' })}
+          </Notice> : null}
           {canRevoke ? (
             <>
               <p>{text({ ja: '停止は以降の送信を止めます。承認処理済みの送信は完了する場合があります。', en: 'Disabling blocks new authorizations. Dispatches already authorized may finish.' })}</p>
               <Button type="button" variant="secondary" busy={disable.isPending} onClick={() => disable.mutate(recorded.id)}>
-                {text({ ja: '定期計測を停止', en: 'Disable recurrence' })}
+                {rolloutStopped
+                  ? text({ ja: '定期計測の承認を取り消す', en: 'Revoke recurring authorization' })
+                  : text({ ja: '定期計測を停止', en: 'Disable recurrence' })}
               </Button>
             </>
           ) : null}
         </>
       ) : schedule.isSuccess ? <p>{text({ ja: '無効', en: 'Off' })}</p> : null}
-      {schedule.isSuccess && !canRevoke ? (
+      {mode === 'configure' && schedule.isSuccess && !canRevoke ? (
         canAuthorize && preview?.quote && cost ? (
           <ScheduleConsentForm key={preview.quote.quoteId} preview={{ ...preview, tariff: cost }} pending={enable.isPending}
             onAuthorize={(input, key) => enable.mutate({ input, key })} />
