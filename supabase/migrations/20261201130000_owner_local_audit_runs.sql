@@ -53,6 +53,16 @@ begin
 end;
 $$;
 
+-- A revoked session cannot consult the audit inputs through the completion route,
+-- even if its signed JWT has not expired.
+create function api.internal_meo_local_audit_run_inputs(p_actor_id uuid, p_store_id uuid, p_session_id uuid)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform private.local_audit_owner_session(p_actor_id, p_store_id, p_session_id);
+  return api.internal_meo_local_audit_faq_inputs(p_actor_id, p_store_id);
+end;
+$$;
+
 create function private.local_audit_receipt(p_run private.meo_local_audit_runs)
 returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('id', p_run.id, 'completedAt', p_run.completed_at,
@@ -139,9 +149,9 @@ end;
 $$;
 
 revoke all on function private.local_audit_owner_session(uuid, uuid, uuid), private.local_audit_receipt(private.meo_local_audit_runs),
-  api.internal_meo_local_audit_run_state(uuid, uuid, uuid),
+  api.internal_meo_local_audit_run_inputs(uuid, uuid, uuid), api.internal_meo_local_audit_run_state(uuid, uuid, uuid),
   api.internal_meo_local_audit_complete(uuid, uuid, uuid, uuid, timestamptz, jsonb, uuid, boolean, text, text)
   from public, anon, authenticated, service_role;
-grant execute on function api.internal_meo_local_audit_run_state(uuid, uuid, uuid),
+grant execute on function api.internal_meo_local_audit_run_inputs(uuid, uuid, uuid), api.internal_meo_local_audit_run_state(uuid, uuid, uuid),
   api.internal_meo_local_audit_complete(uuid, uuid, uuid, uuid, timestamptz, jsonb, uuid, boolean, text, text)
   to service_role;

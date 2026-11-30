@@ -330,6 +330,26 @@ test('the n8n verifier accepts only a current signature over the raw body', asyn
     json: { accepted: false },
   }])
 
+  const signed = (event) => {
+    const raw = Buffer.from(JSON.stringify(event))
+    return check(raw, signDelivery(raw, key, claim.deliveryId, 1))
+  }
+  for (const [type, origin] of [['feedback.received', 'public_interview'], ['proposal.created', 'developer_proposal']]) {
+    assert.deepEqual(await signed({ ...claim.event, type, origin }), [{
+      json: { accepted: true, eventId: claim.event.id, eventType: type },
+    }])
+  }
+  for (const change of [
+    { type: 'ranking.updated', origin: 'manual_rank' },
+    { type: 'action.completed', origin: 'workspace_change_request' },
+    { type: 'action.failed', origin: 'workspace_change_request' },
+    { type: 'audit.completed', origin: 'manual_health_audit' },
+    { type: 'action.approval_requested', origin: 'workspace_change_request' },
+    { extraField: 'synthetic' }, { resourceId: null }, { occurredAt: 'unknown' },
+  ]) {
+    assert.deepEqual(await signed({ ...claim.event, ...change }), [{ json: { accepted: false } }])
+  }
+
   for (const [type, origin, legacyOrigin] of [
     ['action.approval_requested', 'developer_proposal_review', 'workspace_change_request'],
     ['audit.completed', 'local_first_party_audit', 'manual_health_audit'],

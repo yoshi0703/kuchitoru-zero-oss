@@ -61,7 +61,8 @@ function fixture(
       rpc<T>(name: string, params: JsonObject): Promise<T> {
         calls.push({ name, params });
         return Promise.resolve(
-          (name === "internal_meo_local_audit_faq_inputs"
+          ((name === "internal_meo_local_audit_faq_inputs" ||
+              name === "internal_meo_local_audit_run_inputs")
             ? {
               canEdit,
               record,
