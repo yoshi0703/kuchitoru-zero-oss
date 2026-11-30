@@ -272,12 +272,19 @@ sql_is 'select count(*) from private.feedback_complaint_consents' 0
 pg --command 'drop trigger outbox_rehearsal_fail_enqueue on private.feedback_complaint_consents;
   drop function private.outbox_rehearsal_fail_enqueue()' >/dev/null
 
+# The earlier developer-events fixture has already withdrawn its own consent.
+sql_is 'select count(*) from private.developer_api_survey_consent where withdrawn_at is not null' 1
 stage='QR survey consent matrix, cross-tenant denial, replay, and independent withdrawal'
 qr webhook "$original_disclosure" "$other_disclosure" '' "$foreign_disclosure"
 stage='completed QR submissions and independent consent records'
 sql_is 'select count(*) from api.interview_sessions where interview_complete' 12
 sql_is 'select count(*) from private.developer_api_survey_consent' 3
-sql_is 'select count(*) from private.developer_api_survey_consent where withdrawn_at is not null' 1
+sql_is 'select count(*) from private.developer_api_survey_consent where withdrawn_at is not null' 2
+sql_is "select count(*) from private.developer_api_survey_consent feedback
+  join private.feedback_complaint_consents complaint using (session_id)
+  join private.outbox_feedback_consents notice using (session_id)
+  where feedback.withdrawn_at is not null and complaint.withdrawn_at is not null
+    and notice.withdrawn_at is null" 1
 sql_is 'select count(*) from private.developer_api_survey_consent where review_withdrawal_hash is not null and not review_participation and withdrawn_at is null' 1
 sql_is 'select count(*) from private.feedback_complaint_consents' 4
 sql_is 'select count(*) from private.feedback_complaint_consents where withdrawn_at is not null' 1
