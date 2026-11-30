@@ -466,7 +466,7 @@ revoke all on function private.developer_api_checks(uuid), private.developer_api
 
 alter table private.developer_api_tokens drop constraint developer_api_tokens_scopes_check;
 alter table private.developer_api_tokens add constraint developer_api_tokens_scopes_check
-  check (cardinality(scopes) between 1 and 9 and scopes <@ array[
+  check (cardinality(scopes) >= 1 and cardinality(scopes) <= 9 and scopes <@ array[
     'locations:read', 'proposals:read', 'proposals:write', 'reports:write',
     'feedback:read', 'rankings:read', 'audit:read', 'history:read', 'drafts:write'
   ]);
