@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { destinationKey } from '../signature.mjs'
@@ -7,6 +7,8 @@ const [directory, workflowPath] = process.argv.slice(2)
 const makeKey = () => randomBytes(32).toString('hex')
 const master = makeKey()
 const writerPassword = makeKey()
+const gatewayPassword = makeKey()
+const jwtKey = makeKey()
 const save = (file, value) => writeFileSync(join(directory, file), value, { mode: 0o600 })
 const workflow = JSON.parse(readFileSync(workflowPath, 'utf8'))
 workflow.id = 'OutboxRehearsal1'
@@ -30,8 +32,23 @@ save('master.key', master)
 save('postgres.env', [
   'POSTGRES_PASSWORD=' + makeKey(),
   'OUTBOX_REHEARSAL_WRITER_PASSWORD=' + writerPassword,
+  'OUTBOX_REHEARSAL_GATEWAY_PASSWORD=' + gatewayPassword,
   '',
 ].join('\n'))
+save('postgrest.env', [
+  `PGRST_DB_URI=postgres://outbox_qr_gateway:${gatewayPassword}@rehearsal-postgres:5432/postgres`,
+  'PGRST_DB_SCHEMAS=api',
+  'PGRST_DB_ANON_ROLE=anon',
+  'PGRST_OPENAPI_MODE=disabled',
+  'PGRST_JWT_SECRET=' + jwtKey,
+  '',
+].join('\n'))
+const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url')
+const unsigned = [
+  encode({ alg: 'HS256', typ: 'JWT' }),
+  encode({ role: 'service_role', exp: Math.floor(Date.now() / 1000) + 900 }),
+].join('.')
+save('qr.jwt', unsigned + '.' + createHmac('sha256', jwtKey).update(unsigned).digest('base64url'))
 save('n8n.env', [
   'OUTBOX_DESTINATION_KEY=' + destinationKey(master, 'e1000000-0000-4000-8000-000000000003').toString('hex'),
   'N8N_ENCRYPTION_KEY=' + makeKey(),

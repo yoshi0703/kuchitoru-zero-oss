@@ -43,11 +43,12 @@ select is(api.internal_outbox_register_destination(
 ), (select destination_id from outbox_fixture), 'registering the same active URL preserves the destination');
 
 create function pg_temp.submit_outbox_feedback() returns jsonb language sql as $$
-  select api.internal_claim_interview_turn(
+  select api.internal_claim_consented_survey_v1(
     'e0000000-0000-4000-8000-000000000003',
     repeat('a', 64), repeat('b', 64), repeat('c', 64), repeat('d', 64),
-    'survey', 'Synthetic answer', '{}',
-    '{"serviceUsed":"Synthetic service","memorablePoints":"Synthetic note"}'
+    'survey', '{}',
+    '{"schemaVersion":3,"answers":{"q_000000000001":{"type":"long_text","value":"Synthetic note"}}}',
+    5, null, '["Synthetic note"]', 1, repeat('e', 64), 'q_000000000001', false
   )
 $$;
 
@@ -66,7 +67,8 @@ $test$, 'ZX001', 'synthetic business rollback',
   'the normal feedback RPC enqueues before its transaction commits');
 
 select is((select count(*) from private.outbox_events
-  where resource_id = 'e0000000-0000-4000-8000-000000000003'), 0::bigint,
+  where store_id = 'e0000000-0000-4000-8000-000000000002'
+    and event_type = 'feedback.received'), 0::bigint,
   'rolling back the business transaction also rolls back the event');
 select is((select count(*) from private.outbox_deliveries
   where destination_id = (select destination_id from outbox_fixture)), 0::bigint,
@@ -92,10 +94,12 @@ drop trigger test_fail_outbox_capture on private.outbox_events;
 create temporary table outbox_saved_event (id uuid not null);
 select lives_ok('select pg_temp.submit_outbox_feedback()', 'feedback succeeds when capture succeeds');
 insert into outbox_saved_event select id from private.outbox_events
-  where resource_id = 'e0000000-0000-4000-8000-000000000003';
+  where store_id = 'e0000000-0000-4000-8000-000000000002'
+    and event_type = 'feedback.received';
 select is((pg_temp.submit_outbox_feedback() ->> 'replayed')::boolean, true,
   'business replay returns the original result');
-select is((select id from private.outbox_events where resource_id = 'e0000000-0000-4000-8000-000000000003'),
+select is((select id from private.outbox_events where store_id = 'e0000000-0000-4000-8000-000000000002'
+    and event_type = 'feedback.received'),
   (select id from outbox_saved_event), 'business replay preserves the event UUID');
 
 create temporary table outbox_claims (number integer primary key, payload jsonb);

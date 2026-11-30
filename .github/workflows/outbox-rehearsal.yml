@@ -6,8 +6,11 @@ on:
       - '.github/workflows/outbox-rehearsal.yml'
       - 'docs/examples/n8n-first-party-outbox.json'
       - 'scripts/outbox/**'
-      - 'supabase/migrations/*outbox*.sql'
+      - 'supabase/migrations/**'
       - 'supabase/functions/developer-api/**'
+      - 'supabase/functions/public-interview/**'
+      - 'supabase/functions/_shared/**'
+      - 'supabase/functions/deno.*'
   workflow_dispatch:
   workflow_call:
 
@@ -25,5 +28,8 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version: 24.19.0
-      - run: node --test scripts/outbox/outbox.test.mjs
+      - uses: denoland/setup-deno@e95548e56dfa95d4e1a28d6f422fafe75c4c26fb # v2.0.3
+        with:
+          deno-version: 2.9.2
+      - run: node --test scripts/outbox/outbox.node-test.mjs
       - run: sh scripts/outbox/rehearsal/run.sh

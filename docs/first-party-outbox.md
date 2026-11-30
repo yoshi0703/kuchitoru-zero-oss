@@ -4,7 +4,7 @@ The outbox is part of the Community database. The worker is a separate, opt-in N
 
 | Event | Origin | First-party database operation |
 | --- | --- | --- |
-| `feedback.received` | `public_interview` | An interview first becomes complete. |
+| `feedback.received` | `public_interview` | A public QR survey submission records explicit consent. |
 | `ranking.updated` | `manual_rank` | An operator-provided rank observation is saved. |
 | `audit.completed` | `manual_health_audit` | A manual business profile diagnosis is saved. |
 | `report.generated` | `report_export` or `developer_report` | The server marks an export ready or the Developer API commits a new first-party location status report. |
@@ -61,28 +61,30 @@ Configure the derived key and activate the workflow for the registered receiver.
 
 ## Developer API reports and proposals
 
-Stream C's `POST /reports` persists a first-party location status snapshot in its idempotency ledger. A trigger on that insert assigns the report an opaque UUID and enqueues `report.generated` in the same transaction. The event's store comes from the server-built snapshot and its origin is `developer_report`. A replay returns the original snapshot and preserves the original event UUID. The response shape stays the same. Previously stored reports are outside the new delivery window.
+The Developer API persists flat location-status reports and nested evidence reports in its report or artifact tables. Both creation paths enqueue `report.generated` in the same transaction and use the persistent report UUID returned by the API. Nested proposals and flat proposals emit `proposal.created` from their respective tables. Their resource IDs are the persisted proposal UUIDs returned by the API.
 
-A Developer API proposal emits `proposal.created` in the same transaction as the recommendation. The event identifies the persisted proposal. Proposals have no approval or execution state in Stream C, so this event signals creation only. The existing workspace export hook still emits `report_export` when an authorized server operation marks an export ready. The outbox exposes no general enqueue RPC.
+Idempotent replays preserve the original event. A replay that materializes an ID for an older location-status snapshot only updates its existing ledger entry. The flat report event is tied to a new creation entry, so this replay and persistence-only backfills stay outside the delivery window.
+
+Developer API proposals signal creation only. The workspace emits `action.approval_requested` when a change request enters pending approval. The existing workspace export hook still emits `report_export` when an authorized server operation marks an export ready. The outbox exposes no general enqueue RPC.
 
 ## Local n8n rehearsal and CI
 
-Run the rehearsal from the repository root with Node.js 24, OpenSSL, and a local Docker engine. The script pulls digest-pinned n8n 2.49.9 and PostgreSQL 17 images if needed.
+Run the rehearsal from the repository root with Node.js 24, Deno 2.9.2, OpenSSL, and a local Docker engine. The script pulls digest-pinned n8n, PostgreSQL, and PostgREST images if needed.
 
 ```sh
 sh scripts/outbox/rehearsal/run.sh
 ```
 
-The rehearsal creates an internal Docker network with no published ports. It applies the repository migrations to a disposable database with explicitly confirmed synthetic Auth users, then uses the actual n8n CLI to import local test credentials and a copy of the example workflow with those credentials attached. It activates the workflow inside the container. Generated keys and database credentials stay in the fixture and are removed on exit. The script prints only stage and test outcomes.
+The rehearsal creates an internal Docker network with no published ports. It applies the repository migrations, including Stream C, to a disposable database with explicitly confirmed synthetic Auth users. Its loopback HTTP server runs the production public QR handler against the disposable PostgREST gateway. The test submits one denied and one consented survey and replays both. The consented submission creates the only feedback event, and its resource UUID identifies the consent record. The actual n8n CLI imports local test credentials and a copy of the example workflow with those credentials attached. It activates the workflow inside the container. Generated keys and database credentials stay in the fixture and are removed on exit. The script prints only stage and test outcomes.
 
-For the feedback event, the fixture passes real database claims to the worker and routes its signed HTTPS requests through a loopback TLS proxy to n8n. The proxy returns `503` after n8n has committed the first receipt, then the runner waits for the database retry schedule and gets `204` on redelivery. It also checks tampering, a stale timestamp, exact replays, two persisted attempts, and one receiver row. The Developer API fixture calls the actual SQL RPC, checks rollback in both directions and idempotent replay for both business operations, then delivers the signed `report.generated` and `proposal.created` events to the same workflow.
+For the feedback event, the fixture passes real database claims to the worker and routes its signed HTTPS requests through a loopback TLS proxy to n8n. The proxy returns `503` after n8n has committed the first receipt, then the runner waits for the database retry schedule and gets `204` on redelivery. It also checks tampering, a stale timestamp, exact replays, two persisted attempts, and one receiver row. The Developer API fixture calls the actual SQL RPC, checks rollback and replay for all four creation paths, then delivers their signed events to the same workflow. It also verifies that historical report materialization and a persistence-only backfill produce no deliveries.
 
-The rehearsal uses real PostgreSQL and n8n processes. Its Auth rows, database RPC transport, receiver TLS certificate, and socket route are test fixtures. The manual and reusable GitHub Actions workflow runs the same local script and existing Node tests when invoked.
+The rehearsal uses real PostgreSQL, PostgREST, the public QR HTTP handler, and n8n. Auth records, Turnstile verification, and the receiver TLS certificate and socket route are synthetic fixtures. The manual and reusable GitHub Actions workflow runs the same local script and existing Node tests when invoked.
 
 ## Offline verification
 
 ```sh
-node --test scripts/outbox/outbox.test.mjs
+node --test scripts/outbox/outbox.node-test.mjs
 node scripts/verify-community-boundaries.mjs
 pnpm test:db
 ```
