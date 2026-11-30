@@ -1,5 +1,7 @@
 # First-party webhook delivery
 
+[日本語の更新手順と通知同意の説明](first-party-outbox.ja.md)
+
 The outbox is opt-in for self-hosted Community installations. An eligible operation, its event, and its authorized deliveries commit in one PostgreSQL transaction. Destinations apply to future events.
 
 | Event | Origin | Eligible source |
@@ -14,7 +16,41 @@ Each body contains `version`, `id`, `type`, `origin`, `storeId`, `resourceId`, a
 
 The QR form displays the store, public recipient name, HTTPS host, disclosure reference, purpose, and version next to a separate, default-off checkbox. The notice says that a survey arrived. The payload excludes answer text, ratings, the survey session identifier, and the withdrawal link. Developer API survey consent covers API access only. Feedback-derived reports and proposals remain ineligible for delivery.
 
-Each new session can receive one immutable disclosure. A disabled disclosure or changed store name invalidates its offer. A replacement only applies to sessions started after it was enabled. The submission response provides a private withdrawal link. Keep that link to stop any unsent notification. Withdrawal affects webhook consent for this submission only.
+Each new session can receive one immutable disclosure. A disabled disclosure or changed store name invalidates its offer. A replacement only applies to sessions started after it was enabled. Keep the private link from the submission response to withdraw webhook consent for that submission. A notice that already passed its final delivery authorization check may still arrive after withdrawal. Notices already delivered cannot be recalled.
+
+## Upgrade an existing outbox installation
+
+Stop all old outbox workers before applying migrations or starting the new distribution. An old process may hold a claimed envelope in memory. Quarantining its database row cannot stop that process from using the envelope. The distribution's `up` command can apply migrations and leaves separately scheduled workers running. A request already sent can reach the receiver after the process exits. A delivered notice cannot be recalled.
+
+1. Find every scheduler and running worker for this database, including manual jobs and workers on other hosts. Pause all launch paths, including cron, timers, containers, and automatic restarts. Stop active workers and confirm exit in their supervisor or process group. An empty database queue, a disabled scheduler, and an expired lease are insufficient to verify process exit.
+
+   For a systemd worker running in a dedicated service cgroup on Linux cgroup v2, run the helper on each worker host with the actual unit names. It stops the timer first, waits for the service stop, and checks the service state, PIDs, and any remaining cgroup. For other supervisors, keep the schedules disabled and use their equivalent stop and task-exit checks. The helper covers the named local units only.
+
+   ```sh
+   sudo sh scripts/outbox/quiesce-systemd.sh kuchitoru-outbox.timer kuchitoru-outbox.service
+   ```
+
+2. Once every old worker has exited, use the new checkout to apply the pending migrations in order to the intended Community database. For the bundled Docker installation, run the migration service separately against the running database before `up`. Other installations can use their usual migration runner. Check the migration history for `20261130230005_outbox_source_and_recipient_authorization.sql` and `20261201000005_outbox_feedback_disclosures.sql`. The former cancels old pending or leased deliveries, closes open attempts, disables unbound destinations, and retires the old claiming RPC. Keep the historical records and leave cancelled deliveries cancelled.
+
+   ```sh
+   ./scripts/self-host.sh migrate
+   ```
+
+   Verify that both versions are recorded in the target database.
+
+   ```sql
+   select version from supabase_migrations.schema_migrations
+   where version in ('20261130230005', '20261201000005')
+   order by version;
+   ```
+
+3. Confirm the migrations succeeded, deploy the updated app and worker, and point all scheduler entries at the new checkout. For the bundled distribution, run `./scripts/self-host.sh up` with the worker schedules still paused. Reload changed systemd unit files with `sudo systemctl daemon-reload`, then start the updated timer. Re-register quarantined destinations with an authorized recipient before expecting delivery to them.
+
+   ```sh
+   sudo systemctl start kuchitoru-outbox.timer
+   ```
+
+Keep worker schedules paused if exit cannot be verified, migration fails, or the updated release is unavailable. If quarantine was already applied while an old process was running, stop and confirm exit of that process before resuming delivery with the updated worker. Use migration history to resume the upgrade.
 
 ## Operator commands
 
@@ -35,7 +71,7 @@ Registration binds the destination to the UUID of an active scoped Developer API
 
 Feedback uses a recipient token with `feedback:read` for that store. Enable one disclosure per store and use a public name visitors can recognize. The exact registered destination is referenced by the disclosure ID. The form shows its host and keeps its private path out of the disclosure. Disable the existing disclosure before enabling a replacement. Enabling feedback leaves the other event scopes unchanged.
 
-The database checks the source record and current recipient permissions at claim and again immediately before the HTTP request. For QR notifications it checks active consent for the exact disclosure and destination. For reports and proposals it checks current creator permissions as well. The final check also verifies the leased destination URL. A withdrawal or revocation after that check can race an in-flight transmission. A receiver that already processed a request cannot be recalled.
+The database checks the source record and current recipient permissions at claim and again immediately before the HTTP request. For QR notifications it checks active consent for the exact disclosure and destination. For reports and proposals it checks current creator permissions as well. The final check also verifies the leased destination URL. A transmission authorized before a withdrawal or revocation may still reach the receiver afterward.
 
 Schedule `run` with the self-hosted scheduler. Each invocation processes up to 20 claims or lease recoveries, with a 10-second delivery deadline and a 60-second claim lease. A `2xx` response acknowledges delivery. Network errors, expired leases, and HTTP `408`, `425`, `429`, or `5xx` responses retry after 30 seconds, 1 minute, 2 minutes, 4 minutes, 8 minutes, and 15 minutes. Policy denials, redirects, and other responses are terminal. Seven attempts is the limit. The private `outbox_deliveries` and `outbox_attempts` tables retain state, timestamps, safe outcomes, and HTTP status codes. They never store response bodies or signing keys. Store deletion removes the store's outbox records. There is no automatic outbox history pruning in this change.
 
@@ -74,9 +110,7 @@ Flat and nested operations enqueue from new entries in the Developer API idempot
 
 Ranking and audit notifications require a server-verified C owned-evidence record or F independent diagnosis, plus explicit sharing to a currently authorized recipient. Manual ranks, legacy diagnoses, GBP records, and unknown-source rows remain ineligible. The current schemas provide no integrated sharing record for these event types.
 
-Once the parent verifies the human proposal review contract, use a new migration to enqueue a decision notification atomically on the first persisted decision in `private.developer_api_proposal_decisions`. Resolve the store through the linked proposal, check current recipient authorization, and use the proposal ID and allowlisted decision metadata. Keep the reviewer identity out of the payload. A decision row represents an approval or rejection. Reserve `action.approval_requested` for a distinct, verified transition into approval pending. Leave both paths disconnected until their event and sharing contracts are verified.
-
-The hardening migration cancels previously pending or leased deliveries, closes their open attempts, and disables existing unbound destinations. Delivered and failed history remains available. Older workers cannot claim new work.
+Once the parent verifies the human proposal review contract, use a new migration to enqueue a decision notification atomically on the first persisted decision in `private.developer_api_proposal_decisions`. Resolve the store through the linked proposal, check current recipient authorization, and use the proposal ID and allowlisted decision metadata. Keep the reviewer identity out of the payload. Approval and rejection are internal decisions. Reserve `action.approval_requested` for a verified transition into approval pending, and `action.completed` or `action.failed` for verified terminal execution transitions. Keep new producers disconnected until their source, transition, and sharing contracts are verified. Legacy rows are ineligible.
 
 ## Local n8n rehearsal and CI
 

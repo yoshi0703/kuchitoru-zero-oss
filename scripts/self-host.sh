@@ -108,6 +108,13 @@ case "${1:-}" in
   up)
     compose up -d --wait --build
     ;;
+  migrate)
+    [ -f "$BUNDLE_DIR/.env" ] && [ -f "$BUNDLE_DIR/docker-compose.yml" ] || {
+      printf 'Prepare the existing Community installation before running migrations.\n' >&2
+      exit 1
+    }
+    compose run --rm --no-deps community-migrate
+    ;;
   down)
     compose down
     ;;
@@ -126,7 +133,7 @@ case "${1:-}" in
     compose run --rm community-seed
     ;;
   *)
-    printf 'Usage: %s {bootstrap|up|down|status|logs [service]|config|seed}\n' "$0" >&2
+    printf 'Usage: %s {bootstrap|up|migrate|down|status|logs [service]|config|seed}\n' "$0" >&2
     exit 2
     ;;
 esac

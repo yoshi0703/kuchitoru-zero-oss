@@ -22,6 +22,8 @@ Version 1.0.0 does not use Supabase Storage for application data. If a later dep
 
 The Docker installation does not automatically update the Supabase bundle. Use only the bundle tag specified by the Community release and review the official [update guide](https://supabase.com/docs/guides/self-hosting/updating).
 
+If this database has an existing outbox worker, follow the [outbox upgrade procedure](first-party-outbox.md#upgrade-an-existing-outbox-installation) before applying migrations or starting the new distribution.
+
 ## Monitoring
 
 - availability of Web `/_deployment.json` and its `buildSha`, `releaseChannel`, and Supabase URL

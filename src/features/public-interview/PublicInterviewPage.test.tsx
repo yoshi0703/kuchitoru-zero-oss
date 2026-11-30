@@ -17,6 +17,7 @@ const api = vi.hoisted(() => ({
   rewriteReview: vi.fn(),
   saveReviewEdit: vi.fn(),
   recordReviewHandoff: vi.fn(),
+  withdrawWebhookConsent: vi.fn(),
 }))
 
 vi.mock('./public-interview-api', () => api)
@@ -43,6 +44,7 @@ vi.mock('../../shared/config/runtime', () => ({
 vi.mock('./useInterviewViewport', () => ({ useInterviewViewport: vi.fn() }))
 
 import { PublicInterviewPage } from './PublicInterviewPage'
+import { SurveySharingPage } from './SurveySharing'
 
 const store = {
   publicSlug: 'test-store-123456',
@@ -161,6 +163,7 @@ describe('public survey required-only completion contract', () => {
       const notice = screen.getByRole('group', { name: 'アンケートの受信通知（任意）' })
       expect(within(notice).getByText(/店舗の通知サービス \(receiver.example.test\)/)).toBeVisible()
       expect(within(notice).getByText(/回答内容や評価は送信されません/)).toBeVisible()
+      expect(within(notice).getByText(/取り消し後に届くことがあります/)).toBeVisible()
       const choice = within(notice).getByRole('checkbox')
       expect(choice).not.toBeChecked()
       if (optIn) await user.click(choice)
@@ -395,6 +398,40 @@ function renderInterviewPage() {
     </MemoryRouter>,
   )
 }
+
+describe('survey notification consent withdrawal', () => {
+  afterEach(cleanup)
+
+  it.each([
+    {
+      locale: 'ja' as const,
+      button: '通知への同意を取り消す',
+      withdrawn: '受信通知への同意を取り消しました。',
+      timing: '取り消し前に送信の許可が確認された通知は、取り消し後に届くことがあります。すでに届いた通知は取り消せません。',
+    },
+    {
+      locale: 'en' as const,
+      button: 'Withdraw notification consent',
+      withdrawn: 'Notification consent was withdrawn.',
+      timing: 'A notice already cleared for delivery may still arrive after you withdraw. Notices already delivered cannot be recalled.',
+    },
+  ])('shows the possible late arrival before and after withdrawal in $locale', async ({ locale, button, withdrawn, timing }) => {
+    const receipt = 'c'.repeat(64)
+    testI18n.locale = locale
+    api.withdrawWebhookConsent.mockReset().mockResolvedValue(true)
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter initialEntries={[`/survey-webhook-sharing#${receipt}`]}>
+        <SurveySharingPage webhook />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText(timing)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: button }))
+    expect(await screen.findByRole('status')).toHaveTextContent(withdrawn)
+    expect(screen.getByText(timing)).toBeVisible()
+    expect(api.withdrawWebhookConsent).toHaveBeenCalledExactlyOnceWith(receipt)
+  })
+})
 
 function StoreSwitcher() {
   const navigate = useNavigate()
