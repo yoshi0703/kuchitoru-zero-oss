@@ -1,19 +1,20 @@
 # First-party webhook delivery
 
-The outbox is opt-in for self-hosted Community installations. A new eligible Developer API operation, its event, and its authorized deliveries commit in one PostgreSQL transaction. Destinations apply to future events.
+The outbox is opt-in for self-hosted Community installations. An eligible operation, its event, and its authorized deliveries commit in one PostgreSQL transaction. Destinations apply to future events.
 
 | Event | Origin | Eligible source |
 | --- | --- | --- |
+| `feedback.received` | `public_interview` | A newly submitted QR survey with explicit notification consent for the store's published disclosure. |
 | `report.generated` | `developer_report` | A newly created location-status report, or a nested report based entirely on active survey-publication state recorded by the server. |
 | `proposal.created` | `developer_proposal` | A location-status proposal, or a nested proposal based entirely on the same server-recorded state. |
 
-Each body contains `version`, `id`, `type`, `origin`, `storeId`, `resourceId`, and `occurredAt` (UTC). The resource UUID matches the persistent ID returned by the Developer API. The envelope carries identifiers and event metadata only.
+Each body contains `version`, `id`, `type`, `origin`, `storeId`, `resourceId`, and `occurredAt` (UTC). For reports and proposals, the resource UUID matches the persistent ID returned by the Developer API. A feedback notification uses an opaque consent-record UUID. The envelope carries identifiers and event metadata only.
 
-### Feedback and historical work
+### QR notification consent
 
-QR consent for authorized Developer API users covers API access. Webhook delivery of feedback and feedback-derived artifacts stays disabled until the QR flow can disclose a specific recipient, store, purpose and disclosure version and record a separate, default-off choice with withdrawal. Legacy, GBP, operator-asserted and unknown-source records cannot emit. Ranking, audit and action notifications require their own verified producer and recipient authorization.
+The QR form displays the store, public recipient name, HTTPS host, disclosure reference, purpose, and version next to a separate, default-off checkbox. The notice says that a survey arrived. The payload excludes answer text, ratings, the survey session identifier, and the withdrawal link. Developer API survey consent covers API access only. Feedback-derived reports and proposals remain ineligible for delivery.
 
-The hardening migration cancels previously pending or leased deliveries, closes their open attempts, and disables existing unbound destinations. Delivered and failed history remains available. Older workers cannot claim new work.
+Each new session can receive one immutable disclosure. A disabled disclosure or changed store name invalidates its offer. A replacement only applies to sessions started after it was enabled. The submission response provides a private withdrawal link. Keep that link to stop any unsent notification. Withdrawal affects webhook consent for this submission only.
 
 ## Operator commands
 
@@ -22,6 +23,8 @@ Apply all outbox migrations before running the worker. Run the following from th
 ```sh
 node scripts/outbox/cli.mjs register <store-uuid> <receiver-https-url> <recipient-token-uuid>
 node scripts/outbox/cli.mjs signing-key <destination-uuid>
+node scripts/outbox/cli.mjs enable-feedback <destination-uuid> "<public recipient name>"
+node scripts/outbox/cli.mjs disable-feedback <disclosure-uuid>
 node scripts/outbox/cli.mjs run
 node scripts/outbox/cli.mjs disable <destination-uuid>
 ```
@@ -30,7 +33,9 @@ The URL must use a public DNS hostname and standard HTTPS port 443. Use a receiv
 
 Registration binds the destination to the UUID of an active scoped Developer API token belonging to a confirmed owner or admin for the store. Supply the token UUID, the identifier displayed by token management, and share the resulting destination signing key only with that recipient. Registering the same active store, URL and token returns the same destination UUID after revalidation. A new URL or recipient requires disabling the original destination and registering a new one. The new destination gets a new signing key and receives future eligible events. Keep signing-key output out of terminal captures and logs.
 
-The database checks the source record and the current store permissions of both the creator and recipient at claim and again immediately before the HTTP request. The final check also verifies the leased destination URL. It cancels queued or leased deliveries that lose authorization. A revocation after that final check can race an in-flight transmission. A receiver that already processed a request cannot be recalled.
+Feedback uses a recipient token with `feedback:read` for that store. Enable one disclosure per store and use a public name visitors can recognize. The exact registered destination is referenced by the disclosure ID. The form shows its host and keeps its private path out of the disclosure. Disable the existing disclosure before enabling a replacement. Enabling feedback leaves the other event scopes unchanged.
+
+The database checks the source record and current recipient permissions at claim and again immediately before the HTTP request. For QR notifications it checks active consent for the exact disclosure and destination. For reports and proposals it checks current creator permissions as well. The final check also verifies the leased destination URL. A withdrawal or revocation after that check can race an in-flight transmission. A receiver that already processed a request cannot be recalled.
 
 Schedule `run` with the self-hosted scheduler. Each invocation processes up to 20 claims or lease recoveries, with a 10-second delivery deadline and a 60-second claim lease. A `2xx` response acknowledges delivery. Network errors, expired leases, and HTTP `408`, `425`, `429`, or `5xx` responses retry after 30 seconds, 1 minute, 2 minutes, 4 minutes, 8 minutes, and 15 minutes. Policy denials, redirects, and other responses are terminal. Seven attempts is the limit. The private `outbox_deliveries` and `outbox_attempts` tables retain state, timestamps, safe outcomes, and HTTP status codes. They never store response bodies or signing keys. Store deletion removes the store's outbox records. There is no automatic outbox history pruning in this change.
 
@@ -65,6 +70,14 @@ Configure the derived key and activate the workflow for the registered receiver.
 
 Flat and nested operations enqueue from new entries in the Developer API idempotency ledger. Dispatch checks the persisted report or proposal and the current eligibility of each referenced nested evidence record. Both the creator and recipient must have the appropriate `reports:write` or `proposals:write` scope for the store. Legacy report ID materialization updates an existing ledger row. Persistence-only backfills and idempotent replays produce no delivery.
 
+### Other event producers
+
+Ranking and audit notifications require a server-verified C owned-evidence record or F independent diagnosis, plus explicit sharing to a currently authorized recipient. Manual ranks, legacy diagnoses, GBP records, and unknown-source rows remain ineligible. The current schemas provide no integrated sharing record for these event types.
+
+Once the parent verifies the human proposal review contract, use a new migration to enqueue a decision notification atomically on the first persisted decision in `private.developer_api_proposal_decisions`. Resolve the store through the linked proposal, check current recipient authorization, and use the proposal ID and allowlisted decision metadata. Keep the reviewer identity out of the payload. A decision row represents an approval or rejection. Reserve `action.approval_requested` for a distinct, verified transition into approval pending. Leave both paths disconnected until their event and sharing contracts are verified.
+
+The hardening migration cancels previously pending or leased deliveries, closes their open attempts, and disables existing unbound destinations. Delivered and failed history remains available. Older workers cannot claim new work.
+
 ## Local n8n rehearsal and CI
 
 Run the rehearsal from the repository root with Node.js 24, Deno 2.9.2, OpenSSL, and a local Docker engine. The script pulls digest-pinned n8n, PostgreSQL, and PostgREST images if needed.
@@ -73,9 +86,9 @@ Run the rehearsal from the repository root with Node.js 24, Deno 2.9.2, OpenSSL,
 sh scripts/outbox/rehearsal/run.sh
 ```
 
-The rehearsal creates an internal Docker network with no published ports. PostgreSQL applies Stream C and each outbox migration in order. Synthetic legacy and GBP inputs test each outbox boundary, and simulated outstanding work checks upgrade quarantine. The production public QR handler runs on loopback and uses the disposable PostgREST gateway. The rehearsal exercises omitted, denied and granted Developer API consent and replays each submission. It verifies that those choices and feedback-derived artifacts never create webhook deliveries.
+The rehearsal creates an internal Docker network with no published ports. PostgreSQL applies Stream C and each outbox migration in order. Synthetic legacy and GBP inputs test each outbox boundary, and simulated outstanding work checks upgrade quarantine. The public QR handler runs on loopback and uses the disposable PostgREST gateway. The rehearsal exercises omitted, denied and granted Developer API consent, then tests the separate webhook choice. It verifies rollback on enqueue failure, affirmative consent, omitted and denied choices, wrong-store and wrong-version choices, replay, withdrawal, and replacement of a disclosed destination.
 
-The n8n CLI imports and activates the workflow locally. A lease with a valid source and bound recipient delivers to the isolated receiver. The relay returns `503` after recording the first receipt, and redelivery returns `204` without duplicating it. The rehearsal also checks rollback, historical materialization and backfills, persistent IDs, wrong-store registration, a changed destination and post-claim recipient revocation. The TLS relay verifies that revocation stops the HTTP request itself.
+The n8n CLI imports and activates the workflow locally. It records a signed QR notification and authorized C events at the isolated receiver. The relay returns `503` after recording the first receipt, and redelivery returns `204` without duplicating it. The rehearsal also checks historical materialization and backfills, persistent IDs, and wrong-store registration. The TLS relay verifies that post-claim withdrawal, recipient revocation, and disclosure replacement stop the HTTP request itself.
 
 Auth records, Turnstile verification, and receiver certificates are synthetic fixtures. The script prints only stages and results. The independent reusable GitHub Actions workflow runs the same local script and Node tests.
 

@@ -69,6 +69,8 @@ type PublicRepository = Pick<
   | "sessionResume"
   | "claimTurn"
   | "withdrawDeveloperConsent"
+  | "withdrawFeedbackWebhook"
+  | "feedbackWebhookOffer"
   | "claimReview"
   | "completeReviewResult"
   | "claimRewrite"
@@ -393,6 +395,23 @@ export function createPublicInterviewApp(
     return success(c, { withdrawn });
   });
 
+  app.post("/public-interview/webhook-consent/withdraw", async (c) => {
+    const body = await readJsonObject(c, 512);
+    if (
+      typeof body.receipt !== "string" || !/^[a-f0-9]{64}$/.test(body.receipt)
+    ) {
+      throw appError(
+        "INVALID_CONSENT_RECEIPT",
+        "通知停止リンクを確認してください。",
+        400,
+      );
+    }
+    const withdrawn = await dependencies.repository(c).withdrawFeedbackWebhook(
+      await sha256Hex(body.receipt),
+    );
+    return success(c, { withdrawn });
+  });
+
   app.get("/public-interview/stores/:slug", async (c) => {
     const publicSlug = requireString(c.req.param("slug"), {
       code: "INVALID_PUBLIC_SLUG",
@@ -487,12 +506,18 @@ export function createPublicInterviewApp(
         );
       }
       const replayedConfig = revisionConfig(snapshot);
+      const feedbackWebhookDisclosure = await repository.feedbackWebhookOffer?.(
+        sessionId,
+        tokenHash,
+        false,
+      ).catch(() => null);
       return success(c, {
         sessionId,
         sessionToken,
         expiresAt: replay.expires_at,
         surveyConfig: replayedConfig,
         surveyRevision: replayedConfig.revision,
+        ...(feedbackWebhookDisclosure ? { feedbackWebhookDisclosure } : {}),
       });
     }
 
@@ -545,20 +570,27 @@ export function createPublicInterviewApp(
       shownSurveyDefinition,
       dependencies.surveyRandom,
     );
+    const actualTokenHash = await sha256Hex(actualSessionToken);
     const snapshot = await repository.bindInterviewSurveySnapshot(
       actualSessionId,
-      await sha256Hex(actualSessionToken),
+      actualTokenHash,
       shownSurveyRevision,
       resolved.selection,
       resolved.config,
     );
     const snapshotConfig = revisionConfig(snapshot);
+    const feedbackWebhookDisclosure = await repository.feedbackWebhookOffer?.(
+      actualSessionId,
+      actualTokenHash,
+      result.replayed === false,
+    ).catch(() => null);
     return success(c, {
       sessionId: actualSessionId,
       sessionToken: actualSessionToken,
       expiresAt: result.expires_at,
       surveyConfig: snapshotConfig,
       surveyRevision: snapshotConfig.revision,
+      ...(feedbackWebhookDisclosure ? { feedbackWebhookDisclosure } : {}),
     }, 201);
   });
 
@@ -574,6 +606,13 @@ export function createPublicInterviewApp(
       sessionId,
       authentication.hash,
     );
+    const feedbackWebhookDisclosure = result.interview_complete === true
+      ? null
+      : await repository.feedbackWebhookOffer?.(
+        sessionId,
+        authentication.hash,
+        false,
+      ).catch(() => null);
     const nextKind = result.next_kind;
     const next = nextKind === "conversation"
       ? {
@@ -600,6 +639,7 @@ export function createPublicInterviewApp(
           surveyRevision: surveyRevision(snapshot.survey_revision),
         }
         : {}),
+      ...(feedbackWebhookDisclosure ? { feedbackWebhookDisclosure } : {}),
       next,
     });
   });
@@ -709,6 +749,29 @@ export function createPublicInterviewApp(
         }
       }
     }
+    const webhookChoice = body.webhookConsent;
+    let webhookReceipt: string | undefined;
+    if (
+      webhookChoice && typeof webhookChoice === "object" &&
+      !Array.isArray(webhookChoice)
+    ) {
+      const choice = webhookChoice as JsonObject;
+      if (
+        choice.allow === true && choice.version === 1 &&
+        typeof choice.disclosureId === "string" &&
+        /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(
+          choice.disclosureId,
+        )
+      ) {
+        const disclosureId = choice.disclosureId.toLowerCase();
+        webhookReceipt = await dependencies.secretDeriver.subjectHash(
+          "session",
+          `webhook-feedback-consent:v1:${sessionId}:${disclosureId}:${authentication.raw}`,
+        );
+        params.p_webhook_disclosure_id = disclosureId;
+        params.p_webhook_withdrawal_hash = await sha256Hex(webhookReceipt);
+      }
+    }
     const claim = await repository.claimTurn(params);
     const turnCount = numeric(claim.ai_turn_count);
     return success(c, {
@@ -718,6 +781,9 @@ export function createPublicInterviewApp(
       next: { kind: "ready_for_review" },
       ...(receipt && claim.developer_consent_saved === true
         ? { withdrawalReceipt: receipt }
+        : {}),
+      ...(webhookReceipt && claim.webhook_consent_saved === true
+        ? { webhookWithdrawalReceipt: webhookReceipt }
         : {}),
     });
   });

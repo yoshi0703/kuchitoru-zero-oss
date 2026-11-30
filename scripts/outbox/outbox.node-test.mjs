@@ -200,7 +200,7 @@ test('delivers to an isolated TLS receiver, checks hostname and rejects redirect
     { outcome: 'authorization_denied', status: null })
   assert.deepEqual(await deliver({
     ...freshClaim(), event: { ...claim.event, type: 'feedback.received', origin: 'public_interview' },
-  }, master, local), { outcome: 'network_error', status: null })
+  }, master, { ...local, authorize: () => false }), { outcome: 'authorization_denied', status: null })
   assert.equal(requests, 3, 'authorization failure and legacy feedback never send HTTP bytes')
 })
 

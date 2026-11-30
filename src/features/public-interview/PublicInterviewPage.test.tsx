@@ -139,6 +139,46 @@ describe('public survey required-only completion contract', () => {
     })
   }
 
+  for (const optIn of [false, true]) {
+    it(`requires an independent choice for the disclosed webhook recipient (opt-in ${optIn})`, async () => {
+      const disclosure = {
+        id: '28d05c9a-3863-4c9a-9c69-4d1864b4e601',
+        storeName: store.name,
+        recipientLabel: '店舗の通知サービス',
+        recipientHost: 'receiver.example.test',
+        purpose: 'survey_submission_notice',
+        version: 1,
+      }
+      const receipt = 'c'.repeat(64)
+      api.startInterviewSession.mockResolvedValue({ ...session, feedbackWebhookDisclosure: disclosure })
+      if (optIn) api.saveInterviewTurn.mockResolvedValue({
+        answerSaved: true, turnCount: 0, maxTurns: 8, next: { kind: 'ready_for_review' },
+        webhookWithdrawalReceipt: receipt,
+      })
+
+      const user = await reachSurvey()
+      const submit = await completeRequiredQuestions(user, 5)
+      const notice = screen.getByRole('group', { name: 'アンケートの受信通知（任意）' })
+      expect(within(notice).getByText(/店舗の通知サービス \(receiver.example.test\)/)).toBeVisible()
+      expect(within(notice).getByText(/回答内容や評価は送信されません/)).toBeVisible()
+      const choice = within(notice).getByRole('checkbox')
+      expect(choice).not.toBeChecked()
+      if (optIn) await user.click(choice)
+      await user.click(submit)
+
+      await screen.findByTestId('review-editor')
+      const body = api.saveInterviewTurn.mock.calls[0]?.[0].body
+      expect(body).not.toHaveProperty('developerConsent')
+      if (optIn) {
+        expect(body.webhookConsent).toEqual({ allow: true, disclosureId: disclosure.id, version: 1 })
+        expect(screen.getByRole('link', { name: '受信通知の設定' }))
+          .toHaveAttribute('href', `/survey-webhook-sharing#${receipt}`)
+      } else {
+        expect(body).not.toHaveProperty('webhookConsent')
+      }
+    })
+  }
+
   it('sends the nominated answer and explicit review participation only after opt-in', async () => {
     const receipt = 'd'.repeat(64)
     api.saveInterviewTurn.mockResolvedValue({

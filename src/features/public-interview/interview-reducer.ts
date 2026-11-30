@@ -77,13 +77,14 @@ export function interviewReducer(state: InterviewState, action: InterviewAction)
       return state.phase === 'resume-offer' ? { ...state, busy: action.busy, error: action.error ?? '' } : state
     case 'SESSION_RESUMED': {
       if (state.phase !== 'resume-offer') return state
-      const session = action.result.surveyConfig && action.result.surveyRevision
+      const resumedSession = action.result.surveyConfig && action.result.surveyRevision
         ? {
             ...state.session,
             surveyConfig: action.result.surveyConfig,
             surveyRevision: action.result.surveyRevision,
           }
         : state.session
+      const session = { ...resumedSession, feedbackWebhookDisclosure: action.result.feedbackWebhookDisclosure }
       if (action.result.next.kind === 'profile') {
         return { phase: 'profile', store: state.store, session, busy: false, error: '' }
       }

@@ -1,7 +1,3 @@
-insert into api.stores (id, owner_id, owner_store_slot, public_slug, name)
-values ('e4000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001',
-  2, 'outbox-rehearsal-other-store', 'Synthetic other store');
-
 do $$
 declare
   v_store constant uuid := 'e1000000-0000-4000-8000-000000000002';
