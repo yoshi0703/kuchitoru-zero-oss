@@ -18,6 +18,7 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": [
+    "e2e/agent-platform.integration.ts",
     "e2e/fixtures.ts",
     "e2e/developer-api.integration.ts",
     "e2e/owner-public-flow.integration.ts",

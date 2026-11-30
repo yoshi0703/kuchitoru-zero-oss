@@ -1,0 +1,18 @@
+{
+  "name": "@kuchitoru-zero/agent-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CLI and local MCP server for the Kuchitoru Zero Community Developer API",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "bin": {
+    "kuchitoru": "./bin/kuchitoru.mjs",
+    "kuchitoru-mcp": "./bin/kuchitoru-mcp.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
