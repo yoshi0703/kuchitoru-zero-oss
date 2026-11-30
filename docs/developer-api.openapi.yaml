@@ -26,10 +26,10 @@ info:
     Result text uses verified facts. Drafts, proposals and reports stay internal. Publishing, proposal approval
     and outbox dispatch are outside the API.
 
-    Stream D uses the canonical location-scoped routes. Stream E can refer to the returned report ID and
-    location ID. Stream F owns geo-grid storage and migrations. A future geo-grid adapter belongs at the
-    first-party evidence boundary and must retain the location, source, observation time and eligibility checks.
-    No geo-grid sources are included in v1 rankings.
+    The CLI and MCP tools use the location-scoped routes below. Eligible report and proposal
+    notifications use the same location and resource IDs as the API. Ranking records exposed
+    by v1 must identify a permitted first-party source and an observation time. Provider
+    geo-grid results stay in the store workspace and are excluded from this API.
 servers:
 - url: https://{host}/functions/v1/developer-api/v1
   variables:
