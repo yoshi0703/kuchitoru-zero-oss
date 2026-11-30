@@ -42,7 +42,40 @@ These are review priorities with no release dates or feature commitments. Rechec
 
 公開日や機能の提供を約束する内容ではありません。公開前に対象ビルドで使える機能を再確認します。確認したベースでは MEO ワークスペースの画面は開発環境専用のため、告知には含めていません。
 
-## Claim references for reviewers
+## GitHub description and topic candidates
+
+Self-hosted Local SEO tools for QR surveys, first-party customer feedback and multi-store operations. AGPL-3.0-or-later.
+
+`local-seo`, `self-hosted`, `customer-feedback`, `qr-code`, `supabase`, `postgresql`, `typescript`, `agpl`
+
+## Product Hunt draft
+
+**Kuchitoru ZERO Community**
+
+Self-host customer feedback for local businesses.
+
+Give a store its own survey QR code, review responses and export them. Teams can try the fictional café in Japanese or English before connecting a service or creating an account. Operators control hosting and any AI provider keys.
+
+## Show HN draft
+
+**Show HN: Kuchitoru ZERO, self-hosted QR surveys and Local SEO tools**
+
+We maintain an AGPL Community edition for stores and agencies. The quickest way to evaluate it is to serve the static demo from a checkout. Its survey, draft preview and response history run entirely in the browser. The full application uses PostgreSQL, Supabase and Docker Compose. We would welcome feedback about the install guide and working with multiple stores. [Repository](https://github.com/yoshi0703/kuchitoru-zero-oss)
+
+## Reddit draft
+
+I work on Kuchitoru ZERO, a self-hosted project for store operators. It collects first-party feedback using survey QR codes. If you need to assess the workflow before running a database, the repository includes a static demo with a fictional café. I would be interested in which parts of the local install take the most time. [Repository](https://github.com/yoshi0703/kuchitoru-zero-oss)
+
+## Release notes for the demo change
+
+- Added an English and Japanese walkthrough of survey intake, draft preview and response history.
+- Added a static Quick Start and screenshots. The demo keeps only the latest sample response in memory and makes zero provider calls.
+
+## Website draft
+
+Collect feedback from visitors to each location with a survey QR code. Review responses in a store workspace, export the results and choose which services to connect. Try the demo in Japanese or English, then use the self-hosting guide to run Community on your infrastructure.
+
+## Verification links
 
 - Store QR and history/export: [owner pages](../../src/features/owner/OwnerPages.tsx).
 - Survey and optional review generation: [public interview](../../src/features/public-interview/PublicInterviewPage.tsx) and [Community architecture](../architecture.en.md).

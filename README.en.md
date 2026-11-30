@@ -2,7 +2,7 @@
 
 [日本語](README.md)
 
-## Self-host QR surveys and local search tools
+## Self-host QR surveys and Local SEO tools
 
 Kuchitoru ZERO Community is open-source software for store operators and agencies. Collect customer feedback through QR surveys, review and export responses, and connect store-owned services for review drafting and local search tasks, often called MEO in Japan.
 
@@ -18,7 +18,7 @@ Open **Try the synthetic demo** from the landing page of a build that includes i
 
 - Collect customer feedback through store-specific QR surveys
 - Draft review text from collected responses
-- Connect Google Business Profile, Instagram, and DataForSEO per store
+- Configure store-owned credentials for supported Instagram and DataForSEO workflows
 - Prepare post and review reply drafts or check search rankings after configuring the required integrations
 - Manage multiple stores with separate member permissions
 - Configure surveys, retain response history, and export CSV or JSON files
@@ -26,7 +26,7 @@ Open **Try the synthetic demo** from the landing page of a build that includes i
 
 Review drafts are based on each visitor's own responses. Do not use them to collect reviews in exchange for incentives or to solicit only positive reviews.
 
-Store management, QR intake, response management, and manual editing work without an AI connection. External publishing and profile updates are disabled by default. They run only after an administrator enables the store setting and an authorized member approves each action. Version 1.0.0 includes no automatic posting.
+Store management, QR intake, response management, and manual editing work without an AI connection. Google Business Profile access depends on the installed version and Google's applicable terms. Check the [Community policy change](https://github.com/yoshi0703/kuchitoru-zero-oss/pull/40) before enabling any provider integration.
 
 ## Technical details
 
@@ -38,9 +38,7 @@ AI keys and DataForSEO credentials are encrypted per store. Read APIs never retu
 
 ### External services and approvals
 
-Google Business Profile and Instagram OAuth credentials, used to authorize access to those external services, are configured as server-side secrets in the self-hosted environment.
-
-External publishing and updates run only after an owner or admin enables the store setting and an owner, admin, or editor sends `confirmed: true` for that action. Analysts remain read-only.
+Keep OAuth credentials on the server. Each supported external write requires an authorized member's explicit approval for that action. Provider policy and store permissions apply separately. Analysts have read-only access. The survey and demo work without provider accounts.
 
 ### Web app and release artifacts
 
