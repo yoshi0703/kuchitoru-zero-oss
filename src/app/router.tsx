@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate } from 'react-router'
 import { AuthCallbackPage, ForgotPasswordPage, LoginPage, RegisterPage, UpdatePasswordPage } from '../features/auth/AuthPages'
 import { ContactPage, LandingPage, NotFoundPage } from '../features/landing/PublicPages'
+import { DeveloperTokensPage } from '../features/developer-api/DeveloperTokensPage'
 import { MeoFeatureRoute } from '../features/meo/MeoFeatureRoute'
 import { ConnectionCenterPage } from '../features/meo/ConnectionCenterPage'
 import {
@@ -67,7 +68,10 @@ export const router = createBrowserRouter([
       {
         path: '/account',
         element: <OwnerLayout />,
-        children: [{ index: true, element: <AccountPage /> }],
+        children: [
+          { index: true, element: <AccountPage /> },
+          { path: 'developer-tokens', element: <DeveloperTokensPage /> },
+        ],
       },
       {
         path: '/dashboard/stores/:storeId',

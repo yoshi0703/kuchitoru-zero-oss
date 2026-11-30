@@ -1,0 +1,635 @@
+openapi: 3.1.0
+info:
+  title: Kuchitoru Zero Community Developer API
+  version: 1.0.0
+  description: |
+    Use the HTTPS origin of your Supabase gateway with /functions/v1/developer-api/v1.
+    HTTP is supported only for localhost, 127.0.0.1, or [::1].
+    If TLS terminates at the gateway, set DEVELOPER_API_TRUSTED_PROXY_ORIGIN to
+    that public HTTPS origin in the function environment. The worker must be
+    reachable only through a trusted ingress that overwrites X-Forwarded-Host
+    and X-Forwarded-Proto using the actual external request. In this mode all
+    requests must use the configured HTTPS origin.
+    Use an opaque bearer issued from Account > Developer API tokens by a signed-in
+    location owner or admin. The issuing member's current authorization and the
+    token's original locations and scopes apply on each request. Tokens expire
+    after 90 days and can be revoked from the same account page.
+    The limit is 120 requests per active token per fixed one-minute window.
+    Every successful response and replay is recorded in a private access log.
+    Unknown, GBP-derived and third-party content, including derivatives, is
+    excluded even with owner approval. Machine callers receive no external
+    publishing or proposal approval capability.
+servers:
+  - url: https://{host}/functions/v1/developer-api/v1
+    variables:
+      host:
+        default: api.example.com
+  - url: http://127.0.0.1:56321/functions/v1/developer-api/v1
+    description: Local Supabase development gateway.
+security:
+  - DeveloperBearer: []
+paths:
+  /locations:
+    get:
+      operationId: listLocations
+      summary: List authorized locations
+      description: >-
+        Requires locations:read. Lists app-issued IDs and lifecycle status in ascending UUID order.
+        The cursor marks the last returned ID. Each page uses current authorization.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          $ref: '#/components/responses/Locations'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /locations/{id}:
+    get:
+      operationId: getLocation
+      summary: Get a location
+      description: >-
+        Requires locations:read. Returns the app-issued ID and lifecycle status.
+        Out-of-scope and unknown location IDs both return 403.
+      parameters:
+        - $ref: '#/components/parameters/LocationPath'
+      responses:
+        '200':
+          $ref: '#/components/responses/Location'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /feedback:
+    get:
+      operationId: listFeedback
+      summary: List feedback
+      description: >-
+        Unavailable in v1. Stored visitor feedback lacks verified developer export rights.
+        A valid bearer with current access to the requested location is required.
+      x-availability: unavailable
+      parameters:
+        - $ref: '#/components/parameters/LocationQuery'
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /feedback/analysis:
+    get:
+      operationId: getFeedbackAnalysis
+      summary: Get feedback analysis
+      description: >-
+        Unavailable in v1. The source evidence and rights for derived feedback analysis are unverified.
+        A valid bearer with current access to the requested location is required.
+      x-availability: unavailable
+      parameters:
+        - $ref: '#/components/parameters/LocationQuery'
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /rankings:
+    get:
+      operationId: listRankings
+      summary: List ranking observations
+      description: >-
+        Unavailable in v1. Manual entry alone does not establish first-party rights. Only verified manual first-party observations are eligible for a future version.
+        A valid bearer with current access to the requested location is required.
+      x-availability: unavailable
+      parameters:
+        - $ref: '#/components/parameters/LocationQuery'
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /audit:
+    get:
+      operationId: getAudit
+      summary: Get an audit
+      description: >-
+        Unavailable in v1. Existing audit material can include unknown and third-party inputs.
+        A valid bearer with current access to the requested location is required.
+      x-availability: unavailable
+      parameters:
+        - $ref: '#/components/parameters/LocationQuery'
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /improvements:
+    get:
+      operationId: listImprovements
+      summary: List improvements
+      description: >-
+        Unavailable in v1. Existing recommendations lack verified first-party lineage.
+        A valid bearer with current access to the requested location is required.
+      x-availability: unavailable
+      parameters:
+        - $ref: '#/components/parameters/LocationQuery'
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /history:
+    get:
+      operationId: listHistory
+      summary: List history
+      description: >-
+        Unavailable in v1. Existing workspace history lacks verified first-party lineage.
+        A valid bearer with current access to the requested location is required.
+      x-availability: unavailable
+      parameters:
+        - $ref: '#/components/parameters/LocationQuery'
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /drafts:
+    post:
+      operationId: createDraft
+      summary: Create a draft
+      description: >-
+        Unavailable in v1 for review, review_reply, and post. No authorized first-party
+        evidence channel is available. Review drafts require unchanged visitor-authored words.
+        The API accepts only evidence references and never synthesizes customer testimonials.
+      x-availability: unavailable
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DraftInput'
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /proposals:
+    post:
+      operationId: createProposal
+      summary: Create a proposal
+      description: >-
+        Requires proposals:write. Creates an internal recommendation to verify a location’s
+        registration status. The record has a fixed proposed status.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposalInput'
+      responses:
+        '201':
+          $ref: '#/components/responses/Proposal'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /proposals/{proposalId}:
+    get:
+      operationId: getProposal
+      summary: Get a proposal
+      description: >-
+        Requires proposals:read and current authority over the proposal location.
+        Unknown and out-of-scope proposals both return 404.
+      parameters:
+        - $ref: '#/components/parameters/ProposalPath'
+      responses:
+        '200':
+          $ref: '#/components/responses/Proposal'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /reports:
+    post:
+      operationId: createReport
+      summary: Create a report
+      description: >-
+        Requires reports:write. Returns a first-party location status snapshot.
+        An idempotent replay returns the original snapshot.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportInput'
+      responses:
+        '200':
+          $ref: '#/components/responses/Report'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+components:
+  securitySchemes:
+    DeveloperBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: Opaque
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Cursor:
+      name: cursor
+      in: query
+      description: Pass the nextCursor from the previous page unchanged. A null nextCursor indicates the final page.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9]{48}$'
+    LocationPath:
+      name: id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    LocationQuery:
+      name: locationId
+      in: query
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    ProposalPath:
+      name: proposalId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Use a fresh UUID per mutation. Within a token, the same key and normalized
+        payload replay the original successful result. JSON property order is
+        ignored. A different operation or payload for a used key returns 409.
+        Every replay must pass current authorization.
+      schema:
+        $ref: '#/components/schemas/Id'
+  responses:
+    Locations:
+      description: Authorized location page.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/LocationsEnvelope'
+    Location:
+      description: Location details.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/LocationEnvelope'
+    Proposal:
+      description: Internal proposal.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ProposalEnvelope'
+    Report:
+      description: Location status report.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ReportEnvelope'
+    Unauthorized:
+      description: Missing, invalid, expired, or revoked bearer.
+      headers:
+        WWW-Authenticate:
+          required: true
+          schema:
+            type: string
+            const: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Forbidden:
+      description: Requires HTTPS outside loopback and a currently authorized location and scope.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFound:
+      description: Unknown route, method, or visible proposal.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Conflict:
+      description: The idempotency key already belongs to a different operation or normalized payload.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    InvalidInput:
+      description: Invalid parameters, cursor, body, or missing idempotency key. POST requires application/json and a body no larger than 4096 bytes.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unavailable:
+      description: ENDPOINT_UNAVAILABLE for valid input and current location access. Malformed input also returns 422 with its specific validation code.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    RateLimited:
+      description: The token request limit has been reached.
+      headers:
+        Retry-After:
+          required: true
+          description: Seconds until the current rate window ends.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 60
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    InternalError:
+      description: The request failed. Retrying a mutation with the same key is safe.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+  schemas:
+    Id:
+      type: string
+      format: uuid
+      pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
+    Provenance:
+      type: object
+      additionalProperties: false
+      required: [firstParty, source, timestamp, unknown]
+      properties:
+        firstParty:
+          type: boolean
+          const: true
+        source:
+          type: string
+          enum: [location_registry, developer_proposal, developer_report]
+        timestamp:
+          description: When the API observed the registration status, or when the record was created.
+          type: string
+          format: date-time
+        unknown:
+          type: boolean
+          const: false
+    Location:
+      type: object
+      additionalProperties: false
+      required: [id, status, provenance]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        status:
+          type: string
+          enum: [draft, published, paused]
+          description: Lifecycle state in Kuchitoru Zero.
+        provenance:
+          $ref: '#/components/schemas/Provenance'
+    DraftInput:
+      type: object
+      additionalProperties: false
+      required: [locationId, type, evidenceIds]
+      properties:
+        locationId:
+          $ref: '#/components/schemas/Id'
+        type:
+          type: string
+          enum: [review, review_reply, post]
+        evidenceIds:
+          type: array
+          minItems: 1
+          maxItems: 10
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Id'
+    ProposalInput:
+      type: object
+      additionalProperties: false
+      required: [locationId, kind]
+      properties:
+        locationId:
+          $ref: '#/components/schemas/Id'
+        kind:
+          type: string
+          const: verify_location_status
+    Proposal:
+      type: object
+      additionalProperties: false
+      required: [id, locationId, kind, status, provenance]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        locationId:
+          $ref: '#/components/schemas/Id'
+        kind:
+          type: string
+          const: verify_location_status
+        status:
+          type: string
+          const: proposed
+        provenance:
+          $ref: '#/components/schemas/Provenance'
+    ReportInput:
+      type: object
+      additionalProperties: false
+      required: [locationId, kind]
+      properties:
+        locationId:
+          $ref: '#/components/schemas/Id'
+        kind:
+          type: string
+          const: location_status
+    Report:
+      type: object
+      additionalProperties: false
+      required: [kind, location, provenance]
+      properties:
+        kind:
+          type: string
+          const: location_status
+        location:
+          $ref: '#/components/schemas/Location'
+        provenance:
+          $ref: '#/components/schemas/Provenance'
+    LocationsEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data, nextCursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Location'
+        nextCursor:
+          type: [string, 'null']
+          pattern: '^[A-Za-z0-9]{48}$'
+    LocationEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Location'
+    ProposalEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Proposal'
+    ReportEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Report'
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - UNAUTHORIZED
+                - HTTPS_REQUIRED
+                - FORBIDDEN
+                - NOT_FOUND
+                - IDEMPOTENCY_CONFLICT
+                - INVALID_INPUT
+                - INVALID_CURSOR
+                - IDEMPOTENCY_KEY_REQUIRED
+                - ENDPOINT_UNAVAILABLE
+                - RATE_LIMITED
+                - INTERNAL_ERROR
+            message:
+              type: string

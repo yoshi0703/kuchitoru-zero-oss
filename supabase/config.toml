@@ -385,6 +385,11 @@ deno_version = 2
 verify_jwt = true
 entrypoint = "./functions/owner-api/index.ts"
 
+# Opaque developer tokens are checked in this function on every request.
+[functions.developer-api]
+verify_jwt = false
+entrypoint = "./functions/developer-api/index.ts"
+
 # OAuth callbacks are unauthenticated at the gateway; every owner route is
 # protected again by the Supabase user middleware inside the Hono app.
 [functions.meo-api]
