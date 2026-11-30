@@ -22,6 +22,7 @@ import {
   saveInterviewTurn,
   saveReviewEdit,
   startInterviewSession,
+  type ConsentChoice,
   type InterviewSession,
 } from './public-interview-api'
 import { initialInterviewState, interviewReducer } from './interview-reducer'
@@ -29,7 +30,7 @@ import { useInterviewViewport } from './useInterviewViewport'
 import { CustomQuestionField, type SurveyAnswerValue } from './CustomQuestionField'
 import { getPublicInterviewCopy } from './copy'
 import { GoogleReviewHandoffDialog } from './GoogleReviewHandoffDialog'
-import { SurveySharingChoice, SurveySharingReceipt, type ConsentChoice } from './SurveySharing'
+import { SurveySharingChoice, SurveySharingReceipt } from './SurveySharing'
 import { surveySourceContainsJapanese } from './survey-source-language'
 
 declare global {
