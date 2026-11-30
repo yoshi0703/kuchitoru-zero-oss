@@ -7,6 +7,7 @@ import { copyText } from '../../shared/lib/clipboard'
 import { createIdempotencyKey } from '../../shared/lib/idempotency'
 import { Button, LoadingState, Notice, PageTitle, Panel } from '../../shared/ui/ui'
 import { useActiveStoreId } from '../owner/store-scope'
+import { DeveloperProposalReview } from './DeveloperProposalReview'
 
 type Kind = 'owned_website' | 'owned_profile' | 'manual_first_party'
 type Evidence = {
@@ -129,6 +130,8 @@ export function DeveloperEvidencePage() {
       en: 'The operation failed. Check your store role, the registered website and evidence URL, and the required fields.',
     })}</Notice>}
     {query.data && <>
+      {query.isSuccess && user && <DeveloperProposalReview key={`${user.id}:${locationId}`}
+        memberId={user.id} locationId={locationId} />}
       {query.isSuccess && <Panel>
         <h2>{text({ ja: '開発者APIの診断', en: 'Developer API diagnosis' })}</h2>
         <Button type="button" variant="secondary" busy={diagnosis.isFetching} onClick={() => {

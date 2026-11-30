@@ -29,7 +29,7 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
   const gatewayKey = publishableKey;
   const responses = turnstile;
 
-  async function request<T>(path: string, expected: number, opts: {
+  async function request<T>(path: string, expected: number | number[], opts: {
     method?: string;
     bearer?: string;
     payload?: RecordBody;
@@ -55,9 +55,10 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
       redirect: "error",
     });
     const payload = await response.json();
-    assertEquals(
-      response.status,
-      expected,
+    assert(
+      (Array.isArray(expected) ? expected : [expected]).includes(
+        response.status,
+      ),
       `${opts.method ?? "GET"} ${path} status (${
         payload?.error?.code ?? payload?.code ?? "response"
       })`,
@@ -556,13 +557,15 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
       summary: "A first-party observation",
       evidence: [ref(contact.data.id)],
     };
-    const canonicalProposal = await request<{ data: { id: string } }>(
+    type ReviewProposal = { data: { id: string; status: string } };
+    const proposalKey = crypto.randomUUID();
+    const canonicalProposal = await request<ReviewProposal>(
       `${locationPath}/proposals`,
       201,
       {
         method: "POST",
         bearer: secret,
-        key: crypto.randomUUID(),
+        key: proposalKey,
         payload: proposalPayload,
       },
     );
@@ -574,6 +577,76 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
     await request(`${secondPath}/proposals/${canonicalProposal.data.id}`, 404, {
       bearer: secret,
     });
+
+    const reviews = `${ownerBase}/stores/${first}/developer-proposals`;
+    const decision = `${reviews}/${canonicalProposal.data.id}/decision`;
+    const reviewList = (location = first) =>
+      request<
+        { data: { items: { id: string; evidence: { id: string }[] }[] } }
+      >(
+        `${ownerBase}/stores/${location}/developer-proposals`,
+        200,
+        { bearer: owner },
+      );
+    assertEquals(
+      (await reviewList()).data.items[0]?.evidence[0]?.id,
+      contact.data.id,
+    );
+    assertEquals((await reviewList(second)).data.items, []);
+    await request(decision, 401, {
+      method: "POST",
+      bearer: secret,
+      payload: { decision: "approved" },
+    });
+    const outcomes = await Promise.all(
+      ["approved", "rejected"].map((choice) =>
+        request<ReviewProposal | ErrorBody>(decision, [200, 409], {
+          method: "POST",
+          bearer: owner,
+          payload: { decision: choice },
+        })
+      ),
+    );
+    const terminal = outcomes.find((result) => "data" in result);
+    assert(terminal && "data" in terminal);
+    assertEquals(
+      outcomes.flatMap((result) =>
+        "error" in result ? [result.error.code] : []
+      ),
+      ["PROPOSAL_ALREADY_DECIDED"],
+    );
+    assertEquals(
+      (await request<ReviewProposal>(
+        `${locationPath}/proposals/${canonicalProposal.data.id}`,
+        200,
+        { bearer: secret },
+      )).data.status,
+      terminal.data.status,
+    );
+    assertEquals(
+      (await request<ReviewProposal>(`${locationPath}/proposals`, 201, {
+        method: "POST",
+        bearer: secret,
+        key: proposalKey,
+        payload: proposalPayload,
+      })).data.status,
+      terminal.data.status,
+    );
+    const consentProposal = await request<ReviewProposal>(
+      `${locationPath}/proposals`,
+      201,
+      {
+        method: "POST",
+        bearer: secret,
+        key: crypto.randomUUID(),
+        payload: { ...proposalPayload, evidence: [ref(consented.id)] },
+      },
+    );
+    assert(
+      (await reviewList()).data.items.some(({ id }) =>
+        id === consentProposal.data.id
+      ),
+    );
     const history = await request<{ data: RecordBody[] }>(
       `${locationPath}/history?limit=100`,
       200,
@@ -593,6 +666,19 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
       withoutEvaluationTime((await analysis()).data),
     );
     await draft(locationPath, review, 422, reviewKey);
+    assert(
+      !(await reviewList()).data.items.some(({ id }) =>
+        id === consentProposal.data.id
+      ),
+    );
+    await request(`${reviews}/${consentProposal.data.id}/decision`, 404, {
+      method: "POST",
+      bearer: owner,
+      payload: { decision: "rejected" },
+    });
+    await request(`${locationPath}/proposals/${consentProposal.data.id}`, 404, {
+      bearer: secret,
+    });
 
     const mutationKey = crypto.randomUUID();
     const proposalInput = {

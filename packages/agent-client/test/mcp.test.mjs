@@ -12,7 +12,9 @@ const initialization = (protocolVersion) => ({
 test('MCP negotiates and gates the handshake, lists schemas, and executes only valid operations', { timeout: 10_000 }, async (t) => {
   const { env, requests } = await fixture(t, (req) => {
     if (req.url.startsWith(`${api}/locations?`)) return page([locationRecord(ids.location)], 'opaque-fixture-cursor')
-    if (req.url.includes('/proposals')) return one(artifactRecord('proposal'))
+    if (req.url.includes('/proposals')) return one({
+      ...artifactRecord('proposal'), status: req.method === 'GET' ? 'approved' : 'proposed',
+    })
     if (req.url.endsWith('/drafts')) return one(draftRecord('post'))
     return [404, { error: { code: 'ENDPOINT_UNAVAILABLE', message: `Unexpected ${token}` } }]
   })
@@ -80,7 +82,7 @@ test('MCP negotiates and gates the handshake, lists schemas, and executes only v
     name: 'get_proposal', arguments: { locationId: ids.location, proposalId: ids.proposal },
   } })
   const status = (await mcp.receive()).result
-  assert.deepEqual(status.structuredContent, { data: artifactRecord('proposal') })
+  assert.deepEqual(status.structuredContent, { data: { ...artifactRecord('proposal'), status: 'approved' } })
   assert.deepEqual(validate(tools.find((tool) => tool.name === 'get_proposal').outputSchema, status.structuredContent),
     status.structuredContent)
   assert.equal(requests[2].url, `${api}/locations/${ids.location}/proposals/${ids.proposal}`)

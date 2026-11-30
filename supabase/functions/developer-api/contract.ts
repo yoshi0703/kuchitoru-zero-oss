@@ -96,6 +96,7 @@ export const errors = {
     "The operation is outside the current location or token scope.",
   ],
   NOT_FOUND: [404, "The resource was not found."],
+  PROPOSAL_ALREADY_DECIDED: [409, "The proposal has already been reviewed."],
   IDEMPOTENCY_CONFLICT: [
     409,
     "The idempotency key was used for a different operation or payload.",

@@ -132,7 +132,7 @@ test('CLI accepts a JSON mutation file and blocks an embedded bearer credential'
 })
 
 test('CLI requires a location for proposal lookup and keeps each lookup store-scoped', async (t) => {
-  const result = artifactRecord('proposal')
+  const result = { ...artifactRecord('proposal'), status: 'rejected' }
   const { env, requests } = await fixture(t, (_, count) => count === 1 ? one(result) : [
     404, { error: { code: 'NOT_FOUND', message: 'Proposal is outside the requested store.' } },
   ])
