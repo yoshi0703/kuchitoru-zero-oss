@@ -1,0 +1,81 @@
+name: Release image rehearsal
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/workflows/release-rehearsal.yml
+      - .github/scripts/promote-release-image.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  promotion:
+    name: Promote a verified digest in a disposable registry
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    env:
+      IMAGE: 127.0.0.1:5000/community-rehearsal
+      VERSION: v0.0.0-rehearsal
+      DOCKER_BUILD_SUMMARY: "false"
+      DOCKER_BUILD_RECORD_UPLOAD: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: registry
+        name: Start a loopback-only registry
+        run: |
+          docker run --detach --rm --name release-rehearsal-registry \
+            --publish 127.0.0.1:5000:5000 \
+            docker.io/library/registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
+          curl --fail --silent --show-error --retry 6 --retry-connrefused http://127.0.0.1:5000/v2/
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        with:
+          driver-opts: network=host
+          buildkitd-config-inline: |
+            [registry."127.0.0.1:5000"]
+              http = true
+      - id: previous
+        name: Seed the previous release
+        run: |
+          context="$RUNNER_TEMP/release-fixture"
+          mkdir -p "$context"
+          printf 'FROM scratch\nCOPY payload /payload\n' > "$context/Dockerfile"
+          printf 'previous\n' > "$context/payload"
+          docker buildx build --provenance=false --sbom=false --tag "$IMAGE:latest" --push "$context"
+          manifest_hash="$(docker buildx imagetools inspect --raw "$IMAGE:latest" | sha256sum)"
+          printf 'digest=sha256:%s\n' "${manifest_hash%% *}" >> "$GITHUB_OUTPUT"
+          printf 'candidate\n' > "$context/payload"
+      - id: build
+        name: Build and push fixture by digest
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ runner.temp }}/release-fixture
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+      - name: Verify the candidate and existing tags before promotion
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          PREVIOUS_DIGEST: ${{ steps.previous.outputs.digest }}
+        run: |
+          docker buildx imagetools inspect --raw "$IMAGE@$DIGEST" |
+            jq --exit-status 'any(.manifests[]; .annotations["vnd.docker.reference.type"] == "attestation-manifest")'
+          test "$DIGEST" != "$PREVIOUS_DIGEST"
+          manifest_hash="$(docker buildx imagetools inspect --raw "$IMAGE:latest" | sha256sum)"
+          test "sha256:${manifest_hash%% *}" = "$PREVIOUS_DIGEST"
+          curl --fail --silent --show-error "http://${IMAGE%/*}/v2/${IMAGE##*/}/tags/list" |
+            jq --exit-status '.tags == ["latest"]'
+      - name: Promote and read back both release tags
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: bash .github/scripts/promote-release-image.sh "$IMAGE" "$DIGEST" "$VERSION"
+      - name: Remove disposable registry and storage
+        if: always() && steps.registry.conclusion != 'skipped'
+        run: docker rm --force --volumes release-rehearsal-registry
