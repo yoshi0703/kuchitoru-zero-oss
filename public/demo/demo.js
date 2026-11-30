@@ -1,0 +1,175 @@
+/* global document, location */
+
+const copy = {
+  en: {
+    language: 'Demo language',
+    progress: 'Demo progress',
+    badge: 'Synthetic demo',
+    heading: 'Try the feedback workflow',
+    intro: 'Try a sample survey, preview a review draft, and see the response history. No account, API keys, or external service calls.',
+    surveyStep: 'Survey',
+    draftStep: 'Review draft',
+    doneStep: 'Finish',
+    surveyTitle: 'Sample visit survey',
+    surveyDescription: 'Choose a visit frequency and rating. The three text answers are fixed examples.',
+    draftTitle: 'Preview the sample draft',
+    draftDescription: 'This is preset sample text. Try the shorter version to see how a visitor can review wording before deciding whether to post.',
+    doneTitle: 'Sample survey complete',
+    doneDescription: 'The response appears in the history for this demo. No review was posted.',
+    frequency: 'Visit frequency',
+    rating: 'Rating',
+    first: 'First visit',
+    sometimes: 'Occasional visit',
+    regular: 'Regular visit',
+    skip: 'Skip',
+    usedLabel: 'Service or product used',
+    used: 'A cup of tea and a lemon biscuit.',
+    highlightLabel: 'What stood out',
+    highlight: 'The staff explained the tea options clearly.',
+    improvementLabel: 'What could improve',
+    improvement: 'A larger sign would make the pickup counter easier to find.',
+    preview: 'Preview sample draft',
+    draft: 'I had a cup of tea and a lemon biscuit. The staff explained the tea options clearly. A larger sign would make the pickup counter easier to find.',
+    shortDraft: 'I had tea and a lemon biscuit. The tea options were explained clearly. A bigger pickup sign would help.',
+    finish: 'Finish without posting',
+    shorter: 'Use shorter wording',
+    back: 'Back to survey',
+    again: 'Try another response',
+    fictional: 'Fictional store',
+    store: 'Sample Café 01',
+    history: 'Sample response history',
+    empty: 'Complete the survey to see the latest sample response here.',
+    memory: 'This page keeps only the latest sample response in memory. Reload or reset to clear it.',
+    reset: 'Reset demo',
+  },
+  ja: {
+    language: 'デモの表示言語',
+    progress: 'デモの進行状況',
+    badge: 'サンプルデータのデモ',
+    heading: 'アンケートの流れを試す',
+    intro: 'サンプルの回答から口コミ文案を確認し、回答履歴に表示されるまでを体験できます。アカウントや API キーは不要で、外部サービスへの通信はありません。',
+    surveyStep: 'アンケート',
+    draftStep: '口コミ文案',
+    doneStep: '完了',
+    surveyTitle: '来店アンケートのサンプル',
+    surveyDescription: '来店頻度と評価を選んでください。残りの記述式3問には、あらかじめ回答例が入っています。',
+    draftTitle: '口コミ文案のサンプルを確認',
+    draftDescription: 'あらかじめ用意した文案です。短い文面に切り替えて、投稿を決める前に文章を見直す流れを試せます。',
+    doneTitle: 'サンプルの回答が完了しました',
+    doneDescription: '回答がデモの履歴に表示されました。口コミは投稿されていません。',
+    frequency: '来店頻度',
+    rating: '評価',
+    first: '初めて',
+    sometimes: 'ときどき利用する',
+    regular: 'よく利用する',
+    skip: '回答しない',
+    usedLabel: '利用したサービスや商品',
+    used: '紅茶とレモンビスケットをいただきました。',
+    highlightLabel: '印象に残ったこと',
+    highlight: 'スタッフが紅茶の種類をわかりやすく説明してくれました。',
+    improvementLabel: '改善してほしいこと',
+    improvement: '受け取りカウンターの案内がもう少し大きいと見つけやすいです。',
+    preview: 'サンプルの文案を表示',
+    draft: '紅茶とレモンビスケットをいただきました。スタッフが紅茶の種類をわかりやすく説明してくれました。受け取りカウンターの案内がもう少し大きいと見つけやすいです。',
+    shortDraft: '紅茶とレモンビスケットをいただきました。紅茶の案内がわかりやすかったです。受け取り場所の表示が大きいと助かります。',
+    finish: '投稿せずに終了',
+    shorter: '短い文面を使う',
+    back: 'アンケートに戻る',
+    again: '別の回答を試す',
+    fictional: '架空の店舗',
+    store: 'サンプルカフェ 01',
+    history: 'サンプルの回答履歴',
+    empty: 'アンケートを完了すると、最新のサンプル回答がここに表示されます。',
+    memory: '最新のサンプル回答だけをこのページのメモリに保持します。再読み込みまたはリセットで消去されます。',
+    reset: 'デモをリセット',
+  },
+}
+
+const requestedLocale = new URLSearchParams(location.search).get('lang')
+const browserLocale = (navigator.languages ?? [navigator.language])
+  .map((language) => language.toLowerCase().split('-')[0])
+  .find((language) => language === 'en' || language === 'ja')
+let locale = requestedLocale === 'en' || requestedLocale === 'ja' ? requestedLocale : browserLocale ?? 'ja'
+let step = 'survey'
+let shorterDraft = false
+let latestResponse = null
+
+const byId = (id) => document.getElementById(id)
+const workflowTitle = byId('workflow-title')
+const frequency = byId('frequency')
+const rating = byId('rating')
+
+function render() {
+  const messages = copy[locale]
+  document.documentElement.lang = locale
+  document.title = `${messages.badge} · Kuchitoru Zero Community`
+
+  for (const element of document.querySelectorAll('[data-copy]')) {
+    element.textContent = messages[element.dataset.copy]
+  }
+  for (const element of document.querySelectorAll('[data-label]')) {
+    element.setAttribute('aria-label', messages[element.dataset.label])
+  }
+  for (const button of document.querySelectorAll('[data-locale]')) {
+    button.setAttribute('aria-pressed', String(locale === button.dataset.locale))
+  }
+  for (const item of document.querySelectorAll('[data-step]')) {
+    const panel = item.dataset.step
+    byId(panel).hidden = panel !== step
+    if (step === panel) item.setAttribute('aria-current', 'step')
+    else item.removeAttribute('aria-current')
+  }
+
+  workflowTitle.textContent = messages[`${step}Title`]
+  byId('workflow-description').textContent = messages[`${step}Description`]
+  byId('draft-text').textContent = shorterDraft ? messages.shortDraft : messages.draft
+  byId('wording').setAttribute('aria-pressed', String(shorterDraft))
+
+  byId('history-empty').hidden = latestResponse !== null
+  byId('history-entry').hidden = latestResponse === null
+  if (latestResponse) {
+    byId('history-frequency').textContent = messages[latestResponse.frequency]
+    byId('history-rating').textContent =
+      latestResponse.rating === 'skip' ? messages.skip : `${latestResponse.rating} / 5`
+  }
+}
+
+function showStep(next) {
+  step = next
+  render()
+  workflowTitle.focus()
+}
+
+function startSurvey() {
+  frequency.value = 'first'
+  rating.value = '4'
+  shorterDraft = false
+  showStep('survey')
+}
+
+for (const button of document.querySelectorAll('[data-locale]')) {
+  button.addEventListener('click', () => {
+    locale = button.dataset.locale
+    render()
+  })
+}
+byId('preview').addEventListener('click', () => showStep('draft'))
+byId('wording').addEventListener('click', () => {
+  shorterDraft = !shorterDraft
+  render()
+})
+byId('back').addEventListener('click', () => showStep('survey'))
+byId('finish').addEventListener('click', () => {
+  latestResponse = { frequency: frequency.value, rating: rating.value }
+  showStep('done')
+})
+byId('again').addEventListener('click', startSurvey)
+byId('reset').addEventListener('click', () => {
+  latestResponse = null
+  byId('history-frequency').textContent = ''
+  byId('history-rating').textContent = ''
+  startSurvey()
+})
+
+render()
+byId('demo').hidden = false

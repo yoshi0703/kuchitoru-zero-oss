@@ -2,29 +2,31 @@
 
 [日本語](README.md)
 
-## Run MEO for free. Yep, you can.
+## Self-host QR surveys and Local SEO tools
 
-Kuchitoru ZERO Community is open-source software for store operators and agencies that want to manage Google Maps-based customer acquisition, often called MEO in Japan, on their own. It is a good fit for stores that want to run the software themselves before signing up for a monthly subscription. The Community software fee is zero. Collect customer feedback through QR surveys, draft review text and posts, and track search rankings and day-to-day work in one place.
+Kuchitoru ZERO Community is open-source software for store operators and agencies. Collect customer feedback through QR surveys, review and export responses, and connect store-owned services for review drafting and local search tasks, often called MEO in Japan.
 
-We built it, so we figured we might as well publish a Community edition.
-
-**[Install it yourself](#production-installation)** · **[Try it locally](#development)** · **[Want to use it without self-hosting? Try Hosted](https://app.kuchitoru.com/)**
+**[Quick Start and key-free demo](docs/quick-start.en.md)** · **[Production installation](#production-installation)** · **[Hosted edition](https://app.kuchitoru.com/)**
 
 > **What “free” means:** The Community software fee is zero. You are responsible for self-hosting and operations, server costs, and third-party contracts and usage fees for services such as Google, Meta, DataForSEO, and AI providers.
+
+## Quick Start
+
+Open **Try the synthetic demo** from the landing page of a build that includes it, or serve the demo files locally using the [Quick Start](docs/quick-start.en.md). The demo uses a fictional café and preset text to show the survey, review draft, and response history. It requires no login or API keys. Resetting or reloading clears the latest sample response. The guide includes [an English screenshot](docs/images/synthetic-demo-en.png) and instructions for running the full Community application.
 
 ## What you can do
 
 - Collect customer feedback through store-specific QR surveys
 - Draft review text from collected responses
-- Connect Google Business Profile, Instagram, and DataForSEO per store
-- Prepare post and review reply drafts, then track search rankings, work history, and approval logs
+- Configure store-owned credentials for supported Instagram and DataForSEO workflows
+- Prepare post and review reply drafts or check search rankings after configuring the required integrations
 - Manage multiple stores with separate member permissions
 - Configure surveys, retain response history, and export CSV or JSON files
 - Use the app from a phone or desktop browser
 
 Review drafts are based on each visitor's own responses. Do not use them to collect reviews in exchange for incentives or to solicit only positive reviews.
 
-Store management, QR intake, response management, and manual editing work without an AI connection. External publishing and profile updates are disabled by default. They run only after an administrator enables the store setting and an authorized member approves each action. Version 1.0.0 includes no automatic posting.
+Store management, QR intake, response management, and manual editing work without an AI connection. Google Business Profile access depends on the installed version and Google's applicable terms. Check the [Community policy change](https://github.com/yoshi0703/kuchitoru-zero-oss/pull/40) before enabling any provider integration.
 
 ## Technical details
 
@@ -36,9 +38,7 @@ AI keys and DataForSEO credentials are encrypted per store. Read APIs never retu
 
 ### External services and approvals
 
-Google Business Profile and Instagram OAuth credentials, used to authorize access to those external services, are configured as server-side secrets in the self-hosted environment.
-
-External publishing and updates run only after an owner or admin enables the store setting and an owner, admin, or editor sends `confirmed: true` for that action. Analysts remain read-only.
+Keep OAuth credentials on the server. Each supported external write requires an authorized member's explicit approval for that action. Provider policy and store permissions apply separately. Analysts have read-only access. The survey and demo work without provider accounts.
 
 ### Web app and release artifacts
 
@@ -57,7 +57,7 @@ Exact versions are recorded in [`.node-version`](.node-version), [`package.json`
 
 ## Development
 
-The local Supabase CLI stack is for development and testing only. Use the Docker or Supabase Cloud installation for production.
+For the full application, use the local Supabase CLI stack for development and testing. The [Quick Start](docs/quick-start.en.md) runs the demo independently. Use the Docker or Supabase Cloud installation for production.
 
 ```bash
 corepack enable

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./demo.css" />
+    <script type="module" src="./demo.js"></script>
+    <title>サンプルデモ · クチトルZero Community</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="wrap topbar-inner">
+        <a class="home" href="/">
+          <span class="brand-mark" aria-hidden="true">K</span>
+          <span><strong>Kuchitoru Zero</strong><small>Community</small></span>
+        </a>
+        <div class="languages" role="group" aria-label="表示言語" data-label="language">
+          <button type="button" data-locale="ja" lang="ja" aria-pressed="true">日本語</button>
+          <button type="button" data-locale="en" lang="en" aria-pressed="false">English</button>
+        </div>
+      </div>
+    </header>
+
+    <noscript><p class="wrap">このデモには JavaScript が必要です。 <span lang="en">This demo requires JavaScript.</span></p></noscript>
+    <main class="wrap" id="demo" hidden>
+      <header class="intro">
+        <p class="badge" data-copy="badge"></p>
+        <h1 data-copy="heading"></h1>
+        <p data-copy="intro"></p>
+      </header>
+
+      <div class="demo-grid">
+        <section class="panel workflow" aria-labelledby="workflow-title">
+          <ol class="steps" aria-label="進行状況" data-label="progress">
+            <li data-step="survey" data-copy="surveyStep" aria-current="step"></li>
+            <li data-step="draft" data-copy="draftStep"></li>
+            <li data-step="done" data-copy="doneStep"></li>
+          </ol>
+          <div class="workflow-body">
+            <h2 id="workflow-title" tabindex="-1"></h2>
+            <p id="workflow-description"></p>
+            <div id="survey">
+              <div class="choice-grid">
+                <label for="frequency" data-copy="frequency"></label>
+                <select id="frequency">
+                  <option value="first" data-copy="first"></option>
+                  <option value="sometimes" data-copy="sometimes"></option>
+                  <option value="regular" data-copy="regular"></option>
+                  <option value="skip" data-copy="skip"></option>
+                </select>
+                <label for="rating" data-copy="rating"></label>
+                <select id="rating">
+                  <option value="1">1 / 5</option>
+                  <option value="2">2 / 5</option>
+                  <option value="3">3 / 5</option>
+                  <option value="4" selected>4 / 5</option>
+                  <option value="5">5 / 5</option>
+                  <option value="skip" data-copy="skip"></option>
+                </select>
+              </div>
+              <dl class="answers">
+                <div><dt data-copy="usedLabel"></dt><dd data-copy="used"></dd></div>
+                <div><dt data-copy="highlightLabel"></dt><dd data-copy="highlight"></dd></div>
+                <div><dt data-copy="improvementLabel"></dt><dd data-copy="improvement"></dd></div>
+              </dl>
+              <button type="button" class="primary" id="preview" data-copy="preview"></button>
+            </div>
+            <div id="draft" hidden>
+              <blockquote id="draft-text" aria-live="polite"></blockquote>
+              <div class="actions">
+                <button type="button" class="primary" id="finish" data-copy="finish"></button>
+                <button type="button" class="secondary" id="wording" aria-pressed="false" data-copy="shorter"></button>
+                <button type="button" class="quiet" id="back" data-copy="back"></button>
+              </div>
+            </div>
+            <div id="done" hidden>
+              <button type="button" class="primary" id="again" data-copy="again"></button>
+            </div>
+          </div>
+        </section>
+
+        <aside class="panel history" aria-labelledby="history-title">
+          <header class="store">
+            <p data-copy="fictional"></p>
+            <strong data-copy="store"></strong>
+          </header>
+          <div class="history-body">
+            <h2 id="history-title" data-copy="history"></h2>
+            <p id="history-empty" data-copy="empty"></p>
+            <dl id="history-entry" class="answers" hidden>
+              <div><dt data-copy="frequency"></dt><dd id="history-frequency"></dd></div>
+              <div><dt data-copy="rating"></dt><dd id="history-rating"></dd></div>
+              <div><dt data-copy="usedLabel"></dt><dd data-copy="used"></dd></div>
+              <div><dt data-copy="highlightLabel"></dt><dd data-copy="highlight"></dd></div>
+              <div><dt data-copy="improvementLabel"></dt><dd data-copy="improvement"></dd></div>
+            </dl>
+            <footer class="history-footer">
+              <p data-copy="memory"></p>
+              <button type="button" class="quiet" id="reset" data-copy="reset"></button>
+            </footer>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </body>
+</html>
