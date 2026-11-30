@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { I18nProvider } from '../../shared/i18n'
@@ -194,7 +194,19 @@ test('pausedは見えるがリンクにならない', async () => {
 })
 
 test('URLの店舗IDが自分の店舗にない場合はslot 1店舗へ同じページで戻す', async () => {
-  renderLayout(`/dashboard/stores/${staleStoreId}/store?tab=basic#name`)
+  const stores = [{ id: storeId, name: 'テスト店', owner_store_slot: 1 }]
+  let resolveStores!: (value: typeof stores) => void
+  apiMocks.getOwnerStores.mockReturnValueOnce(new Promise<typeof stores>((resolve) => {
+    resolveStores = resolve
+  }))
+
+  const stalePath = `/dashboard/stores/${staleStoreId}/store?tab=basic#name`
+  renderLayout(stalePath)
+  expect(screen.getByText(stalePath)).toBeVisible()
+
+  await act(async () => resolveStores(stores))
+  const switcher = screen.getByRole('combobox', { name: '管理する店舗' })
+  expect(await within(switcher).findByRole('option', { name: 'テスト店' })).toHaveValue(storeId)
 
   expect(await screen.findByText(`/dashboard/stores/${storeId}/store?tab=basic#name`)).toBeVisible()
 })
