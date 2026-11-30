@@ -7,7 +7,8 @@ The outbox is part of the Community database. The worker is a separate, opt-in N
 | `feedback.received` | `public_interview` | An interview first becomes complete. |
 | `ranking.updated` | `manual_rank` | An operator-provided rank observation is saved. |
 | `audit.completed` | `manual_health_audit` | A manual business profile diagnosis is saved. |
-| `report.generated` | `report_export` | The server marks an export ready. |
+| `report.generated` | `report_export` or `developer_report` | The server marks an export ready or the Developer API commits a new first-party location status report. |
+| `proposal.created` | `developer_proposal` | The Developer API commits a new internal recommendation. |
 | `action.approval_requested` | `workspace_change_request` | A workspace change request enters pending approval. |
 | `action.completed` | `workspace_change_request` or `workspace_publication_record` | An approved change is applied or a publication is recorded as confirmed. |
 | `action.failed` | `workspace_change_request` or `workspace_publication_record` | A workspace change reaches failed status or a publication failure or readback mismatch is recorded. |
@@ -58,11 +59,25 @@ create table outbox_example_events (
 
 Configure the derived key and activate the workflow for the registered receiver. Set a request-size limit at the ingress and keep execution data saving disabled. The example returns `401` for a bad or stale signature and `204` after a new or already-committed event. If adapting the example to update application state, perform that update and the event deduplication in the same receiver transaction.
 
-## Stream C integration
+## Developer API reports and proposals
 
-This base has no server writer that marks a report export ready. Stream C should persist the export and transition its existing report export row to `ready` in the authorized business transaction. The trigger on `private.meo_export_requests` enqueues `report.generated` from that row. A browser-only report or download has no committed report row and produces no webhook. Preserve the resource UUID on retries. Existing change-request completion is captured when the approved change is applied. Any later server-side failure path should record a terminal `failed` state in the transaction that persists the failure.
+Stream C's `POST /reports` persists a first-party location status snapshot in its idempotency ledger. A trigger on that insert assigns the report an opaque UUID and enqueues `report.generated` in the same transaction. The event's store comes from the server-built snapshot and its origin is `developer_report`. A replay returns the original snapshot and preserves the original event UUID. The response shape stays the same. Previously stored reports are outside the new delivery window.
 
-Future developer API or client integration should preserve the same database boundary and permissions. Use trusted server code for destination registration and require the same DNS and TLS validation before storing a destination. Emit from server-owned state transitions and never accept the event UUID, origin, or arbitrary webhook data from a request. The outbox exposes no general enqueue RPC.
+A Developer API proposal emits `proposal.created` in the same transaction as the recommendation. The event identifies the persisted proposal. Proposals have no approval or execution state in Stream C, so this event signals creation only. The existing workspace export hook still emits `report_export` when an authorized server operation marks an export ready. The outbox exposes no general enqueue RPC.
+
+## Local n8n rehearsal and CI
+
+Run the rehearsal from the repository root with Node.js 24, OpenSSL, and a local Docker engine. The script pulls digest-pinned n8n 2.49.9 and PostgreSQL 17 images if needed.
+
+```sh
+sh scripts/outbox/rehearsal/run.sh
+```
+
+The rehearsal creates an internal Docker network with no published ports. It applies the repository migrations to a disposable database with explicitly confirmed synthetic Auth users, then uses the actual n8n CLI to import local test credentials and a copy of the example workflow with those credentials attached. It activates the workflow inside the container. Generated keys and database credentials stay in the fixture and are removed on exit. The script prints only stage and test outcomes.
+
+For the feedback event, the fixture passes real database claims to the worker and routes its signed HTTPS requests through a loopback TLS proxy to n8n. The proxy returns `503` after n8n has committed the first receipt, then the runner waits for the database retry schedule and gets `204` on redelivery. It also checks tampering, a stale timestamp, exact replays, two persisted attempts, and one receiver row. The Developer API fixture calls the actual SQL RPC, checks rollback in both directions and idempotent replay for both business operations, then delivers the signed `report.generated` and `proposal.created` events to the same workflow.
+
+The rehearsal uses real PostgreSQL and n8n processes. Its Auth rows, database RPC transport, receiver TLS certificate, and socket route are test fixtures. The manual and reusable GitHub Actions workflow runs the same local script and existing Node tests when invoked.
 
 ## Offline verification
 
