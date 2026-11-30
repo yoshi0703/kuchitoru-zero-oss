@@ -30,6 +30,8 @@ describe('client bundle secret scanner', () => {
     ['private key material', '-----BEGIN PRIVATE KEY-----'],
     ['server-only environment name', 'SUPABASE_SERVICE_ROLE_KEY'],
     ['server-only environment name', 'ANTHROPIC_API_KEY'],
+    ['server-only environment name', 'AI_CREDENTIALS_MASTER_KEYS'],
+    ['server-only environment name', 'AI_CREDENTIALS_MASTER_KEY_V17'],
     ['server-only environment name', 'DEEPSEEK_API_KEY'],
     ['server-only environment name', 'XAI_API_KEY'],
     ['Supabase service_role JWT', serviceRoleJwt()],
