@@ -206,8 +206,10 @@ update private.integration_jobs set available_at = clock_timestamp() + interval 
   where store_id = 'fa000000-0000-4000-8000-000000000010' and job_type = 'geo_grid_point'
     and status in ('queued', 'retry_scheduled');
 create temp table tariff_claim as
-select (value->>'job_id')::uuid id, (value->>'claim_token')::uuid token
+select (value->>'job_id')::uuid id, (value->>'claim_token')::uuid token, (value->>'store_id')::uuid store_id
 from jsonb_array_elements(api.internal_meo_geo_grid_claim(1, 'synthetic-tariff-worker', 180));
+select is((select store_id from tariff_claim), 'fa000000-0000-4000-8000-000000000020'::uuid,
+  'the tariff-drift claim belongs to fixture store B');
 select ok((select api.internal_meo_geo_grid_recurring_prepare(id, token, 1000, 'Synthetic tariff') ? 'connection'
   from tariff_claim), 'the original price still passes initial preparation');
 select is((select api.internal_meo_geo_grid_recurring_authorize_dispatch(id, token, 1001, 'Synthetic tariff')->>'reason'
