@@ -4,6 +4,8 @@ Use the self-hosted Compose command to re-encrypt stored AI BYOK keys, Google Bu
 
 The command runs in a one-shot container, talks directly to the bundled database over the Compose network, and has no listening port. It prints aggregate results. The command neither contacts providers nor requires users to reconnect when the original encryption keys are available. OAuth client secrets and HMAC keys in the environment have their own rotation procedures.
 
+Use the ingress mode of the running installation for every command in this guide. For HTTPS installations, use `./scripts/self-host.sh --https` with the same HTTPS environment as startup.
+
 ## Stage the next key
 
 1. Upgrade to a version that includes this command while leaving the existing active generation in place. Apply it with `./scripts/self-host.sh up`.

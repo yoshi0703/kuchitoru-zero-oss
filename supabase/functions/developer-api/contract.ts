@@ -120,25 +120,39 @@ export const errors = {
 
 export type ErrorCode = keyof typeof errors;
 
+export type DeveloperApiTransport = {
+  proxyOrigin?: string;
+  allowLoopbackHttp?: boolean;
+};
+
+export function developerApiTransport(
+  env: Record<string, string | undefined>,
+): DeveloperApiTransport {
+  return {
+    proxyOrigin: env.DEVELOPER_API_TRUSTED_PROXY_ORIGIN ?? "",
+    allowLoopbackHttp: env.DEVELOPER_API_ALLOW_LOOPBACK_HTTP === "true",
+  };
+}
+
 export function trustedTransport(
   request: Request,
-  proxyOrigin?: string,
+  { proxyOrigin, allowLoopbackHttp }: DeveloperApiTransport = {},
 ): boolean {
-  const url = new URL(request.url);
   if (proxyOrigin) {
     try {
       const proxy = new URL(proxyOrigin);
       if (proxy.protocol !== "https:" || proxy.origin !== proxyOrigin) {
         return false;
       }
-      return url.origin === proxy.origin ||
-        (request.headers.get("X-Forwarded-Host") === proxy.host &&
-          request.headers.get("X-Forwarded-Proto") === "https");
+      return request.headers.get("X-Forwarded-Host") === proxy.host &&
+        request.headers.get("X-Forwarded-Proto") === "https";
     } catch {
       return false;
     }
   }
+  const url = new URL(request.url);
+  // This flag is set only by entry points that verify their local ingress.
   return url.protocol === "https:" ||
-    (url.protocol === "http:" &&
+    (allowLoopbackHttp === true && url.protocol === "http:" &&
       ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
 }

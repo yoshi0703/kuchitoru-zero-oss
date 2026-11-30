@@ -1,0 +1,14 @@
+services:
+  api-gw:
+    ports:
+      - "127.0.0.1:${API_GW_HTTP_PORT:-${KONG_HTTP_PORT:-8000}}:8000/tcp"
+  functions:
+    environment:
+      DEVELOPER_API_ALLOW_LOOPBACK_HTTP: "true"
+  supavisor:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT}:5432/tcp"
+      - "127.0.0.1:${POOLER_PROXY_PORT_TRANSACTION}:6543/tcp"
+  web:
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:8080/tcp"

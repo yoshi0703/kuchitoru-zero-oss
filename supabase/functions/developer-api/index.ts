@@ -1,6 +1,7 @@
 import { createSupabaseContext } from "@supabase/server";
 import { SupabaseRepository } from "../_shared/supabase.ts";
 import { createDeveloperHandler, type DeveloperResult } from "./app.ts";
+import { developerApiTransport } from "./contract.ts";
 
 export function buildDeveloperHandler(env: Record<string, string | undefined>) {
   return createDeveloperHandler(async (params, request) => {
@@ -25,7 +26,7 @@ export function buildDeveloperHandler(env: Record<string, string | undefined>) {
     if (!data) throw new Error("DEVELOPER_API_CONFIGURATION");
     return await new SupabaseRepository(data.supabaseAdmin)
       .rpc<DeveloperResult>("internal_developer_api_request_v1", params);
-  }, env.DEVELOPER_API_TRUSTED_PROXY_ORIGIN);
+  }, developerApiTransport(env));
 }
 
 function legacyKey(
