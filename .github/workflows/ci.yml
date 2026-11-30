@@ -57,7 +57,18 @@ jobs:
       - run: pnpm verify:community
       - run: pnpm verify:licenses
       - run: pnpm audit --audit-level high
-      - run: pnpm check
+      - name: Run Community checks with Vitest coverage
+        id: quality
+        env:
+          KUCHITORU_TEST_COVERAGE: '1'
+        run: pnpm check
+      - name: Upload Vitest coverage
+        if: ${{ !cancelled() && (steps.quality.outcome == 'success' || hashFiles('coverage/coverage-summary.json') != '') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vitest-coverage-${{ github.run_attempt }}
+          path: coverage/
+          if-no-files-found: error
 
   database-edge-e2e:
     name: Supabase, RLS, Edge, and browser
