@@ -329,4 +329,26 @@ test('the n8n verifier accepts only a current signature over the raw body', asyn
   assert.deepEqual(await check(body, signDelivery(body, key, claim.deliveryId, 1, Date.now() - 301_000)), [{
     json: { accepted: false },
   }])
+
+  const approval = { ...claim.event, type: 'action.approval_requested', origin: 'developer_proposal_review' }
+  const notify = {
+    authorize: () => true,
+    resolve: () => ({}),
+    post: async (_pin, raw, deliveryHeaders, _signal, { beforeSend }) => {
+      await beforeSend()
+      assert.deepEqual(JSON.parse(raw), approval)
+      assert.deepEqual(await check(raw, deliveryHeaders), [{
+        json: { accepted: true, eventId: approval.id, eventType: approval.type },
+      }])
+      return 204
+    },
+  }
+  assert.deepEqual(await deliver({
+    ...freshClaim(), event: { ...approval, proposalBody: 'Synthetic content' },
+  }, master, notify), { outcome: 'http', status: 204 })
+  let resolved = false
+  assert.deepEqual(await deliver({
+    ...freshClaim(), event: { ...approval, origin: 'workspace_change_request' },
+  }, master, { ...notify, resolve: () => { resolved = true } }), { outcome: 'network_error', status: null })
+  assert.equal(resolved, false, 'legacy approval events never reach DNS or transport')
 })

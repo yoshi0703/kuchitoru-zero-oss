@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { apiRequest } from '../../shared/api/http'
 import { useI18n } from '../../shared/i18n'
 import { Button, LoadingState, Notice, Panel } from '../../shared/ui/ui'
+import { ProposalApprovalRequest } from './ProposalApprovalRequest'
 
 type Decision = 'approved' | 'rejected'
 
@@ -91,6 +92,8 @@ export function DeveloperProposalReview({ locationId, memberId }: { locationId: 
             </li>)}
           </ul>
           {proposal.status === 'proposed' && <>
+            {proposal.evidence.length > 0 && proposal.evidence.every(({ kind }) => kind === 'owned_profile') &&
+              <ProposalApprovalRequest path={`${path}/${proposal.id}/approval-request`} memberId={memberId} disabled={decision.isPending} />}
             <Button type="button" disabled={decision.isPending}
               onClick={() => decision.mutate({ id: proposal.id, choice: 'approved' })}>
               {text({ ja: '承認', en: 'Approve' })}

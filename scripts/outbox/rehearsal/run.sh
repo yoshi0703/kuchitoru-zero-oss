@@ -168,10 +168,14 @@ quiet env DENO_DIR="$deno_cache" "$deno_bin" cache --frozen \
 # The real handler loads SDKs that read env during import. Give it only the
 # local Docker socket and cache location, with no inherited credentials.
 qr() {
-  quiet env -i PATH="$PATH" DENO_DIR="$deno_cache" DOCKER_HOST="$docker_socket" "$deno_bin" run \
+  if ! env -i PATH="$PATH" DENO_DIR="$deno_cache" DOCKER_HOST="$docker_socket" "$deno_bin" run \
     --cached-only --frozen --config "$edge_config" --allow-net=127.0.0.1 --allow-env \
     --allow-run="$docker_bin" --allow-read="$temp/qr.jwt" \
-    "$script_dir/qr-consent.ts" "$docker_bin" "$n8n" "$temp/qr.jwt" "$@"
+    "$script_dir/qr-consent.ts" "$docker_bin" "$n8n" "$temp/qr.jwt" "$@" >"$temp/qr.log" 2>&1; then
+    # Never print raw service output, tokens, receipts, request bodies or URLs.
+    LC_ALL=C awk '/^QR fixture scenario=[0-9]+ phase=(initialization|start|submit|receipts|withdraw|replay)( http=[0-9][0-9][0-9] expected=[0-9][0-9][0-9])?$/' "$temp/qr.log" >&2
+    return 1
+  fi
 }
 qr
 sql_is 'select count(*) from api.interview_sessions where interview_complete' 3
@@ -268,20 +272,30 @@ sql_is 'select count(*) from private.feedback_complaint_consents' 0
 pg --command 'drop trigger outbox_rehearsal_fail_enqueue on private.feedback_complaint_consents;
   drop function private.outbox_rehearsal_fail_enqueue()' >/dev/null
 
+# The earlier developer-events fixture has already withdrawn its own consent.
+sql_is 'select count(*) from private.developer_api_survey_consent where withdrawn_at is not null' 1
 stage='QR survey consent matrix, cross-tenant denial, replay, and independent withdrawal'
 qr webhook "$original_disclosure" "$other_disclosure" '' "$foreign_disclosure"
+stage='completed QR submissions and independent consent records'
 sql_is 'select count(*) from api.interview_sessions where interview_complete' 12
 sql_is 'select count(*) from private.developer_api_survey_consent' 3
-sql_is 'select count(*) from private.developer_api_survey_consent where withdrawn_at is not null' 1
+sql_is 'select count(*) from private.developer_api_survey_consent where withdrawn_at is not null' 2
+sql_is "select count(*) from private.developer_api_survey_consent feedback
+  join private.feedback_complaint_consents complaint using (session_id)
+  join private.outbox_feedback_consents notice using (session_id)
+  where feedback.withdrawn_at is not null and complaint.withdrawn_at is not null
+    and notice.withdrawn_at is null" 1
 sql_is 'select count(*) from private.developer_api_survey_consent where review_withdrawal_hash is not null and not review_participation and withdrawn_at is null' 1
 sql_is 'select count(*) from private.feedback_complaint_consents' 4
 sql_is 'select count(*) from private.feedback_complaint_consents where withdrawn_at is not null' 1
+stage='internal complaint source and access checks'
 sql_is "select count(*) from private.feedback_complaint_candidates(
   'e1000000-0000-4000-8000-000000000002', null, null, null, 25)
   where answer = 'Synthetic fixture: we waited too long.' and theme = 'wait_time'" 3
 sql_is "select api.internal_feedback_complaints_v1(
   'e5000000-0000-4000-8000-000000000001', 'e5000000-0000-4000-8000-000000000005',
   'e1000000-0000-4000-8000-000000000002', null, null)->>'error'" FORBIDDEN
+stage='signed notification source and destination checks'
 sql_is 'select count(*) from private.outbox_feedback_consents' 4
 sql_is 'select count(*) from private.outbox_feedback_consents where withdrawn_at is not null' 1
 sql_is "select count(*) from private.outbox_events event
@@ -291,6 +305,7 @@ sql_is "select count(*) from private.outbox_events event
     and disclosure.destination_id = delivery.destination_id
   where event.event_type = 'feedback.received' and event.origin = 'public_interview'
     and event.source_operation = 'qr_feedback_consent'" 4
+stage='signed QR delivery to the registered n8n receiver'
 serve_attempt feedback
 settle 204
 sql_is "select count(*) from public.outbox_example_events where event_type = 'feedback.received'" 1
@@ -365,12 +380,22 @@ sql_is "select count(*) from private.outbox_deliveries delivery
     'https://replacement.example.com/receiver')" 0
 printf '%s\n' 'A replacement disclosure could not inherit a previous offer or a leased delivery.'
 
+stage='explicit human proposal approval notification'
+pg --single-transaction --file - <"$script_dir/approval-request.sql" >/dev/null
+serve_attempt approval
+settle 204
+sql_is "select count(*) from public.outbox_example_events receiver join private.outbox_events event
+  on receiver.event_id = event.id and receiver.event_type = event.event_type
+  join private.developer_api_proposal_approval_requests request on request.proposal_id = event.resource_id
+  where event.event_type = 'action.approval_requested' and event.origin = 'developer_proposal_review'" 1
+printf '%s\n' 'n8n accepted one signed human approval request without proposal content.'
+
 stage='recipient and destination changes before dispatch'
 pg --single-transaction --file - <"$script_dir/dispatch-fixture.sql" >/dev/null
 pg --command 'set role service_role; select api.internal_outbox_claim_v2()' >"$temp/claim.json"
 pg --single-transaction --file - <"$script_dir/dispatch-revoke.sql" >/dev/null
 docker exec -i "$n8n" node /tmp/outbox-rehearsal/rehearsal/probe.mjs revoked <"$temp/claim.json"
-sql_is 'select count(*) from public.outbox_example_events' 5
+sql_is 'select count(*) from public.outbox_example_events' 6
 sql_is "select count(*) from private.outbox_attempts where outcome = 'authorization_denied'" 3
 sql_is "select count(*) from private.outbox_deliveries where state = 'cancelled'" 5
 printf '%s\n' 'Wrong-store registration, changed destination, and post-claim recipient revocation sent no webhook.'

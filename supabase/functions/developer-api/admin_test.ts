@@ -92,4 +92,58 @@ Deno.test("proposal review requires a human session and sends tenant-scoped call
   const replay = await post(human, { decision: "approved" });
   assertEquals(replay.status, 409);
   assertEquals((await replay.json()).error.code, "PROPOSAL_ALREADY_DECIDED");
+
+  const approvalPath = `${base}/${proposal}/approval-request`;
+  const destination = "55555555-5555-4555-8555-555555555555";
+  const requestApproval = (bearer: string, body: JsonObject) =>
+    app.request(approvalPath, {
+      method: "POST",
+      headers: { Authorization: bearer, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const priorCalls = calls.length;
+  assertEquals(
+    (await requestApproval(human, { destinationId: destination })).status,
+    422,
+  );
+  assertEquals(
+    (await requestApproval("Bearer synthetic-developer", {
+      destinationId: destination,
+      confirmed: true,
+    })).status,
+    401,
+  );
+  assertEquals(calls.length, priorCalls);
+
+  result = { data: { requestedAt: null, destinations: [] } };
+  const choices = await app.request(approvalPath, {
+    headers: { Authorization: human },
+  });
+  assertEquals(choices.status, 200);
+  assertEquals(choices.headers.get("Cache-Control"), "no-store");
+  assertEquals(calls.at(-1), {
+    name: "internal_developer_api_approval_request_v1",
+    params: {
+      p_member_id: member,
+      p_session_id: session,
+      p_location: location,
+      p_proposal_id: proposal,
+      p_destination_id: null,
+      p_confirmed: false,
+    },
+  });
+  const read = calls.at(-1);
+  result = { data: { requestedAt: "2026-12-01T00:00:00Z", destinations: [] } };
+  assertEquals(
+    (await requestApproval(human, {
+      destinationId: destination,
+      confirmed: true,
+    })).status,
+    200,
+  );
+  assertEquals(calls.at(-1)?.params, {
+    ...read?.params,
+    p_destination_id: destination,
+    p_confirmed: true,
+  });
 });
