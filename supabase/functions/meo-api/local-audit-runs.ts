@@ -66,8 +66,8 @@ export function registerLocalAuditRunRoutes(
     const { revision, settingsVersion, destinationId, confirmed } = parsed.data;
     const evidence = await run<JsonObject>(
       c,
-      "internal_meo_local_audit_faq_inputs",
-      {},
+      "internal_meo_local_audit_run_inputs",
+      { p_session_id: session },
     );
     const audit = auditLocalEvidence(evidence, new Date(now()).toISOString());
     if (!audit.canEdit) {

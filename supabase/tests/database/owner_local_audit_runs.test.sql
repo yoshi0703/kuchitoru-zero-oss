@@ -81,6 +81,10 @@ select ok(not has_table_privilege('service_role', 'private.meo_local_audit_runs'
   'service role accesses receipts through the narrow RPCs');
 
 set local role service_role;
+select ok(not has_function_privilege('authenticated', 'api.internal_meo_local_audit_run_inputs(uuid,uuid,uuid)', 'EXECUTE'),
+  'authenticated cannot supply an actor for the evaluation-input RPC');
+select is(api.internal_meo_local_audit_run_inputs(pg_temp.audit_id(1),pg_temp.audit_id(20),pg_temp.audit_id(11))#>>'{record,revision}',
+  pg_temp.audit_id(30)::text, 'current owner can evaluate the approved revision');
 select throws_ok($$select pg_temp.audit_state(1,20,19)$$, 'P0001', 'AUDIT_LOGIN_REQUIRED',
   'expired owner session cannot read');
 select throws_ok($$select pg_temp.audit_state(1,20,12)$$, 'P0001', 'AUDIT_LOGIN_REQUIRED',
@@ -191,5 +195,7 @@ select throws_ok($$select pg_temp.audit_state(1,22,11)$$, 'P0001', 'AUDIT_LOGIN_
 select throws_ok($$select pg_temp.audit_complete(1,22,11,32,110,210,55,true)$$, 'P0001',
   'AUDIT_LOGIN_REQUIRED', 'exact replay still requires a current owner session');
 
+select throws_ok($$select api.internal_meo_local_audit_run_inputs(pg_temp.audit_id(1),pg_temp.audit_id(22),pg_temp.audit_id(11))$$,
+  'P0001', 'AUDIT_LOGIN_REQUIRED', 'revoked sessions cannot consult the inputs before evaluation');
 select * from finish();
 rollback;
