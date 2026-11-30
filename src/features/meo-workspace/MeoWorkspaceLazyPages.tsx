@@ -12,7 +12,7 @@ const MultiStoreWorkspacePage = /* @__PURE__ */ lazy(() => import('./P1Workspace
 
 function WorkspaceFallback() {
   const { text } = useI18n()
-  return <LoadingState label={text({ ja: 'MEO管理を読み込んでいます', en: 'Loading MEO workspace' })} />
+  return <LoadingState label={text({ ja: 'MEO管理を読み込んでいます', en: 'Loading Local SEO workspace' })} />
 }
 
 function lazyPage(Page: React.ComponentType) {

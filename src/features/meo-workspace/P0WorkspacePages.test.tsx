@@ -68,6 +68,7 @@ test.each([
   i18n.locale = 'en'
   renderPage(page)
   expect(await screen.findByRole('heading', { name: heading })).toBeVisible()
+  expect(await screen.findByRole('navigation', { name: 'Local SEO workspace' })).toBeVisible()
   expect(await screen.findByDisplayValue(preserved).catch(() => screen.findByText(preserved))).toBeVisible()
   expect(screen.getByText(localizedChrome, { exact: false })).toBeVisible()
   expect(screen.queryByText(absentChrome)).not.toBeInTheDocument()
@@ -79,6 +80,17 @@ test('English locale hides unknown upstream error text', async () => {
   renderPage(<PostWorkspacePage />)
   expect(await screen.findByText('The operation could not be completed.')).toBeVisible()
   expect(screen.queryByText('日本語の内部エラー')).not.toBeInTheDocument()
+})
+
+test.each([
+  ['en', 'Loading Local SEO workspace data', 'Could not load Local SEO workspace data'],
+  ['ja', 'MEO管理データを読み込んでいます', 'MEO管理データを読み込めませんでした'],
+] as const)('localizes workspace loading and error states in %s', async (locale, loading, error) => {
+  i18n.locale = locale
+  api.snapshot.mockRejectedValueOnce(new Error('synthetic unavailable'))
+  renderPage(<LazyGbpProfileWorkspacePage />)
+  expect(screen.getByText(loading)).toBeVisible()
+  expect(await screen.findByRole('heading', { name: error })).toBeVisible()
 })
 
 function renderPage(page: React.ReactNode) {
