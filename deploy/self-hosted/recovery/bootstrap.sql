@@ -12,6 +12,12 @@ create table auth.users (
   is_anonymous boolean not null default false
 );
 
+create table auth.sessions (
+  id uuid primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  not_after timestamptz
+);
+
 create function auth.jwt() returns jsonb
 language sql stable
 as $$

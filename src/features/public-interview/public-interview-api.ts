@@ -38,6 +38,8 @@ const sessionSchema = z.object({
 const turnSchema = z.object({
   withdrawalReceipt: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   webhookWithdrawalReceipt: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  reviewWithdrawalReceipt: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  complaintWithdrawalReceipt: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   answerSaved: z.literal(true),
   turnCount: z.number().int().min(0).max(8),
   maxTurns: z.literal(8),
@@ -84,6 +86,8 @@ export type ResumeResult = z.infer<typeof resumeSchema>
 export type FeedbackWebhookDisclosure = z.infer<typeof feedbackWebhookDisclosureSchema>
 export type ConsentChoice = { version: 1; allow: true; questionId?: string; reviewParticipation?: true }
 
+export type ComplaintConsentChoice = { version: 1; allow: true; questionId: string }
+
 export async function getPublicStore(publicSlug: string): Promise<PublicStore> {
   const data = await apiRequest<unknown>(`/public-interview/stores/${encodeURIComponent(publicSlug)}`)
   return publicStoreSchema.parse(data)
@@ -120,6 +124,7 @@ export async function saveInterviewTurn(input: {
     kind: 'survey'
     developerConsent?: ConsentChoice
     webhookConsent?: { disclosureId: string; allow: true; version: 1 }
+    complaintConsent?: ComplaintConsentChoice
     surveyRevision: number
     answers: Record<string, {
       type: SurveyQuestionType
@@ -201,15 +206,17 @@ export async function recordReviewHandoff(input: {
     : { recorded: parsed.recorded, googleReviewUrl: parsed.googleReviewUrl }
 }
 
-export async function withdrawSurveySharing(receipt: string): Promise<boolean> {
-  const data = await apiRequest<unknown>('/public-interview/feedback-consent/withdraw', {
-    method: 'POST', body: { receipt },
-  })
-  return z.object({ withdrawn: z.boolean() }).parse(data).withdrawn
-}
+export type SurveySharingPurpose = 'feedback' | 'webhook' | 'complaint' | 'review'
 
-export async function withdrawWebhookConsent(receipt: string): Promise<boolean> {
-  const data = await apiRequest<unknown>('/public-interview/webhook-consent/withdraw', {
+export const surveySharingPaths = {
+  feedback: '/survey-sharing',
+  webhook: '/survey-webhook-sharing',
+  complaint: '/survey-complaint-sharing',
+  review: '/survey-review-participation',
+} satisfies Record<SurveySharingPurpose, string>
+
+export async function withdrawSurveySharing(receipt: string, purpose: SurveySharingPurpose = 'feedback'): Promise<boolean> {
+  const data = await apiRequest<unknown>(`/public-interview/${purpose}-consent/withdraw`, {
     method: 'POST', body: { receipt },
   })
   return z.object({ withdrawn: z.boolean() }).parse(data).withdrawn

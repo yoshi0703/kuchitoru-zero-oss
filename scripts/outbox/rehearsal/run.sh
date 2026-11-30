@@ -236,6 +236,8 @@ original_disclosure=$(pg --command "select id from private.outbox_feedback_discl
   where recipient_label = 'Synthetic rehearsal receiver'")
 other_disclosure=$(pg --command "select id from private.outbox_feedback_disclosures
   where recipient_label = 'Synthetic other receiver'")
+foreign_disclosure=$(pg --command "select id from private.outbox_feedback_disclosures
+  where recipient_label = 'Synthetic foreign receiver'")
 replacement=$(pg --command "select id from private.outbox_destinations
   where url = 'https://replacement.example.com/receiver'")
 
@@ -253,13 +255,33 @@ SQL
 qr rollback "$original_disclosure"
 sql_is 'select count(*) from api.interview_sessions where interview_complete' 3
 sql_is 'select count(*) from private.outbox_feedback_consents' 0
+sql_is 'select count(*) from private.developer_api_survey_consent' 1
+sql_is 'select count(*) from private.feedback_complaint_consents' 0
 pg --command 'drop trigger outbox_rehearsal_fail_enqueue on private.outbox_events;
+  create trigger outbox_rehearsal_fail_enqueue before insert on private.feedback_complaint_consents
+    for each row execute function private.outbox_rehearsal_fail_enqueue()' >/dev/null
+qr rollback "$original_disclosure"
+sql_is 'select count(*) from api.interview_sessions where interview_complete' 3
+sql_is 'select count(*) from private.outbox_feedback_consents' 0
+sql_is 'select count(*) from private.developer_api_survey_consent' 1
+sql_is 'select count(*) from private.feedback_complaint_consents' 0
+pg --command 'drop trigger outbox_rehearsal_fail_enqueue on private.feedback_complaint_consents;
   drop function private.outbox_rehearsal_fail_enqueue()' >/dev/null
 
-stage='QR webhook opt-in, absent, denied, other store, wrong version, replay, and withdrawal'
-qr webhook "$original_disclosure" "$other_disclosure"
-sql_is 'select count(*) from api.interview_sessions where interview_complete' 11
-sql_is 'select count(*) from private.developer_api_survey_consent' 1
+stage='QR survey consent matrix, cross-tenant denial, replay, and independent withdrawal'
+qr webhook "$original_disclosure" "$other_disclosure" '' "$foreign_disclosure"
+sql_is 'select count(*) from api.interview_sessions where interview_complete' 12
+sql_is 'select count(*) from private.developer_api_survey_consent' 3
+sql_is 'select count(*) from private.developer_api_survey_consent where withdrawn_at is not null' 1
+sql_is 'select count(*) from private.developer_api_survey_consent where review_withdrawal_hash is not null and not review_participation and withdrawn_at is null' 1
+sql_is 'select count(*) from private.feedback_complaint_consents' 4
+sql_is 'select count(*) from private.feedback_complaint_consents where withdrawn_at is not null' 1
+sql_is "select count(*) from private.feedback_complaint_candidates(
+  'e1000000-0000-4000-8000-000000000002', null, null, null, 25)
+  where answer = 'Synthetic fixture: we waited too long.' and theme = 'wait_time'" 3
+sql_is "select api.internal_feedback_complaints_v1(
+  'e5000000-0000-4000-8000-000000000001', 'e5000000-0000-4000-8000-000000000005',
+  'e1000000-0000-4000-8000-000000000002', null, null)->>'error'" FORBIDDEN
 sql_is 'select count(*) from private.outbox_feedback_consents' 4
 sql_is 'select count(*) from private.outbox_feedback_consents where withdrawn_at is not null' 1
 sql_is "select count(*) from private.outbox_events event
@@ -272,6 +294,13 @@ sql_is "select count(*) from private.outbox_events event
 serve_attempt feedback
 settle 204
 sql_is "select count(*) from public.outbox_example_events where event_type = 'feedback.received'" 1
+sql_is "select count(*) from public.outbox_example_events received
+  join private.outbox_events event on event.id = received.event_id
+  join private.outbox_feedback_consents webhook on webhook.id = event.resource_id
+  join private.feedback_complaint_consents complaint on complaint.session_id = webhook.session_id
+  join private.outbox_deliveries delivery on delivery.event_id = event.id
+  where delivery.destination_id = 'e1000000-0000-4000-8000-000000000003'
+    and complaint.location_id = event.store_id and complaint.withdrawn_at is null" 1
 sql_is 'set role service_role; select api.internal_outbox_claim_v2()' '{"skipped": true}'
 printf '%s\n' 'n8n accepted one signed QR notification. Omitted, denied, wrong-store and wrong-version choices sent nothing. Replay and withdrawal were verified.'
 
@@ -332,7 +361,8 @@ docker exec -i "$n8n" node /tmp/outbox-rehearsal/rehearsal/probe.mjs changed <"$
 sql_is 'select count(*) from private.outbox_feedback_consents' 4
 sql_is "select count(*) from private.outbox_deliveries delivery
   join private.outbox_destinations destination on destination.id = delivery.destination_id
-  where destination.url in ('https://other.example.com/receiver', 'https://replacement.example.com/receiver')" 0
+  where destination.url in ('https://other.example.com/receiver', 'https://foreign.example.com/receiver',
+    'https://replacement.example.com/receiver')" 0
 printf '%s\n' 'A replacement disclosure could not inherit a previous offer or a leased delivery.'
 
 stage='recipient and destination changes before dispatch'

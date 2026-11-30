@@ -3,8 +3,16 @@ import { providerModelsFromEnvironment } from "../../../supabase/functions/_shar
 import { SupabaseRepository } from "../../../supabase/functions/_shared/supabase.ts";
 import { createPublicInterviewApp } from "../../../supabase/functions/public-interview/app.ts";
 
-const [docker, n8n, tokenPath, mode, originalId, otherId, replacementId] =
-  Deno.args;
+const [
+  docker,
+  n8n,
+  tokenPath,
+  mode,
+  originalId,
+  otherId,
+  replacementId,
+  foreignId,
+] = Deno.args;
 const serviceToken = await Deno.readTextFile(tokenPath);
 const repository = new SupabaseRepository({
   schema: (schema) => ({
@@ -140,13 +148,23 @@ function start() {
   });
 }
 
+const receiptFields = {
+  feedback: "withdrawalReceipt",
+  review: "reviewWithdrawalReceipt",
+  complaint: "complaintWithdrawalReceipt",
+  webhook: "webhookWithdrawalReceipt",
+} as const;
+type Purpose = keyof typeof receiptFields;
+
 async function submit(
   session: Session,
   options: {
     developer?: boolean;
+    review?: boolean;
+    complaint?: boolean;
     webhook?: { allow: boolean; disclosureId: string; version: number };
     expectWebhook?: boolean;
-    withdraw?: boolean;
+    withdraw?: Purpose[];
     expectRollback?: boolean;
   } = {},
 ) {
@@ -154,10 +172,16 @@ async function submit(
   const written = questions.find((question) => question.type === "long_text") ??
     questions.find((question) => question.type === "short_text");
   if (!written) throw new Error("Missing synthetic survey text field");
+  const complaintAnswer =
+    questions.find((question) =>
+      question.id !== written.id &&
+      (question.type === "long_text" || question.type === "short_text")
+    ) ?? written;
   const answers = Object.fromEntries(questions.flatMap((question) => {
     if (
       !question.required && question.id !== written.id &&
-      question.role !== "rating"
+      question.role !== "rating" &&
+      !(options.complaint && question.id === complaintAnswer.id)
     ) return [];
     const option = question.options?.[0]?.value;
     const value = question.type === "rating_5"
@@ -166,6 +190,8 @@ async function submit(
       ? option
       : question.type === "multi_choice"
       ? [option]
+      : options.complaint && question.id === complaintAnswer.id
+      ? "Synthetic fixture: we waited too long."
       : "Synthetic rehearsal answer";
     return [[question.id, { type: question.type, value }]];
   }));
@@ -184,10 +210,19 @@ async function submit(
           allow: options.developer,
           version: 1,
           questionId: written.id,
-          reviewParticipation: false,
+          reviewParticipation: options.review === true,
         },
       }),
       ...(options.webhook ? { webhookConsent: options.webhook } : {}),
+      ...(options.complaint
+        ? {
+          complaintConsent: {
+            allow: true,
+            version: 1,
+            questionId: complaintAnswer.id,
+          },
+        }
+        : {}),
     }),
   };
   const turn = () =>
@@ -195,6 +230,8 @@ async function submit(
       answerSaved: boolean;
       withdrawalReceipt?: string;
       webhookWithdrawalReceipt?: string;
+      complaintWithdrawalReceipt?: string;
+      reviewWithdrawalReceipt?: string;
     }>(
       `/sessions/${session.sessionId}/turns`,
       options.expectRollback ? 500 : 200,
@@ -205,27 +242,49 @@ async function submit(
   if (
     !result.answerSaved ||
     Boolean(result.withdrawalReceipt) !== (options.developer === true) ||
+    Boolean(result.reviewWithdrawalReceipt) !== (options.review === true) ||
+    Boolean(result.complaintWithdrawalReceipt) !==
+      (options.complaint === true) ||
     Boolean(result.webhookWithdrawalReceipt) !==
       (options.expectWebhook === true)
   ) {
     throw new Error("Public QR consent behavior changed");
   }
-  if (options.withdraw) {
-    const withdrawal = () =>
-      request<{ withdrawn: boolean }>("/webhook-consent/withdraw", 200, {
-        method: "POST",
-        body: JSON.stringify({ receipt: result.webhookWithdrawalReceipt }),
-      });
-    if (!(await withdrawal()).withdrawn || !(await withdrawal()).withdrawn) {
-      throw new Error("Public QR webhook withdrawal failed");
+  const receipts = Object.values(receiptFields).flatMap((name) =>
+    result[name] ? [result[name]] : []
+  );
+  if (new Set(receipts).size !== receipts.length) {
+    throw new Error("Public QR reused a receipt across purposes");
+  }
+  const withdraw = (purpose: Purpose, receipt: string) =>
+    request<{ withdrawn: boolean }>(`/${purpose}-consent/withdraw`, 200, {
+      method: "POST",
+      body: JSON.stringify({ receipt }),
+    });
+  for (const purpose of options.withdraw ?? []) {
+    const receipt = result[receiptFields[purpose]];
+    if (!receipt) throw new Error("Missing public QR withdrawal receipt");
+    for (const other of Object.keys(receiptFields) as Purpose[]) {
+      if (other !== purpose && (await withdraw(other, receipt)).withdrawn) {
+        throw new Error("Public QR accepted a receipt for a different purpose");
+      }
+    }
+    if (
+      !(await withdraw(purpose, receipt)).withdrawn ||
+      !(await withdraw(purpose, receipt)).withdrawn
+    ) {
+      throw new Error("Public QR withdrawal failed");
     }
   }
   const replay = await turn();
   if (
     !replay.answerSaved ||
-    replay.withdrawalReceipt !== result.withdrawalReceipt ||
-    replay.webhookWithdrawalReceipt !==
-      (options.withdraw ? undefined : result.webhookWithdrawalReceipt)
+    (Object.keys(receiptFields) as Purpose[]).some((purpose) =>
+      replay[receiptFields[purpose]] !==
+        (options.withdraw?.includes(purpose)
+          ? undefined
+          : result[receiptFields[purpose]])
+    )
   ) {
     throw new Error("Public QR replay changed the response");
   }
@@ -257,12 +316,16 @@ try {
   if (mode === "rollback") {
     await submit(await startWithOffer(), {
       webhook: choice(originalId),
+      developer: true,
+      review: true,
+      complaint: true,
       expectRollback: true,
     });
   } else if (mode === "webhook") {
     await submit(await startWithOffer());
     await submit(await startWithOffer(), {
       webhook: choice(originalId, false),
+      complaint: true,
     });
     await submit(await startWithOffer(), { webhook: choice(otherId) });
     await submit(await startWithOffer(), {
@@ -270,17 +333,26 @@ try {
     });
     await submit(await startWithOffer(), {
       webhook: choice(originalId),
+      complaint: true,
       expectWebhook: true,
     });
     await submit(await startWithOffer(), {
       webhook: choice(originalId),
+      developer: true,
+      review: true,
+      complaint: true,
       expectWebhook: true,
-      withdraw: true,
+      withdraw: ["webhook", "review"],
     });
     await submit(await startWithOffer(), {
       webhook: choice(originalId),
+      developer: true,
+      complaint: true,
       expectWebhook: true,
+      withdraw: ["complaint", "feedback"],
     });
+    if (!foreignId) throw new Error("Missing foreign tenant disclosure");
+    await submit(await startWithOffer(), { webhook: choice(foreignId) });
     await submit(await startWithOffer(), {
       webhook: choice(originalId),
       expectWebhook: true,
