@@ -58,3 +58,36 @@ Deno.test("Community dispatcher rejects deleted and unknown functions", async ()
     404,
   );
 });
+
+Deno.test("developer worker is the only new JWT exemption", async () => {
+  const workers: string[] = [];
+  const handler = createMainHandler({
+    env: { VERIFY_JWT: "true" },
+    runtime: {
+      userWorkers: {
+        create({ servicePath }) {
+          workers.push(servicePath);
+          return Promise.resolve({
+            fetch: () => Promise.resolve(new Response()),
+          });
+        },
+      },
+    },
+  });
+  const options = {
+    headers: { Authorization: "Bearer synthetic-opaque-token" },
+  };
+  assertEquals(
+    (await handler(
+      new Request("http://127.0.0.1/developer-api/v1/locations", options),
+    )).status,
+    200,
+  );
+  assertEquals(
+    (await handler(
+      new Request("http://127.0.0.1/owner-api/v2/developer-tokens", options),
+    )).status,
+    401,
+  );
+  assertEquals(workers, ["/home/deno/functions/developer-api"]);
+});

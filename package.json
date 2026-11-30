@@ -21,7 +21,7 @@
     "test:edge": "deno test --frozen --config supabase/functions/deno.json --allow-env supabase/functions",
     "format:edge": "deno fmt --check supabase/functions",
     "lint:edge": "deno lint supabase/functions",
-    "typecheck:edge": "deno check --frozen --config supabase/functions/deno.json supabase/functions/main/index.ts supabase/functions/owner-api/index.ts supabase/functions/meo-api/index.ts supabase/functions/meo-workspace/index.ts supabase/functions/meo-jobs/index.ts supabase/functions/public-interview/index.ts",
+    "typecheck:edge": "deno check --frozen --config supabase/functions/deno.json supabase/functions/main/index.ts supabase/functions/owner-api/index.ts supabase/functions/meo-api/index.ts supabase/functions/meo-workspace/index.ts supabase/functions/meo-jobs/index.ts supabase/functions/public-interview/index.ts supabase/functions/developer-api/index.ts",
     "test:db": "supabase test db --local supabase/tests/database",
     "test:e2e": "playwright test",
     "test:e2e:integration": "node scripts/run-local-integration-e2e.mjs",
