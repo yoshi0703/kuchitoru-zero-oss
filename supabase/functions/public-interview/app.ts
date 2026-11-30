@@ -678,36 +678,51 @@ export function createPublicInterviewApp(
       p_visit_frequency: validated.visitFrequency,
     };
 
-    const consent = body.developerConsent;
+    function writtenChoice(value: unknown) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return;
+      const choice = value as JsonObject;
+      if (choice.version !== 1 || choice.allow !== true) return;
+      const answers = validated.structuredAnswers.answers as Record<
+        string,
+        SurveyAnswer
+      >;
+      const nominated = typeof choice.questionId === "string" &&
+          Object.hasOwn(answers, choice.questionId)
+        ? answers[choice.questionId]
+        : undefined;
+      const shareable = nominated &&
+        (nominated.type === "short_text" || nominated.type === "long_text") &&
+        typeof nominated.value === "string" &&
+        !/(?:https?:\/\/|www\.|[^\s@]+@[^\s@]+\.[^\s@]+|(?:\d[ .()-]?){8,}|google maps|google business profile)/iu
+          .test(nominated.value);
+      return { questionId: shareable ? choice.questionId : null, choice };
+    }
+
+    const developer = writtenChoice(body.developerConsent);
     let receipt: string | undefined;
-    if (consent && typeof consent === "object" && !Array.isArray(consent)) {
-      const choice = consent as JsonObject;
-      if (choice.version === 1 && choice.allow === true) {
-        const answers = validated.structuredAnswers.answers as Record<
-          string,
-          SurveyAnswer
-        >;
-        const nominated = typeof choice.questionId === "string" &&
-            Object.hasOwn(answers, choice.questionId)
-          ? answers[choice.questionId]
-          : undefined;
-        const shareableText = nominated &&
-          (nominated.type === "short_text" || nominated.type === "long_text") &&
-          typeof nominated.value === "string" &&
-          !/(?:https?:\/\/|www\.|[^\s@]+@[^\s@]+\.[^\s@]+|(?:\d[ .()-]?){8,}|google maps|google business profile)/iu
-            .test(nominated.value);
-        const questionId = shareableText ? choice.questionId : null;
-        if (questionId || validated.rating !== null) {
-          receipt = await dependencies.secretDeriver.subjectHash(
-            "session",
-            `developer-consent:v1:${sessionId}:${authentication.raw}`,
-          );
-          params.p_withdrawal_hash = await sha256Hex(receipt);
-          params.p_question_id = questionId;
-          params.p_review_participation = questionId !== null &&
-            choice.reviewParticipation === true;
-        }
-      }
+    if (developer && (developer.questionId || validated.rating !== null)) {
+      receipt = await dependencies.secretDeriver.subjectHash(
+        "session",
+        `developer-consent:v1:${sessionId}:${authentication.raw}`,
+      );
+      params.p_withdrawal_hash = await sha256Hex(receipt);
+      params.p_question_id = developer.questionId;
+      params.p_review_participation = developer.questionId !== null &&
+        developer.choice.reviewParticipation === true;
+    }
+
+    const complaint = writtenChoice(body.complaintConsent);
+    let complaintReceipt: string | undefined;
+    if (complaint?.questionId) {
+      complaintReceipt = await dependencies.secretDeriver.subjectHash(
+        "session",
+        `complaint-consent:v1:${sessionId}:${authentication.raw}`,
+      );
+      params.p_complaint_withdrawal_hash = await sha256Hex(complaintReceipt);
+      params.p_complaint_question_id = complaint.questionId;
+      params.p_withdrawal_hash ??= null;
+      params.p_question_id ??= null;
+      params.p_review_participation ??= false;
     }
     const claim = await repository.claimTurn(params);
     const turnCount = numeric(claim.ai_turn_count);
@@ -718,6 +733,9 @@ export function createPublicInterviewApp(
       next: { kind: "ready_for_review" },
       ...(receipt && claim.developer_consent_saved === true
         ? { withdrawalReceipt: receipt }
+        : {}),
+      ...(complaintReceipt && claim.complaint_consent_saved === true
+        ? { complaintWithdrawalReceipt: complaintReceipt }
         : {}),
     });
   });

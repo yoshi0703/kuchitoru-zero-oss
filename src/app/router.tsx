@@ -22,6 +22,7 @@ import {
   LazyPostWorkspacePage,
   LazyReviewInboxWorkspacePage,
 } from '../features/meo-workspace/MeoWorkspaceLazyPages'
+import { FeedbackComplaintsPage } from '../features/feedback-complaints/FeedbackComplaintsPage'
 import { AnalyzeHubPage, CollectHubPage, MeoHubPage, SettingsHubPage } from '../features/owner/OwnerHubPages'
 import { OwnerLayout } from '../features/owner/OwnerLayout'
 import { LegacyOwnerRouteRedirect } from '../features/owner/LegacyOwnerRouteRedirect'
@@ -90,6 +91,7 @@ export const router = createBrowserRouter([
           { path: 'qr', element: <QrPage /> },
           { path: 'survey', element: <SurveySettingsPage /> },
           { path: 'interviews', element: <InterviewsPage /> },
+          { path: 'interviews/complaints', element: <FeedbackComplaintsPage /> },
           { path: 'interviews/:id', element: <InterviewDetailPage /> },
           { path: 'summary', element: <SummaryPage /> },
           { path: 'store', element: <StorePage /> },
