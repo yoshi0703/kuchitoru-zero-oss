@@ -132,11 +132,82 @@ SQL
 
 check_database recovery_source
 sql recovery_source --file="$fixtures/bootstrap.sql"
-migrate recovery_source "$root/supabase/migrations"
+# v1.0.0 shipped only this immutable migration and the same migrator.
+mkdir "$work_dir/v1-migrations"
+cp "$root/supabase/migrations/20260829000000_community_v1.sql" "$work_dir/v1-migrations/"
+migrate recovery_source "$work_dir/v1-migrations"
 sql recovery_source --file="$fixtures/seed.sql"
 sql recovery_source --file="$fixtures/verify.sql"
+[ "$(sql recovery_source --no-align --tuples-only --command '
+  select version from supabase_migrations.schema_migrations order by version
+')" = '20260829000000' ] || fail 'The v1.0.0 fixture must start with only its released migration history.'
+
+# Fail the history insert, after the real BYOK SQL has run.
+sql recovery_source <<'SQL'
+create function supabase_migrations.reject_byok_history() returns trigger
+language plpgsql as $$
+begin
+  raise exception 'recovery rehearsal: injected BYOK history failure';
+end;
+$$;
+create trigger reject_byok_history before insert on supabase_migrations.schema_migrations
+for each row when (new.version = '20261201120000')
+execute function supabase_migrations.reject_byok_history();
+SQL
+if migrate recovery_source "$root/supabase/migrations" > "$work_dir/byok-upgrade.log" 2>&1; then
+  fail 'The intentionally failing BYOK history insert unexpectedly succeeded.'
+fi
+if ! grep -Eq 'ERROR: +recovery rehearsal: injected BYOK history failure$' "$work_dir/byok-upgrade.log"; then
+  cat "$work_dir/byok-upgrade.log" >&2
+  fail 'The upgrade failed before the injected BYOK history insert failure.'
+fi
+sql recovery_source <<'SQL'
+do $$
+begin
+  if not exists (select from supabase_migrations.schema_migrations where version = '20261201110000')
+     or exists (select from supabase_migrations.schema_migrations where version >= '20261201120000') then
+    raise exception 'The failed BYOK upgrade left incorrect migration history';
+  end if;
+  if exists (
+       select from pg_attribute where not attisdropped and (
+         (attrelid = 'private.store_runtime_limits'::regclass and attname = 'byok_daily_calls')
+         or (attrelid = 'private.service_usage'::regclass and attname in ('input_tokens', 'output_tokens'))
+       )
+     ) or to_regclass('private.service_usage_byok_store_day') is not null
+       or to_regprocedure('api.internal_owner_byok_daily_calls_v1(uuid,uuid,uuid,boolean,integer,integer)') is not null then
+    raise exception 'BYOK schema changes persisted after the migration history insert failed';
+  end if;
+end
+$$;
+drop trigger reject_byok_history on supabase_migrations.schema_migrations;
+drop function supabase_migrations.reject_byok_history();
+SQL
+
+migrate recovery_source "$root/supabase/migrations"
+sql recovery_source --file="$fixtures/verify.sql"
+sql recovery_source <<'SQL'
+do $$
+begin
+  if not exists (select from supabase_migrations.schema_migrations
+       where version = '20261201120000' and name = 'byok_daily_calls')
+     or not exists (select from supabase_migrations.schema_migrations where version = '20261201133000')
+     or to_regclass('private.service_usage_byok_store_day') is null
+     or (select count(*) from private.store_runtime_limits where byok_daily_calls is null) <> 2 then
+    raise exception 'The v1.0.0 upgrade retry did not install BYOK and preserve the legacy defaults';
+  end if;
+end
+$$;
+SQL
 schema_snapshot recovery_source
 history_snapshot recovery_source
+cp "$work_dir/recovery_source.schema" "$work_dir/before-rerun.schema"
+cp "$work_dir/recovery_source.history" "$work_dir/before-rerun.history"
+migrate recovery_source "$root/supabase/migrations"
+schema_snapshot recovery_source
+history_snapshot recovery_source
+diff -u "$work_dir/before-rerun.schema" "$work_dir/recovery_source.schema"
+diff -u "$work_dir/before-rerun.history" "$work_dir/recovery_source.history"
+printf '%s\n' 'v1.0.0 upgrade verified: failed BYOK history insert rolled back DDL, upgrade retried, and re-run was a no-op.'
 db_command recovery_source "$pg_bin/pg_dump" --format=custom --file="$archive"
 
 restore_and_verify recovery_restored
