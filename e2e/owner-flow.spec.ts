@@ -18,6 +18,28 @@ async function openConfiguredDashboard(page: Page) {
 }
 
 test.describe('owner journey contract', () => {
+  test('downloads the displayed QR PNG under a restrictive connect-src', async ({ page }) => {
+    await page.goto(`${dashboard}/qr`)
+
+    const qrImage = page.getByRole('img', { name: /のQRコード$/ })
+    await expect(qrImage).toBeVisible()
+    const source = await qrImage.getAttribute('src')
+    expect(source).toMatch(/^data:image\/png;base64,/)
+    await page.evaluate((apiOrigin) => {
+      const policy = document.createElement('meta')
+      policy.httpEquiv = 'Content-Security-Policy'
+      policy.content = `connect-src 'self' ${apiOrigin} ws://${location.host}`
+      document.head.append(policy)
+    }, new URL(process.env.VITE_SUPABASE_URL ?? 'http://127.0.0.1:56321').origin)
+
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'PNGをダウンロード' }).click(),
+    ])
+    expect(download.suggestedFilename()).toBe('kuchitoru-zero-qr.png')
+    expect((await readFile(await download.path())).toString('base64')).toBe(source?.split(',')[1])
+  })
+
   test('owner can reach the eight-item dashboard navigation', async ({ page }) => {
     await page.goto('/dashboard')
     await expect(page.getByRole('heading', { name: '店舗を選択' })).toBeVisible()
