@@ -18,6 +18,7 @@ const canonicalOperations = {
   get_location: ['GET', '/locations/{locationId}'],
   list_feedback: ['GET', '/locations/{locationId}/feedback'],
   get_feedback_analysis: ['GET', '/locations/{locationId}/feedback/analysis'],
+  list_store_comparison: ['GET', '/store-comparison'],
   list_rankings: ['GET', '/locations/{locationId}/rankings'],
   get_location_audit: ['GET', '/locations/{locationId}/audit'],
   list_improvements: ['GET', '/locations/{locationId}/improvements'],
@@ -30,6 +31,10 @@ const canonicalOperations = {
 
 type Question = { id: string; type: string; role?: string; required: boolean; options?: { value: string }[] }
 type Feedback = { id: string; text: string; rating: number; reviewParticipation: boolean }
+type ComparisonPage = {
+  data: { id: string; feedbackCount: number; ratedCount: number; averageRating: number | null }[]
+  nextCursor: string | null
+}
 
 type RpcTool = { name: string; outputSchema?: { properties?: Record<string, unknown> } }
 type RpcResult = {
@@ -135,6 +140,7 @@ test.describe('real local agent platform', () => {
     const accounts: string[] = []
     const configDirectory = await mkdtemp(join(tmpdir(), 'kuchitoru-agent-e2e-'))
     const config = join(configDirectory, 'credentials.json')
+    const comparisonRoute = `${developerApi}/store-comparison`
 
     async function request<T>(
       path: string,
@@ -225,6 +231,7 @@ test.describe('real local agent platform', () => {
       const otherOwner = await createConfirmedOwner()
       const store = await createStore(owner)
       const locationId = store.id
+      const ownedIds = [locationId, (await createStore(owner)).id, (await createStore(owner)).id].sort()
       const { id: otherStoreId } = await createStore(otherOwner)
       const { data: issued } = await request<{ data: { token: { id: string }; secret: string } }>(
         `${ownerApi}/developer-tokens`, 201, {
@@ -239,6 +246,52 @@ test.describe('real local agent platform', () => {
       )
       if (!issued.secret) throw new Error('The local owner API did not return the one-time synthetic bearer.')
       const bearer = { bearer: issued.secret }
+      async function comparisonToken(locationIds: string[], scopes: string[], status = 201) {
+        return request<{ data: { secret: string } }>(`${ownerApi}/developer-tokens`, status, {
+          bearer: owner, owner: true, method: 'POST', key: randomUUID(),
+          payload: { label: 'Synthetic comparison token', locationIds, scopes },
+        })
+      }
+      await request(comparisonRoute, 401)
+      await comparisonToken([locationId, otherStoreId], ['feedback:read'], 403)
+      const registryToken = await comparisonToken([locationId], ['locations:read'])
+      const multiToken = await comparisonToken(ownedIds, ['feedback:read'])
+      const multiBearer = { bearer: multiToken.data.secret }
+      await request(comparisonRoute, 403, { bearer: registryToken.data.secret })
+      await request(`${comparisonRoute}?groupId=${otherStoreId}`, 403, multiBearer)
+      const emptyRow = (id: string) => ({ id, feedbackCount: 0, ratedCount: 0, averageRating: null })
+      expect(await request(comparisonRoute, 200, bearer)).toEqual({ data: [emptyRow(locationId)], nextCursor: null })
+      const firstComparisonPage = await request<ComparisonPage>(`${comparisonRoute}?limit=2`, 200, multiBearer)
+      expect(firstComparisonPage.data).toEqual(ownedIds.slice(0, 2).map(emptyRow))
+      expect(firstComparisonPage.nextCursor).toEqual(expect.any(String))
+      const comparisonCursor = firstComparisonPage.nextCursor ?? ''
+      const tailComparisonPage = { data: ownedIds.slice(2).map(emptyRow), nextCursor: null }
+      expect(await request(`${comparisonRoute}?limit=2&cursor=${encodeURIComponent(comparisonCursor)}`, 200,
+        multiBearer)).toEqual(tailComparisonPage)
+
+      const multiConfig = join(configDirectory, 'comparison.json')
+      await cli(multiConfig, ['auth', 'login', '--origin', origin, '--token-stdin'], 0,
+        multiToken.data.secret, multiToken.data.secret)
+      expect(await cli(multiConfig, ['store-comparison', '--limit', '2'], 0, multiToken.data.secret))
+        .toEqual(firstComparisonPage)
+      for (const [args, expected] of [
+        [{ limit: 2 }, firstComparisonPage],
+        [{ limit: 2, cursor: comparisonCursor }, tailComparisonPage],
+      ] as const) {
+        const client = mcp(multiConfig, multiToken.data.secret)
+        try {
+          await client.request('initialize', {
+            protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'comparison-restart', version: '1' },
+          })
+          client.notify('notifications/initialized')
+          const result = await client.request('tools/call', { name: 'list_store_comparison', arguments: args })
+          expect(result.isError).toBeUndefined()
+          expect(JSON.parse(result.content?.[0]?.text ?? '{}')).toEqual(expected)
+          await client.close()
+        } finally {
+          client.dispose()
+        }
+      }
 
       const list = await request<{ data: { id: string }[]; nextCursor: string | null }>(`${developerApi}/locations`, 200, bearer)
       expect(list.data.map(({ id }) => id)).toEqual([locationId])
@@ -323,6 +376,9 @@ test.describe('real local agent platform', () => {
         expect(await call('get_feedback_analysis', { locationId })).toMatchObject({
           data: { feedbackCount: 1, ratedCount: 1, averageRating: 5, lowRatingCount: 0, highRatingCount: 1 },
         })
+        const comparison = { data: [{ id: locationId, feedbackCount: 1, ratedCount: 1, averageRating: 5 }], nextCursor: null }
+        expect(await request(comparisonRoute, 200, bearer)).toEqual(comparison)
+        expect(await call('list_store_comparison', {})).toEqual(comparison)
 
         const recordEvidence = (payload: object) => request<{ data: { id: string } }>(
           `${ownerApi}/stores/${locationId}/developer-evidence`, 201,
@@ -377,6 +433,7 @@ test.describe('real local agent platform', () => {
         expect(await call('get_feedback_analysis', { locationId })).toMatchObject({
           data: { averageRating: null, feedbackCount: 0, unknown: true },
         })
+        expect(await call('list_store_comparison', {})).toEqual({ data: [emptyRow(locationId)], nextCursor: null })
         expect(await cli(config, ['create-draft', '--input', '-'], 1, issued.secret, JSON.stringify(review)))
           .toMatchObject({ error: { status: 422, code: 'INVALID_EVIDENCE' } })
 
@@ -384,6 +441,7 @@ test.describe('real local agent platform', () => {
           bearer: owner, owner: true, method: 'DELETE', key: randomUUID(),
         })
         expect(await request(`${developerApi}/locations`, 401, bearer)).toMatchObject({ error: { code: 'UNAUTHORIZED' } })
+        expect(await request(comparisonRoute, 401, bearer)).toMatchObject({ error: { code: 'UNAUTHORIZED' } })
         expect(await cli(config, ['locations'], 1, issued.secret)).toMatchObject({
           error: { code: 'UNAUTHORIZED', status: 401 },
         })
@@ -391,6 +449,9 @@ test.describe('real local agent platform', () => {
         expect(revoked.isError).toBe(true)
         expect(revoked.structuredContent).toBeUndefined()
         expect(JSON.parse(revoked.content?.[0]?.text ?? '{}')).toMatchObject({ error: { code: 'UNAUTHORIZED', status: 401 } })
+        const revokedComparison = await stdio.request('tools/call', { name: 'list_store_comparison' })
+        expect(revokedComparison.isError).toBe(true)
+        expect(revokedComparison.structuredContent).toBeUndefined()
         await stdio.close()
       } finally {
         stdio.dispose()
