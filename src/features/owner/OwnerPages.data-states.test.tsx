@@ -4,13 +4,16 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { AI_PROVIDER_CATALOG } from '../../shared/ai-providers'
+import type * as HttpApiModule from '../../shared/api/http'
 import { I18nProvider } from '../../shared/i18n'
 import type * as OwnerApiModule from './owner-api'
 import { AiConnectionPage, InterviewsPage, SummaryPage } from './OwnerPages'
+import { AuthProvider } from '../auth/auth-context'
 
 const storeId = '44444444-4444-4444-8444-444444444444'
 
 const apiMocks = vi.hoisted(() => ({
+  request: vi.fn(),
   getAiConnection: vi.fn(),
   getAiConnections: vi.fn(),
   deleteAiConnection: vi.fn(),
@@ -26,6 +29,11 @@ vi.mock('./owner-api', async () => {
   const actual = await vi.importActual<typeof OwnerApiModule>('./owner-api')
   return { ...actual, ...apiMocks }
 })
+
+vi.mock('../../shared/api/http', async (importOriginal) => ({
+  ...await importOriginal<typeof HttpApiModule>(),
+  apiRequest: apiMocks.request,
+}))
 
 const EMPTY_SUMMARY = {
   period_start: '2026-08-01',
@@ -43,6 +51,7 @@ const EMPTY_SUMMARY = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  apiMocks.request.mockResolvedValue({ utcDay: '2026-08-08', limit: null, admitted: 3, failed: 1, uncertain: 1, inputTokens: '24', outputTokens: null })
   apiMocks.getInterviewHistory.mockResolvedValue({ rows: [], nextCursor: null })
   apiMocks.getMonthlySummary.mockResolvedValue(EMPTY_SUMMARY)
   apiMocks.getAiConnection.mockResolvedValue(null)
@@ -63,9 +72,9 @@ function renderPage(path: string, element: React.ReactNode, locale: 'ja' | 'en' 
   return render(
     <QueryClientProvider client={queryClient}>
       <I18nProvider><MemoryRouter initialEntries={[`/dashboard/stores/${storeId}${path}`]}>
-        <Routes>
+        <AuthProvider><Routes>
           <Route path={`/dashboard/stores/:storeId${path}`} element={element} />
-        </Routes>
+        </Routes></AuthProvider>
       </MemoryRouter></I18nProvider>
     </QueryClientProvider>,
   )
@@ -282,4 +291,29 @@ test('英語の取得失敗は未接続と誤表示しない', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not load AI connections')
   expect(screen.getByRole('alert')).toHaveTextContent('This does not mean you are disconnected.')
   expect(screen.queryByRole('heading', { name: 'No AI connections yet' })).not.toBeInTheDocument()
+})
+
+test('AI usage displays observed counts and lets the owner pause new calls', async () => {
+  const user = userEvent.setup()
+  apiMocks.request.mockResolvedValueOnce({
+    utcDay: '2026-08-08', limit: null, admitted: 3, failed: 1, uncertain: 1, inputTokens: '24', outputTokens: null,
+  }).mockResolvedValueOnce({
+    utcDay: '2026-08-08', limit: 0, admitted: 3, failed: 1, uncertain: 1, inputTokens: '24', outputTokens: null,
+  })
+  renderPage('/ai', <AiConnectionPage />, 'en')
+
+  expect(await screen.findByText('2026-08-08')).toBeVisible()
+  expect(screen.getByText('Accepted calls')).toBeVisible()
+  expect(screen.getByText('Unconfirmed')).toBeVisible()
+  expect(screen.getByText('24')).toBeVisible()
+  expect(screen.getByText('Unreported')).toBeVisible()
+  const input = screen.getByRole('spinbutton', { name: 'Daily limit (calls)' })
+  await user.type(input, '0')
+  await user.click(screen.getByRole('button', { name: 'Save limit' }))
+  expect(await screen.findByText('Limit saved.')).toBeVisible()
+  expect(input).toHaveValue(0)
+  expect(apiMocks.request).toHaveBeenCalledWith(
+    `/owner-api/v2/stores/${storeId}/ai-daily-calls`,
+    { method: 'PUT', ownerAuth: true, body: { limit: 0, expectedLimit: null } },
+  )
 })

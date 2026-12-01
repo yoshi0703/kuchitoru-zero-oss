@@ -170,102 +170,55 @@ cross join (values
 ) role_member(user_id, role)
 where workspace.store_id = '10000000-0000-4000-8000-000000000010';
 
-select lives_ok(
+select throws_ok(
   $$select api.internal_meo_set_external_writes(
     '10000000-0000-4000-8000-000000000001',
     '10000000-0000-4000-8000-000000000010', true
   )$$,
-  'owner can enable external writes'
+  'P0001', 'GBP_POLICY_DISABLED',
+  'owner cannot enable GBP external writes'
 );
-select lives_ok(
-  $$select api.internal_meo_set_external_writes(
-    '10000000-0000-4000-8000-000000000002',
-    '10000000-0000-4000-8000-000000000010', true
-  )$$,
-  'admin can manage external writes'
-);
-select throws_ok(
-  $$select api.internal_meo_set_external_writes(
-    '10000000-0000-4000-8000-000000000003',
-    '10000000-0000-4000-8000-000000000010', true
-  )$$,
-  'P0001', 'EXTERNAL_WRITE_ADMIN_REQUIRED',
-  'editor cannot change the administrator setting'
-);
-select throws_ok(
-  $$select api.internal_meo_set_external_writes(
-    '10000000-0000-4000-8000-000000000004',
-    '10000000-0000-4000-8000-000000000010', true
-  )$$,
-  'P0001', 'EXTERNAL_WRITE_ADMIN_REQUIRED',
-  'analyst cannot change the administrator setting'
-);
+
+update private.zero_meo_store_workspaces set
+  external_writes_enabled = true, approval_policy = 'two_person'
+where store_id = '10000000-0000-4000-8000-000000000010';
 
 select is(
   (api.internal_meo_get_external_write_settings(
-    '10000000-0000-4000-8000-000000000001',
-    '10000000-0000-4000-8000-000000000010'
-  ) ->> 'can_execute')::boolean,
-  true,
-  'owner can execute a confirmed external write'
-);
-select is(
-  (api.internal_meo_get_external_write_settings(
-    '10000000-0000-4000-8000-000000000002',
-    '10000000-0000-4000-8000-000000000010'
-  ) ->> 'can_execute')::boolean,
-  true,
-  'admin can execute a confirmed external write'
-);
-select is(
-  (api.internal_meo_get_external_write_settings(
     '10000000-0000-4000-8000-000000000003',
-    '10000000-0000-4000-8000-000000000010'
-  ) ->> 'can_execute')::boolean,
-  true,
-  'editor is the store operator role for confirmed external writes'
-);
-select is(
-  (api.internal_meo_get_external_write_settings(
-    '10000000-0000-4000-8000-000000000004',
     '10000000-0000-4000-8000-000000000010'
   ) ->> 'can_execute')::boolean,
   false,
-  'analyst remains read-only'
+  'previously enabled settings do not permit a GBP write'
 );
-
-select lives_ok(
-  $$select api.internal_meo_claim_external_action(
-    '10000000-0000-4000-8000-000000000001',
-    '10000000-0000-4000-8000-000000000010',
-    'review_reply', repeat('1', 64), repeat('2', 64)
-  )$$,
-  'owner can claim a confirmed external action'
-);
-select lives_ok(
-  $$select api.internal_meo_claim_external_action(
-    '10000000-0000-4000-8000-000000000002',
-    '10000000-0000-4000-8000-000000000010',
-    'review_reply', repeat('3', 64), repeat('4', 64)
-  )$$,
-  'admin can claim a confirmed external action'
-);
-select lives_ok(
-  $$select api.internal_meo_claim_external_action(
+select is(
+  (api.internal_zero_meo_workspace_authorize(
     '10000000-0000-4000-8000-000000000003',
-    '10000000-0000-4000-8000-000000000010',
-    'review_reply', repeat('5', 64), repeat('6', 64)
-  )$$,
-  'editor can claim a confirmed external action'
+    '10000000-0000-4000-8000-000000000010'
+  ) ->> 'approval_required')::boolean,
+  true,
+  'synthetic editor is subject to two-person approval'
 );
 select throws_ok(
-  $$select api.internal_meo_claim_external_action(
-    '10000000-0000-4000-8000-000000000004',
-    '10000000-0000-4000-8000-000000000010',
-    'review_reply', repeat('7', 64), repeat('8', 64)
+  format('select api.internal_meo_claim_external_action(%L, %L, %L, %L, %L)',
+    actor, '10000000-0000-4000-8000-000000000010', action, repeat('1', 64), repeat('2', 64)),
+  'P0001', 'GBP_POLICY_DISABLED',
+  'GBP claim blocked for ' || actor || ' and ' || action
+)
+from (values
+  ('10000000-0000-4000-8000-000000000001'),
+  ('10000000-0000-4000-8000-000000000002'),
+  ('10000000-0000-4000-8000-000000000003'),
+  ('10000000-0000-4000-8000-000000000004')
+) as actors(actor)
+cross join (values ('review_reply'), ('gbp_post')) as actions(action);
+
+select lives_ok(
+  $$select api.internal_meo_set_external_writes(
+    '10000000-0000-4000-8000-000000000002',
+    '10000000-0000-4000-8000-000000000010', false
   )$$,
-  'P0001', 'EXTERNAL_WRITE_ROLE_REQUIRED',
-  'analyst cannot claim an external action'
+  'admin can clear an existing external write setting'
 );
 
 insert into private.meo_provider_connections (
@@ -278,30 +231,23 @@ insert into private.meo_provider_connections (
   'accounts/test-account/locations/test-location'
 );
 
-select isnt(
-  api.internal_meo_get_connection(
+select throws_ok(
+  $$select api.internal_meo_get_connection(
     '10000000-0000-4000-8000-000000000001',
     '10000000-0000-4000-8000-000000000010', 'google_business'
-  ),
-  null::jsonb,
-  'owner can use the saved provider connection'
+  )$$,
+  'P0001', 'GBP_POLICY_DISABLED',
+  'saved GBP connection cannot be loaded for an API operation'
 );
-select isnt(
-  api.internal_meo_get_connection(
-    '10000000-0000-4000-8000-000000000002',
-    '10000000-0000-4000-8000-000000000010', 'google_business'
-  ),
-  null::jsonb,
-  'admin can use the saved provider connection'
+select is(
+  api.internal_meo_get_connections(
+    '10000000-0000-4000-8000-000000000001',
+    '10000000-0000-4000-8000-000000000010'
+  ) -> 0,
+  '{"provider":"google_business","status":"active"}'::jsonb,
+  'saved GBP connection exposes only local status for disconnection'
 );
-select isnt(
-  api.internal_meo_get_connection(
-    '10000000-0000-4000-8000-000000000003',
-    '10000000-0000-4000-8000-000000000010', 'google_business'
-  ),
-  null::jsonb,
-  'editor can use the saved provider connection'
-);
+
 select throws_ok(
   $$select api.internal_meo_get_connection(
     '10000000-0000-4000-8000-000000000004',
@@ -309,6 +255,142 @@ select throws_ok(
   )$$,
   'P0001', 'STORE_OPERATOR_REQUIRED',
   'analyst cannot use the saved provider connection'
+);
+
+insert into private.meo_review_inbox (
+  store_id, provider, rating, review_text, reviewed_at
+) values
+  ('10000000-0000-4000-8000-000000000010', 'google_business', 5, 'synthetic tagged row', statement_timestamp()),
+  ('10000000-0000-4000-8000-000000000010', 'manual', 4, 'synthetic unclassified row', statement_timestamp());
+
+insert into private.meo_insight_snapshots (
+  store_id, period_start, period_end, source, metrics
+) values (
+  '10000000-0000-4000-8000-000000000010', '2026-08-01', '2026-08-02',
+  'google_business', '{"views":1}'::jsonb
+);
+
+insert into private.zero_meo_change_requests (
+  id, organization_id, store_id, resource, action, payload, requested_by
+)
+select '10000000-0000-4000-8000-000000000011', organization_id, store_id,
+  'insights', 'create', '{"source":"google_business","period_start":"2026-08-01","period_end":"2026-08-02","metrics":{"views":1}}',
+  '10000000-0000-4000-8000-000000000003'
+from private.zero_meo_store_workspaces
+where store_id = '10000000-0000-4000-8000-000000000010';
+
+insert into private.meo_gbp_profile_snapshots (
+  id, store_id, source, profile
+) values
+  ('10000000-0000-4000-8000-000000000012', '10000000-0000-4000-8000-000000000010', 'google_business', '{"name":"synthetic GBP"}'),
+  ('10000000-0000-4000-8000-000000000013', '10000000-0000-4000-8000-000000000010', 'manual', '{"name":"synthetic manual"}');
+insert into private.meo_gbp_profile_snapshots (
+  id, store_id, source, profile, base_snapshot_id
+) values (
+  '10000000-0000-4000-8000-000000000014', '10000000-0000-4000-8000-000000000010', 'restore',
+  '{"name":"synthetic GBP"}', '10000000-0000-4000-8000-000000000012'
+);
+
+insert into private.meo_aio_citation_entries (
+  store_id, source_name, source_type, consistency_status, url
+) values
+  ('10000000-0000-4000-8000-000000000010', 'Google Business Profile', 'directory', 'mismatch', null),
+  ('10000000-0000-4000-8000-000000000010', 'Custom listing', 'map', 'mismatch', 'https://g.page/example'),
+  ('10000000-0000-4000-8000-000000000010', 'Bing Places', 'map', 'mismatch', 'https://example.test/listing');
+
+select is(
+  api.internal_zero_meo_list('10000000-0000-4000-8000-000000000001',
+    '10000000-0000-4000-8000-000000000010', 'aio_citations') -> 'items' -> 0 ->> 'source_name',
+  'Bing Places', 'source projection preserves a non-GBP listing'
+);
+select is(
+  jsonb_array_length(api.internal_zero_meo_list('10000000-0000-4000-8000-000000000001',
+    '10000000-0000-4000-8000-000000000010', 'aio_citations') -> 'items'),
+  1, 'GBP citation names and URLs are withheld before pagination'
+);
+select is(
+  api.internal_zero_meo_workspace_snapshot('10000000-0000-4000-8000-000000000001',
+    '10000000-0000-4000-8000-000000000010') -> 'counts' ->> 'citation_issues',
+  '1', 'workspace totals exclude recognized GBP citation rows'
+);
+select throws_ok(
+  $$select api.internal_zero_meo_mutate('10000000-0000-4000-8000-000000000001',
+    '10000000-0000-4000-8000-000000000010', 'aio_citations', 'create', null,
+    '{"source_name":"Other","source_type":"map","url":"https://maps.app.goo.gl/example"}')$$,
+  'P0001', 'GBP_POLICY_DISABLED', 'generic storage rejects a known GBP source URL'
+);
+
+select throws_ok(
+  $$select api.internal_zero_meo_list('10000000-0000-4000-8000-000000000001',
+    '10000000-0000-4000-8000-000000000010', 'insights')$$,
+  'P0001', 'GBP_POLICY_DISABLED', 'workspace SQL does not expose old GBP insights'
+);
+select throws_ok(
+  $$select api.internal_zero_meo_list('10000000-0000-4000-8000-000000000001',
+    '10000000-0000-4000-8000-000000000010', 'reviews')$$,
+  'P0001', 'GBP_POLICY_DISABLED', 'workspace SQL does not expose old review rows'
+);
+select is(
+  api.internal_zero_meo_list('10000000-0000-4000-8000-000000000001',
+    '10000000-0000-4000-8000-000000000010', 'change_requests') -> 'items',
+  '[]'::jsonb, 'workspace change list hides pending GBP payloads'
+);
+select is(
+  api.internal_zero_meo_workspace_snapshot('10000000-0000-4000-8000-000000000001',
+    '10000000-0000-4000-8000-000000000010') -> 'counts' ->> 'unread_reviews',
+  '0', 'snapshot does not aggregate previous GBP or unclassified reviews'
+);
+select throws_ok(
+  $$select api.internal_zero_meo_mutate('10000000-0000-4000-8000-000000000001',
+    '10000000-0000-4000-8000-000000000010', 'change_requests', 'approve',
+    '10000000-0000-4000-8000-000000000011')$$,
+  'P0001', 'GBP_POLICY_DISABLED', 'older pending GBP mutation cannot be applied'
+);
+select ok(not has_function_privilege('authenticated', 'api.internal_meo_erase_gbp_data(uuid,uuid)', 'EXECUTE'),
+  'authenticated direct REST callers cannot execute the erasure RPC');
+select ok(not has_function_privilege('service_role', 'api.internal_meo_insight_history(uuid,uuid)', 'EXECUTE'),
+  'the old insight history RPC is unavailable to the Edge service role');
+select ok(not has_function_privilege('service_role', 'private.internal_zero_meo_list(uuid,uuid,text,text,integer,jsonb)', 'EXECUTE'),
+  'the retired unfiltered workspace list is unavailable to the Edge service role');
+select is(api.internal_meo_worker_enqueue_due() ->> 'gbp_insights_sync', '0',
+  'old schedule RPC does not enqueue GBP work');
+select is(api.internal_meo_worker_claim_due(), '[]'::jsonb, 'old scheduled claim RPC is inactive');
+
+select throws_ok(
+  $$select api.internal_meo_erase_gbp_data('10000000-0000-4000-8000-000000000003',
+    '10000000-0000-4000-8000-000000000010')$$,
+  'P0001', 'STORE_NOT_FOUND', 'nonowner cannot erase GBP data'
+);
+select lives_ok(
+  $$select api.internal_meo_delete_connection('10000000-0000-4000-8000-000000000001',
+    '10000000-0000-4000-8000-000000000010', 'google_business')$$,
+  'owner can disconnect without a provider call'
+);
+select lives_ok(
+  $$select api.internal_meo_erase_gbp_data('10000000-0000-4000-8000-000000000001',
+    '10000000-0000-4000-8000-000000000010')$$,
+  'owner can erase saved GBP data after disconnection'
+);
+select is(
+  (select count(*) from private.meo_insight_snapshots
+    where store_id = '10000000-0000-4000-8000-000000000010'),
+  0::bigint, 'erasure removes persisted insights'
+);
+select is(
+  (select array_agg(provider) from private.meo_review_inbox
+    where store_id = '10000000-0000-4000-8000-000000000010'),
+  array['manual'], 'erasure removes known-source reviews and leaves unclassified rows quarantined'
+);
+
+select is(
+  (select array_agg(source) from private.meo_gbp_profile_snapshots
+    where store_id = '10000000-0000-4000-8000-000000000010'),
+  array['manual'], 'erasure follows GBP snapshot lineage and preserves independent profiles'
+);
+select is(
+  (select array_agg(source_name) from private.meo_aio_citation_entries
+    where store_id = '10000000-0000-4000-8000-000000000010'),
+  array['Bing Places'], 'erasure removes identifiable GBP citation rows'
 );
 
 select lives_ok(

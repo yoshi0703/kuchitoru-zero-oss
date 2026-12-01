@@ -27,6 +27,7 @@ test('招待トークンを検証し、受諾後に共有店舗のMEO管理へ�
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  expect(screen.getByRole('heading', { name: 'MEO管理の招待を受ける' })).toBeVisible()
   expect(await screen.findByLabelText('招待トークン')).toHaveValue(token)
   fireEvent.click(screen.getByRole('button', { name: '招待を受諾' }))
   await waitFor(() => expect(api.accept).toHaveBeenCalledWith(token, expect.anything()))
@@ -45,7 +46,7 @@ test('shows safe English invitation copy while preserving token validation', asy
     </QueryClientProvider>,
   )
 
-  expect(screen.getByRole('heading', { name: 'Accept an MEO workspace invitation' })).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Accept an invitation to the Local SEO workspace' })).toBeVisible()
   const input = screen.getByLabelText('Invitation token')
   expect(input).toHaveValue('')
   fireEvent.change(input, { target: { value: 'a'.repeat(43) } })

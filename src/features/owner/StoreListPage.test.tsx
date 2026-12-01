@@ -70,13 +70,15 @@ test('同じ店舗作成の再送は同じ冪等性キーを使い、入力変�
   const user = userEvent.setup()
   renderPage()
 
-  const addButtons = await screen.findAllByRole('button', { name: '店舗を追加' })
-  const addButton = addButtons[0]
-  expect(addButton).toBeDefined()
-  if (!addButton) throw new Error('STORE_ADD_BUTTON_NOT_FOUND')
+  const addButton = await screen.findByRole('button', { name: '店舗を追加' })
   await user.click(addButton)
   const nameInput = screen.getByRole('textbox', { name: '店舗名' })
-  await user.type(nameInput, '店舗A')
+  expect(nameInput).toHaveFocus()
+  await user.keyboard('{Escape}')
+  expect(addButton).toHaveFocus()
+  expect(addButton).toHaveAttribute('aria-expanded', 'false')
+  await user.click(addButton)
+  await user.type(screen.getByRole('textbox', { name: '店舗名' }), '店舗A')
 
   const submitButton = screen.getByRole('button', { name: '追加する' })
   await user.click(submitButton)
@@ -89,7 +91,7 @@ test('同じ店舗作成の再送は同じ冪等性キーを使い、入力変�
   await waitFor(() => expect(submitButton).toBeEnabled())
   expect(apiMocks.createOwnerStore.mock.calls[1]?.[1]).toBe(firstKey)
 
-  await user.type(nameInput, 'B')
+  await user.type(screen.getByRole('textbox', { name: '店舗名' }), 'B')
   await user.click(submitButton)
   await waitFor(() => expect(apiMocks.createOwnerStore).toHaveBeenCalledTimes(3))
   expect(apiMocks.createOwnerStore.mock.calls[2]?.[1]).not.toBe(firstKey)
@@ -113,7 +115,9 @@ test('共有店舗は権限を明示し、自店舗の登録上限とは別に�
     { ...store('11111111-1111-4111-8111-111111111111', '共有店', 'published', true), is_owned: false, access_role: 'editor' },
   ])
   renderPage()
-  expect(await screen.findByText('共有店舗（editor）・公開中')).toBeVisible()
+  expect(await screen.findByText('共有店舗（編集者）')).toBeVisible()
+  expect(screen.getByText('公開中')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'この店舗を管理 共有店' })).toHaveAttribute('href', '/dashboard/stores/11111111-1111-4111-8111-111111111111')
   expect(screen.getByText(/共有された店舗を管理できます/)).toBeVisible()
   expect(screen.getByRole('button', { name: '店舗を追加' })).toBeEnabled()
 })

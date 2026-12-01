@@ -303,6 +303,13 @@ export class MeoRepository {
     );
   }
 
+  async eraseGbpData(actorId: string, storeId: string): Promise<void> {
+    await this.#base.rpc("internal_meo_erase_gbp_data", {
+      p_actor_id: actorId,
+      p_store_id: storeId,
+    });
+  }
+
   async deleteConnection(
     actorId: string,
     storeId: string,
@@ -341,6 +348,51 @@ export class MeoRepository {
       }),
       "INVALID_EXTERNAL_WRITE_SETTINGS_RESPONSE",
     );
+  }
+
+  async claimInstagramRefresh(input: {
+    actorId: string;
+    storeId: string;
+    expected: EncryptedCredential;
+  }): Promise<string | null> {
+    const claimId = await this.#base.rpc(
+      "internal_meo_claim_instagram_refresh",
+      {
+        p_actor_id: input.actorId,
+        p_store_id: input.storeId,
+        p_expected_iv: input.expected.iv,
+        p_expected_key_version: input.expected.keyVersion,
+      },
+    );
+    if (claimId !== null && typeof claimId !== "string") {
+      throw new Error("INVALID_INSTAGRAM_REFRESH_CLAIM_RESPONSE");
+    }
+    return claimId;
+  }
+
+  async finishInstagramRefresh(input: {
+    actorId: string;
+    storeId: string;
+    claimId: string;
+    encrypted: EncryptedCredential;
+    expiresAt: string;
+  }): Promise<boolean> {
+    const saved = await this.#base.rpc(
+      "internal_meo_finish_instagram_refresh",
+      {
+        p_actor_id: input.actorId,
+        p_store_id: input.storeId,
+        p_claim_id: input.claimId,
+        p_credential_ciphertext: input.encrypted.ciphertext,
+        p_credential_iv: input.encrypted.iv,
+        p_key_version: input.encrypted.keyVersion,
+        p_expires_at: input.expiresAt,
+      },
+    );
+    if (typeof saved !== "boolean") {
+      throw new Error("INVALID_INSTAGRAM_REFRESH_SAVE_RESPONSE");
+    }
+    return saved;
   }
 
   async updateCredential(input: {

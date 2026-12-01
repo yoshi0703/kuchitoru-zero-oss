@@ -12,7 +12,7 @@ function resolveBuildSha(): string {
   return sha.toLowerCase()
 }
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   base: '/',
   define: {
     'import.meta.env.VITE_BUILD_SHA': JSON.stringify(resolveBuildSha()),
@@ -22,9 +22,9 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
-  // Vite 8/Rolldown can stall while copying public assets on this macOS runtime.
-  // The production script copies the same files after the bundle has completed.
-  publicDir: false,
+  // Serve static files in dev, including the standalone demo. Keep the existing
+  // post-build copy to avoid Vite 8/Rolldown stalls on macOS.
+  publicDir: command === 'serve' ? 'public' : false,
   plugins: [
     react(),
     tailwindcss(),
@@ -71,6 +71,7 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [
+          /^\/demo(?:\/|$)/,
           /^\/functions\/v1\//,
           /^\/rest\/v1\//,
           /^\/auth\/v1\//,
@@ -89,4 +90,4 @@ export default defineConfig({
     outDir: 'dist',
     sourcemap: false,
   },
-})
+}))

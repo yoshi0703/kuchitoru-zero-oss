@@ -22,6 +22,8 @@ Version 1.0.0 does not use Supabase Storage for application data. If a later dep
 
 The Docker installation does not automatically update the Supabase bundle. Use only the bundle tag specified by the Community release and review the official [update guide](https://supabase.com/docs/guides/self-hosting/updating).
 
+If this database has an existing outbox worker, follow the [outbox upgrade procedure](first-party-outbox.md#upgrade-an-existing-outbox-installation) before applying migrations or starting the new distribution.
+
 ## Monitoring
 
 - availability of Web `/_deployment.json` and its `buildSha`, `releaseChannel`, and Supabase URL
@@ -34,6 +36,12 @@ The Docker installation does not automatically update the Supabase bundle. Use o
 Do not log request bodies, Authorization headers, or API keys. Set retention periods for store and correlation IDs. Community does not record Kuchitoru-operated monthly AI usage or provider cost. Monitor provider billing and limits in the operator's own provider accounts.
 
 `supabase/seed.sql` is for evaluation with fictional data. Never run it in production, staging, or recovery environments, and never add it to normal startup, updates, migrations, or database resets.
+
+## Daily AI call limits
+
+In a store’s **AI connections**, the owner can set a single daily limit for review drafts, rewrites, and API key checks across all providers. Leave the field empty for unlimited calls or enter zero to pause new calls. The day starts at 00:00 UTC. An attempt uses a slot once the database accepts it, including attempts that fail or return an unconfirmed result. The page shows accepted, failed, and unconfirmed calls and the token counts received from providers.
+
+Providers can charge for a request even when its result is lost. The app makes one send per accepted operation and keeps the slot when a timeout, connection loss, or provider server error leaves the outcome unconfirmed. This behavior also applies without a daily limit. If a provider reports congestion, wait for the indicated interval before making a new request, which uses a separate slot. The limit counts calls. Check the provider’s billing console for actual charges.
 
 ## Incident response
 

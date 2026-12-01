@@ -1,3 +1,4 @@
+import { GBP_POLICY_DISABLED } from "../_shared/gbp-policy.ts";
 import { type Context, Hono } from "hono";
 import type { CredentialCipher } from "../_shared/ai-credentials.ts";
 import { AppError, readRequestTextWithinLimit } from "../_shared/http.ts";
@@ -7,8 +8,10 @@ import {
   encryptExternalCredential,
   type GoogleToken,
   type MapsRankResult,
+  MEO_PROVIDER_TIMEOUT_MS,
   type StoredExternalCredential,
 } from "../_shared/meo-provider.ts";
+import type { createGeoGridWorker } from "./geo-grid-worker.ts";
 
 export type IntegrationJobType = "rank_measurement" | "gbp_insights_sync";
 
@@ -117,6 +120,8 @@ export type MeoJobsDependencies = {
   defaultLimit?: number;
   workerId?: string;
   leaseSeconds?: number;
+  geoGrid?: Pick<ReturnType<typeof createGeoGridWorker>, "claim" | "process">;
+  monotonicNow?: () => number;
 };
 
 export type PerformanceMetrics = {
@@ -127,7 +132,8 @@ export type PerformanceMetrics = {
   directionRequests: number;
 };
 
-type JobOutcome =
+export type JobOutcome =
+  | "submitted"
   | "completed"
   | "retried"
   | "failed"
@@ -139,6 +145,7 @@ class WorkerFailure extends Error {
     readonly code: string,
     readonly retryable: boolean,
     readonly ambiguousWrite = false,
+    readonly retryAfter: string | null = null,
   ) {
     super(code);
   }
@@ -147,10 +154,14 @@ class WorkerFailure extends Error {
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const SAFE_ID_PATTERN = /^[A-Za-z0-9._:@/-]{1,255}$/;
 const MAX_BODY_BYTES = 1_024;
-const JOB_TYPES: IntegrationJobType[] = [
-  "rank_measurement",
-  "gbp_insights_sync",
-];
+const JOB_TYPES: IntegrationJobType[] = ["rank_measurement"];
+export const WORKER_RPC_TIMEOUT_MS = 4_000;
+const RUN_BUDGET_MS = 50_000;
+const MAX_WAVE_SIZE = 3;
+const DISPATCH_BUDGET_MS = MEO_PROVIDER_TIMEOUT_MS + WORKER_RPC_TIMEOUT_MS +
+  1_000;
+const PREPARE_BUDGET_MS = DISPATCH_BUDGET_MS + WORKER_RPC_TIMEOUT_MS;
+const CLAIM_BUDGET_MS = PREPARE_BUDGET_MS + WORKER_RPC_TIMEOUT_MS;
 
 function secureEqual(left: string, right: string): boolean {
   const encoder = new TextEncoder();
@@ -271,28 +282,44 @@ export function performanceTotals(
   };
 }
 
-function errorCode(error: unknown): string {
-  if (error instanceof AppError) return error.code;
-  if (error instanceof WorkerFailure) return error.code;
-  const message = error instanceof Error
-    ? error.message
-    : "PROVIDER_OPERATION_FAILED";
-  return /^[A-Z0-9_:-]{2,100}$/.test(message)
-    ? message
-    : "PROVIDER_OPERATION_FAILED";
-}
-
 function readFailure(error: unknown): WorkerFailure {
   if (error instanceof WorkerFailure) return error;
-  const status =
-    typeof error === "object" && error !== null && "httpStatus" in error
-      ? Number((error as { httpStatus?: unknown }).httpStatus)
-      : 0;
-  const code = errorCode(error);
+  const failure = error as { httpStatus?: number; retryAfter?: unknown } | null;
+  const status = typeof failure?.httpStatus === "number"
+    ? failure.httpStatus
+    : 0;
+  const code = status === 429
+    ? "DATAFORSEO_PROVIDER_THROTTLED"
+    : error instanceof Error && error.message === "PROVIDER_TIMEOUT"
+    ? "PROVIDER_TIMEOUT"
+    : "PROVIDER_OPERATION_FAILED";
   const retryable = code === "PROVIDER_TIMEOUT" || status === 408 ||
     status === 409 ||
     status === 425 || status === 429 || status >= 500 || status === 0;
-  return new WorkerFailure(code, retryable);
+  return new WorkerFailure(
+    code,
+    retryable,
+    false,
+    status === 429 && typeof failure?.retryAfter === "string"
+      ? failure.retryAfter
+      : null,
+  );
+}
+
+export function respectRetryAfter(
+  backoff: string,
+  header: string | null,
+  now: number,
+): string {
+  if (header === null) return backoff;
+  const value = header.trim();
+  const advertised = /^\d+$/.test(value)
+    ? now + Number(value) * 1_000
+    : Date.parse(value);
+  return Number.isFinite(advertised) && advertised <= Date.UTC(9999, 11, 31) &&
+      advertised > Date.parse(backoff)
+    ? new Date(advertised).toISOString()
+    : backoff;
 }
 
 export function nextRetryAt(
@@ -385,6 +412,7 @@ async function pollRank(
   job: ClaimedIntegrationJob,
   prepared: PreparedIntegrationJob,
   now: number,
+  canDispatch: () => boolean,
 ): Promise<JobOutcome> {
   if (job.stage !== "poll" || !job.providerTaskId) {
     throw new WorkerFailure("RANK_SUBMIT_OUTCOME_UNKNOWN", false, true);
@@ -396,12 +424,29 @@ async function pollRank(
     throw new WorkerFailure("DATAFORSEO_PROVIDER_NOT_CONFIGURED", true);
   }
   const connection = activeConnection(prepared, "dataforseo");
-  const credential = await decryptExternalCredential<DataForSeoCredential>(
-    dependencies.credentialCipher,
-    job.storeId,
-    connection,
+  const ownPlaceId = requiredPayloadString(
+    job.payload,
+    "target_place_id",
+    SAFE_ID_PATTERN,
+    255,
   );
-  const client = dependencies.dataForSeoFactory(credential);
+  const competitorPlaceIds = payloadStrings(
+    job.payload,
+    "competitor_place_ids",
+    3,
+  );
+  let client: DataForSeoPoller;
+  try {
+    const credential = await decryptExternalCredential<DataForSeoCredential>(
+      dependencies.credentialCipher,
+      job.storeId,
+      connection,
+    );
+    client = dependencies.dataForSeoFactory(credential);
+  } catch {
+    throw new WorkerFailure("DATAFORSEO_CONNECTION_INVALID", false);
+  }
+  if (!canDispatch()) throw new Error("WORKER_DEADLINE");
   let polled: Awaited<ReturnType<DataForSeoPoller["mapsTask"]>>;
   try {
     polled = await client.mapsTask(job.providerTaskId);
@@ -427,17 +472,6 @@ async function pollRank(
     });
     return "retried";
   }
-  const ownPlaceId = requiredPayloadString(
-    job.payload,
-    "target_place_id",
-    SAFE_ID_PATTERN,
-    255,
-  );
-  const competitorPlaceIds = payloadStrings(
-    job.payload,
-    "competitor_place_ids",
-    3,
-  );
   const snapshot = rankSnapshot(polled.results, ownPlaceId, competitorPlaceIds);
   await repository.completeRank({
     jobId: job.jobId,
@@ -539,10 +573,9 @@ async function syncInsights(
 async function handleFailure(
   repository: MeoJobsRepository,
   job: ClaimedIntegrationJob,
-  error: unknown,
+  failure: WorkerFailure,
   now: number,
 ): Promise<JobOutcome> {
-  const failure = error instanceof WorkerFailure ? error : readFailure(error);
   if (failure.ambiguousWrite) {
     await repository.finishJob({
       jobId: job.jobId,
@@ -559,7 +592,7 @@ async function handleFailure(
         jobId: job.jobId,
         claimToken: job.claimToken,
         errorCode: failure.code,
-        availableAt: retryAt,
+        availableAt: respectRetryAfter(retryAt, failure.retryAfter, now),
       });
       return "retried";
     }
@@ -584,9 +617,13 @@ export async function processIntegrationJob(
   dependencies: MeoJobsDependencies,
   repository: MeoJobsRepository,
   job: ClaimedIntegrationJob,
+  canDispatch: () => boolean = () => true,
 ): Promise<JobOutcome> {
   const now = (dependencies.now ?? Date.now)();
   try {
+    if (!JOB_TYPES.includes(job.jobType)) {
+      throw new WorkerFailure(GBP_POLICY_DISABLED, false);
+    }
     const prepared = await repository.prepareJob(job.jobId, job.claimToken);
     if (!prepared.runnable) {
       throw new WorkerFailure(
@@ -596,12 +633,27 @@ export async function processIntegrationJob(
     }
     switch (job.jobType) {
       case "rank_measurement":
-        return await pollRank(dependencies, repository, job, prepared, now);
+        return await pollRank(
+          dependencies,
+          repository,
+          job,
+          prepared,
+          now,
+          canDispatch,
+        );
       case "gbp_insights_sync":
         return await syncInsights(dependencies, repository, job, prepared, now);
     }
   } catch (error) {
-    return await handleFailure(repository, job, error, now);
+    // A failed RPC may have committed. Preserve the lease on unknown
+    // preparation or settlement outcomes and let the database reconcile it.
+    if (!(error instanceof WorkerFailure)) throw error;
+    return await handleFailure(
+      repository,
+      job,
+      error,
+      (dependencies.now ?? Date.now)(),
+    );
   }
 }
 
@@ -609,7 +661,12 @@ async function boundedBody(request: Request): Promise<Record<string, unknown>> {
   if (!request.body) return {};
   const declared = Number(request.headers.get("Content-Length") ?? "0");
   if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
-    throw new Error("PAYLOAD_TOO_LARGE");
+    throw new AppError({
+      code: "PAYLOAD_TOO_LARGE",
+      message: "PAYLOAD_TOO_LARGE",
+      status: 413,
+      retryable: false,
+    });
   }
   const text = await readRequestTextWithinLimit(request, MAX_BODY_BYTES);
   if (!text) return {};
@@ -622,7 +679,11 @@ async function boundedBody(request: Request): Promise<Record<string, unknown>> {
 
 export function createMeoJobsApp(dependencies: MeoJobsDependencies): Hono {
   const app = new Hono();
+  const clock = dependencies.monotonicNow ?? (() => performance.now());
   const handler = async (c: Context) => {
+    const started = clock();
+    const remaining = () => RUN_BUDGET_MS - (clock() - started);
+    const canDispatch = () => remaining() >= DISPATCH_BUDGET_MS;
     if (c.req.header("Origin")) return c.json({ error: "FORBIDDEN" }, 403);
     if (
       !secureEqual(
@@ -636,10 +697,9 @@ export function createMeoJobsApp(dependencies: MeoJobsDependencies): Hono {
     try {
       body = await boundedBody(c.req.raw);
     } catch (error) {
-      return c.json(
-        { error: errorCode(error) },
-        errorCode(error) === "PAYLOAD_TOO_LARGE" ? 413 : 400,
-      );
+      return error instanceof AppError && error.code === "PAYLOAD_TOO_LARGE"
+        ? c.json({ error: "PAYLOAD_TOO_LARGE" }, 413)
+        : c.json({ error: "INVALID_PAYLOAD" }, 400);
     }
     const requestedLimit = body.limit === undefined
       ? dependencies.defaultLimit ?? 10
@@ -650,43 +710,84 @@ export function createMeoJobsApp(dependencies: MeoJobsDependencies): Hono {
     ) {
       return c.json({ error: "INVALID_LIMIT" }, 400);
     }
-    const repository = dependencies.repository();
-    const evaluatedAt = new Date((dependencies.now ?? Date.now)())
-      .toISOString();
+    const limit = Math.min(Number(requestedLimit), MAX_WAVE_SIZE);
+    const workerId = dependencies.workerId ?? "meo-jobs";
+    const leaseSeconds = dependencies.leaseSeconds ?? 180;
+    const geoGrid = dependencies.geoGrid;
+    const tasks: Promise<JobOutcome | "unsettled">[] = [];
+    let gridCount = 0;
+    let claimFailed = false;
+
+    // Attach each outcome immediately. Another queue's claim failure cannot
+    // interrupt a sibling's settlement or leave an unhandled rejection.
+    const launch = (process: () => Promise<JobOutcome>) =>
+      tasks.push(
+        Promise.resolve().then(() =>
+          remaining() >= PREPARE_BUDGET_MS ? process() : "unsettled" as const
+        ).catch(() => "unsettled" as const),
+      );
+    const claimGrid = async (count: number) => {
+      if (!geoGrid || remaining() < CLAIM_BUDGET_MS) return;
+      const jobs = await geoGrid.claim(count, workerId, leaseSeconds);
+      gridCount += jobs.length;
+      for (const job of jobs) launch(() => geoGrid.process(job, canDispatch));
+    };
+
     try {
-      const scheduled = await repository.enqueueDueJobs(evaluatedAt);
-      const jobs = await repository.claimDueJobs({
-        jobTypes: JOB_TYPES,
-        limit: Number(requestedLimit),
-        workerId: dependencies.workerId ?? "meo-jobs",
-        leaseSeconds: dependencies.leaseSeconds ?? 180,
-      });
-      const outcomes: JobOutcome[] = [];
-      for (let index = 0; index < jobs.length; index += 3) {
-        outcomes.push(
-          ...await Promise.all(
-            jobs.slice(index, index + 3).map((job) =>
-              processIntegrationJob(dependencies, repository, job)
-            ),
-          ),
-        );
+      if (remaining() >= CLAIM_BUDGET_MS) {
+        const repository = dependencies.repository();
+        await claimGrid(1);
+        if (tasks.length < limit && remaining() >= CLAIM_BUDGET_MS) {
+          const jobs = await repository.claimDueJobs({
+            jobTypes: JOB_TYPES,
+            limit: limit - tasks.length,
+            workerId,
+            leaseSeconds,
+          });
+          for (const job of jobs) {
+            launch(() =>
+              processIntegrationJob(dependencies, repository, job, canDispatch)
+            );
+          }
+        }
+        if (gridCount === 1 && tasks.length === 1 && limit > 1) {
+          await claimGrid(limit - tasks.length);
+        }
       }
-      return c.json({
-        scheduled,
-        claimed: jobs.length,
-        completed: outcomes.filter((value) => value === "completed").length,
-        retried: outcomes.filter((value) => value === "retried").length,
-        failed: outcomes.filter((value) => value === "failed").length,
-        deadLettered: outcomes.filter((value) =>
-          value === "deadLettered"
-        ).length,
-        attentionRequired: outcomes.filter((value) =>
-          value === "attentionRequired"
-        ).length,
-      });
     } catch {
-      return c.json({ error: "WORKER_RUN_FAILED" }, 500);
+      // The claim may have committed. Expiry recovers an unstarted job.
+      claimFailed = true;
     }
+
+    const outcomes = await Promise.all(tasks);
+    const count = (outcome: JobOutcome | "unsettled") =>
+      outcomes.filter((value) => value === outcome).length;
+    const aggregate = {
+      claimed: tasks.length,
+      submitted: count("submitted"),
+      completed: count("completed"),
+      retried: count("retried"),
+      failed: count("failed"),
+      deadLettered: count("deadLettered"),
+      attentionRequired: count("attentionRequired"),
+      unsettled: count("unsettled"),
+    };
+    const status = claimFailed || aggregate.unsettled ? 500 : 200;
+    console.info(JSON.stringify({
+      event: "worker_run",
+      route: "meo-jobs",
+      status,
+      durationMs: Math.round(clock() - started),
+      claimFailed,
+      ...aggregate,
+    }));
+    const { submitted, ...counts } = aggregate;
+    return c.json({
+      ...(status === 500 ? { error: "WORKER_RUN_FAILED" } : {}),
+      scheduled: { gbp_insights_sync: 0 },
+      ...(gridCount ? { submitted } : {}),
+      ...counts,
+    }, status);
   };
   app.post("/", handler);
   app.post("/meo-jobs", handler);

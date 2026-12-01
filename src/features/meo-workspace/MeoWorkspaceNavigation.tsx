@@ -12,7 +12,7 @@ export function MeoWorkspaceNavigation() {
   return (
     <nav
       className="meo-workspace-tabs meo-workspace-primary-nav"
-      aria-label={text({ ja: 'MEO管理', en: 'MEO workspace' })}
+      aria-label={text({ ja: 'MEO管理', en: 'Local SEO workspace' })}
       data-meo-workspace-align="start"
     >
       {MEO_WORKSPACE_SECTIONS.map((section) => {

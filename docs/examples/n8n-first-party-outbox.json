@@ -1,0 +1,180 @@
+{
+  "name": "Kuchitoru first-party outbox",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "kuchitoru-outbox",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "Outbox webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "00000000-0000-4000-8000-000000000010"
+    },
+    {
+      "parameters": {
+        "jsCode": "const { createHmac, timingSafeEqual } = require('crypto');\nconst item = $input.first();\nconst headers = item.json.headers ?? {};\nconst rejected = [{ json: { accepted: false } }];\nconst timestamp = headers['x-kuchitoru-timestamp'];\nconst deliveryId = headers['x-kuchitoru-delivery'];\nconst attempt = headers['x-kuchitoru-attempt'];\nconst signature = headers['x-kuchitoru-signature'];\nconst uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;\n\nif (!item.binary?.data ||\n    typeof timestamp !== 'string' || !/^[1-9][0-9]{0,11}$/.test(timestamp) ||\n    typeof deliveryId !== 'string' || !uuid.test(deliveryId) ||\n    typeof attempt !== 'string' || !/^[1-7]$/.test(attempt) ||\n    typeof signature !== 'string' || !/^v1=[0-9a-f]{64}$/.test(signature) ||\n    Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300) return rejected;\n\nconst secret = $env.OUTBOX_DESTINATION_KEY;\nif (typeof secret !== 'string' || !/^[0-9a-fA-F]{64}$/.test(secret)) {\n  throw new Error('Outbox destination key is missing or invalid');\n}\nconst body = await this.helpers.getBinaryDataBuffer(0, 'data');\nif (body.length > 2048) return rejected;\n\nconst expected = createHmac('sha256', Buffer.from(secret, 'hex'))\n  .update('v1.' + timestamp + '.' + deliveryId + '.' + attempt + '.').update(body).digest();\nif (!timingSafeEqual(expected, Buffer.from(signature.slice(3), 'hex'))) return rejected;\n\nlet event;\ntry { event = JSON.parse(body.toString('utf8')); } catch { return rejected; }\nconst origins = new Map([\n  ['feedback.received', 'public_interview'],\n  ['report.generated', 'developer_report'],\n  ['proposal.created', 'developer_proposal'],\n  ['action.approval_requested', 'developer_proposal_review'],\n  ['audit.completed', 'local_first_party_audit'],\n]);\nif (!event || typeof event !== 'object' || Array.isArray(event) || event.version !== 1 ||\n    Object.keys(event).sort().join(',') !== 'id,occurredAt,origin,resourceId,storeId,type,version' ||\n    !origins.has(event.type) || origins.get(event.type) !== event.origin ||\n    ![event.id, event.storeId, event.resourceId].every((id) => typeof id === 'string' && uuid.test(id)) ||\n    typeof event.occurredAt !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}Z$/.test(event.occurredAt) ||\n    !Number.isFinite(Date.parse(event.occurredAt))) return rejected;\n\nreturn [{ json: { accepted: true, eventId: event.id, eventType: event.type } }];\n"
+      },
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "00000000-0000-4000-8000-000000000011",
+              "leftValue": "={{ $json.accepted }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "Accept signed event",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH captured AS (\n  INSERT INTO outbox_example_events (event_id, event_type) VALUES ($1::uuid, $2)\n  ON CONFLICT (event_id) DO NOTHING RETURNING event_id\n)\nSELECT EXISTS (SELECT 1 FROM captured) AS inserted;",
+        "options": {
+          "queryReplacement": "={{ [$json.eventId, $json.eventType] }}"
+        }
+      },
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "Record event once",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        720,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": 204
+        }
+      },
+      "id": "00000000-0000-4000-8000-000000000005",
+      "name": "Acknowledge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        960,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "00000000-0000-4000-8000-000000000006",
+      "name": "Reject",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        720,
+        120
+      ]
+    }
+  ],
+  "connections": {
+    "Outbox webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Accept signed event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accept signed event": {
+      "main": [
+        [
+          {
+            "node": "Record event once",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record event once": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  },
+  "active": false
+}

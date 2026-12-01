@@ -1,0 +1,119 @@
+name: Clean self-host installation
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/clean-install.yml'
+      - '.github/scripts/*clean-install.mjs'
+      - 'scripts/self-host.sh'
+      - 'deploy/self-hosted/**'
+      - 'Dockerfile'
+      - 'docker/**'
+      - 'supabase/functions/deno.json'
+      - 'supabase/functions/deno.lock'
+      - 'supabase/functions/developer-api/**'
+      - 'supabase/functions/owner-api/**'
+      - 'supabase/migrations/**'
+  push:
+    # TLS validation branches can feed a PR from a separate integration branch.
+    branches: ['codex/self-hosted-tls-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    name: Install the official Compose bundle from an empty checkout
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      COMPOSE_PROJECT_NAME: community-ci-install
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24.19.0
+      - name: Bootstrap and validate the pinned bundle
+        run: |
+          test ! -e deploy/self-hosted/supabase
+          ./scripts/self-host.sh bootstrap
+          ./scripts/self-host.sh config
+      - name: Start the distribution on the disposable runner
+        run: ./scripts/self-host.sh up
+      - name: Check the pooler, web app, authentication, functions and empty store list
+        run: node .github/scripts/check-clean-install.mjs
+      - name: Classify startup or endpoint failures
+        if: ${{ failure() && hashFiles('deploy/self-hosted/supabase/.supabase-version') != '' }}
+        run: node .github/scripts/diagnose-clean-install.mjs
+      - name: Stop the disposable installation
+        if: ${{ always() && hashFiles('deploy/self-hosted/supabase/.supabase-version') != '' }}
+        run: ./scripts/self-host.sh down
+
+  compose-https:
+    name: Install and verify the official Compose bundle over HTTPS
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      COMPOSE_PROJECT_NAME: community-ci-install-https
+      KUCHITORU_HTTPS_HOST: 127.0.0.1
+      KUCHITORU_HTTPS_BIND: 127.0.0.1
+      KUCHITORU_HTTPS_PORT: '19443'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24.19.0
+      - name: Create a disposable local CA and server certificate
+        shell: bash
+        run: |
+          umask 077
+          tls_dir=$(mktemp -d "$RUNNER_TEMP/kuchitoru-tls.XXXXXX")
+          openssl req -x509 -newkey rsa:2048 -noenc -sha256 -days 2 \
+            -subj /CN=Kuchitoru-CI-CA -addext basicConstraints=critical,CA:TRUE \
+            -keyout "$tls_dir/ca.key" -out "$tls_dir/ca.pem" >/dev/null 2>&1
+          openssl req -new -newkey rsa:2048 -noenc -sha256 -subj /CN=127.0.0.1 \
+            -keyout "$tls_dir/tls.key" -out "$tls_dir/tls.csr" >/dev/null 2>&1
+          printf '%s\n' subjectAltName=IP:127.0.0.1 extendedKeyUsage=serverAuth > "$tls_dir/tls.ext"
+          openssl x509 -req -sha256 -days 2 -in "$tls_dir/tls.csr" -CA "$tls_dir/ca.pem" \
+            -CAkey "$tls_dir/ca.key" -CAcreateserial -extfile "$tls_dir/tls.ext" \
+            -out "$tls_dir/tls.pem" >/dev/null 2>&1
+          openssl verify -CAfile "$tls_dir/ca.pem" -verify_ip 127.0.0.1 "$tls_dir/tls.pem"
+          rm "$tls_dir/ca.key"
+          {
+            printf 'KUCHITORU_HTTPS_CERT_FILE=%s\n' "$tls_dir/tls.pem"
+            printf 'KUCHITORU_HTTPS_KEY_FILE=%s\n' "$tls_dir/tls.key"
+            printf 'NODE_EXTRA_CA_CERTS=%s\n' "$tls_dir/ca.pem"
+          } >> "$GITHUB_ENV"
+      - name: Bootstrap and start the full HTTPS distribution
+        shell: bash
+        run: |
+          test ! -e deploy/self-hosted/supabase
+          umask 022
+          log="$RUNNER_TEMP/kuchitoru-https-compose.log"
+          (umask 077; touch "$log")
+          if ! (
+            set -e
+            ./scripts/self-host.sh --https bootstrap
+            ./scripts/self-host.sh --https config
+            ./scripts/self-host.sh --https up
+          ) > "$log" 2>&1; then
+            echo 'The pinned HTTPS distribution failed to start. See the sanitized diagnostics.'
+            exit 1
+          fi
+      - name: Verify TLS, token lifecycle, private Edge ingress and proxy logs
+        run: node .github/scripts/check-clean-install.mjs https
+      - name: Classify startup or endpoint failures
+        if: ${{ failure() }}
+        run: node .github/scripts/diagnose-clean-install.mjs
+      - name: Stop the disposable HTTPS installation
+        if: ${{ always() && hashFiles('deploy/self-hosted/supabase/.supabase-version') != '' }}
+        shell: bash
+        run: |
+          if ! ./scripts/self-host.sh --https down >> "$RUNNER_TEMP/kuchitoru-https-compose.log" 2>&1; then
+            echo 'Could not stop the disposable HTTPS installation.'
+            exit 1
+          fi

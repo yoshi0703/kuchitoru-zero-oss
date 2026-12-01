@@ -1,5 +1,6 @@
 import { type Context, Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
+import { denyGbp } from "../_shared/gbp-policy.ts";
 import type { CredentialCipher } from "../_shared/ai-credentials.ts";
 import {
   defaultProviderFactory,
@@ -50,6 +51,16 @@ import type {
   ReviewReplyDraftInput,
   SupabaseRequestContext,
 } from "../_shared/types.ts";
+import {
+  appFragmentRedirect,
+  appRedirect,
+  oauthFailure,
+} from "./oauth-response.ts";
+
+import {
+  type LocalEvidenceDependencies,
+  registerLocalEvidenceRoutes,
+} from "./local-evidence-routes.ts";
 
 type MeoRepositoryPort = Pick<
   MeoRepository,
@@ -68,8 +79,11 @@ type MeoRepositoryPort = Pick<
   | "saveConnection"
   | "selectGoogleLocation"
   | "deleteConnection"
+  | "eraseGbpData"
   | "externalWriteSettings"
   | "setExternalWrites"
+  | "claimInstagramRefresh"
+  | "finishInstagramRefresh"
   | "updateCredential"
   | "claimExternalAction"
   | "completeExternalAction"
@@ -112,6 +126,7 @@ export type MeoAppDependencies = {
   providerFactory?: ProviderFactory;
   aiDraftStoreDailyLimit?: number;
   aiDraftGlobalDailyLimit?: number;
+  localEvidence?: LocalEvidenceDependencies;
   rankStoreDailyLimit?: number;
   rankGlobalDailyPointLimit?: number;
   now?: () => number;
@@ -675,128 +690,6 @@ function featureExecutionMode(capability: JsonObject): FeatureExecutionMode {
   return value;
 }
 
-function appRedirect(
-  origin: string,
-  returnPath: string,
-  status: string,
-  parameters: Readonly<Record<string, string>> = {},
-): Response {
-  const url = new URL(returnPath, origin);
-  url.searchParams.set("connection", status);
-  for (const [key, value] of Object.entries(parameters)) {
-    url.searchParams.set(key, value);
-  }
-  return new Response(null, {
-    status: 303,
-    headers: {
-      Location: url.toString(),
-      "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
-    },
-  });
-}
-
-function appFragmentRedirect(
-  origin: string,
-  returnPath: string,
-  parameters: Readonly<Record<string, string>>,
-): Response {
-  const url = new URL(returnPath, origin);
-  url.hash = new URLSearchParams(parameters).toString();
-  return new Response(null, {
-    status: 303,
-    headers: {
-      Location: url.toString(),
-      "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
-    },
-  });
-}
-
-type OauthFailureReason = "generic" | "expired";
-type OauthFailureLocale = "ja" | "en";
-
-const OAUTH_FAILURE_COPY: Record<
-  OauthFailureLocale,
-  Record<"title" | "heading" | OauthFailureReason | "guidance", string>
-> = {
-  ja: {
-    title: "接続エラー",
-    heading: "接続を完了できませんでした",
-    generic: "外部サービスとの接続を完了できませんでした。",
-    expired: "接続の有効時間が切れています。",
-    guidance: "クチトルZeroへ戻り、もう一度お試しください。",
-  },
-  en: {
-    title: "Connection error",
-    heading: "We couldn't complete the connection",
-    generic: "We couldn't complete the connection to the external service.",
-    expired: "This connection attempt has expired.",
-    guidance: "Return to Kuchitoru Zero and try again.",
-  },
-};
-
-function oauthFailureLocale(
-  acceptLanguage: string | undefined,
-): OauthFailureLocale {
-  if (!acceptLanguage) return "ja";
-  let selected:
-    | { locale: OauthFailureLocale; quality: number; order: number }
-    | undefined;
-  for (const [order, preference] of acceptLanguage.split(",").entries()) {
-    const parts = preference.trim().split(";");
-    const language = parts.shift()?.trim().toLowerCase();
-    if (!language || !/^[a-z]{1,8}(?:-[a-z0-9]{1,8})*$/.test(language)) {
-      continue;
-    }
-    const locale = language.split("-")[0];
-    if (locale !== "ja" && locale !== "en") continue;
-    let quality = 1;
-    for (const parameter of parts) {
-      const match = /^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/i.exec(
-        parameter.trim(),
-      );
-      if (!match) {
-        quality = -1;
-        break;
-      }
-      quality = Number(match[1]);
-    }
-    if (quality <= 0) continue;
-    if (
-      !selected || quality > selected.quality ||
-      (quality === selected.quality && order < selected.order)
-    ) {
-      selected = { locale, quality, order };
-    }
-  }
-  return selected?.locale ?? "ja";
-}
-
-function oauthFailure(
-  c: Context,
-  reason: OauthFailureReason = "generic",
-): Response {
-  const locale = oauthFailureLocale(c.req.header("Accept-Language"));
-  const copy = OAUTH_FAILURE_COPY[locale];
-  return new Response(
-    `<!doctype html><html lang="${locale}"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${copy.title}</title><body><main><h1>${copy.heading}</h1><p>${
-      copy[reason]
-    }</p><p>${copy.guidance}</p></main></body></html>`,
-    {
-      status: 400,
-      headers: {
-        "Content-Type": "text/html; charset=utf-8",
-        "Content-Language": locale,
-        "Cache-Control": "no-store",
-        "Content-Security-Policy":
-          "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
-        "Referrer-Policy": "no-referrer",
-      },
-    },
-  );
-}
-
 function expiresSoon(value: unknown, nowMs: number): boolean {
   if (typeof value !== "string") return true;
   const parsed = new Date(value).getTime();
@@ -900,33 +793,62 @@ async function instagramSession(input: {
       409,
     );
   }
-  let token = await decryptExternalCredential<InstagramToken>(
-    input.dependencies.credentialCipher,
+  const cipher = input.dependencies.credentialCipher;
+  const token = await decryptExternalCredential<InstagramToken>(
+    cipher,
     input.storeId,
     row,
   );
-  if (expiresSoon(token.expiresAt, (input.dependencies.now ?? Date.now)())) {
-    token = await integration.client.refresh(token).catch(() => {
+  const now = input.dependencies.now ?? Date.now;
+  if (!expiresSoon(token.expiresAt, now())) return token;
+
+  const identity = { actorId: input.actorId, storeId: input.storeId };
+  const claimId = await input.repository.claimInstagramRefresh({
+    ...identity,
+    expected: row,
+  });
+  if (claimId) {
+    const refreshed = await integration.client.refresh(token).catch(() => {
+      // Keep the lease until it expires if the provider outcome is uncertain.
       throw appError(
         "INSTAGRAM_RECONNECT_REQUIRED",
         "Instagramとの接続をやり直してください。",
         409,
       );
     });
-    await input.repository.updateCredential({
-      actorId: input.actorId,
-      storeId: input.storeId,
-      provider: "instagram",
+    const saved = await input.repository.finishInstagramRefresh({
+      ...identity,
+      claimId,
       encrypted: await encryptExternalCredential(
-        input.dependencies.credentialCipher,
+        cipher,
         input.storeId,
         "instagram",
-        token,
+        refreshed,
       ),
-      expiresAt: token.expiresAt,
+      expiresAt: refreshed.expiresAt,
     });
+    if (saved) return refreshed;
   }
-  return token;
+
+  const current = await input.repository.connection(
+    input.actorId,
+    input.storeId,
+    "instagram",
+  );
+  if (current?.status === "active") {
+    const currentToken = await decryptExternalCredential<InstagramToken>(
+      cipher,
+      input.storeId,
+      current,
+    );
+    if (!expiresSoon(currentToken.expiresAt, now())) return currentToken;
+  }
+  throw appError(
+    "INSTAGRAM_REFRESH_RETRY",
+    "少し待ってからもう一度お試しください。",
+    409,
+    true,
+  );
 }
 
 async function externalAction<T extends JsonObject>(input: {
@@ -1182,6 +1104,9 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   configureHttp(app, dependencies.allowedOrigins);
   app.use("/meo-api/oauth/*", dependencies.callbackAuthMiddleware);
   app.use("/meo-api/v1/*", dependencies.authMiddleware);
+  if (dependencies.localEvidence) {
+    registerLocalEvidenceRoutes(app, dependencies.localEvidence);
+  }
 
   app.get("/meo-api/v1/stores/:storeId/connections", async (c) => {
     const actor = ownerId(c.var.supabaseContext);
@@ -1189,7 +1114,14 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
       actor,
       storeId(c),
     );
-    return success(c, rows.map(safeConnection));
+    return success(
+      c,
+      rows.map((row) =>
+        row.provider === "google_business"
+          ? safeConnection({ provider: row.provider, status: row.status })
+          : safeConnection(row)
+      ),
+    );
   });
 
   app.get("/meo-api/v1/stores/:storeId/external-writes", async (c) => {
@@ -1201,9 +1133,9 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
     return success(
       c,
       {
-        enabled: settings.enabled === true,
+        enabled: false,
         canManage: settings.can_manage === true,
-        canExecute: settings.can_execute === true,
+        canExecute: false,
       },
     );
   });
@@ -1214,15 +1146,16 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
     requireMutationKey(c);
     const body = await readJsonObject(c, 1_024);
     const enabled = bool(body.enabled, "INVALID_EXTERNAL_WRITE_SETTING");
+    if (enabled) denyGbp();
     const settings = await dependencies.repository(c).setExternalWrites({
       actorId: actor,
       storeId: selectedStoreId,
       enabled,
     });
     return success(c, {
-      enabled: settings.enabled === true,
+      enabled: false,
       canManage: settings.can_manage === true,
-      canExecute: settings.can_execute === true,
+      canExecute: false,
     });
   });
 
@@ -1231,8 +1164,9 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
     async (c) => {
       const actor = ownerId(c.var.supabaseContext);
       const selectedStoreId = storeId(c);
-      requireMutationKey(c);
       const selectedProvider = provider(c.req.param("provider"));
+      if (selectedProvider === "google_business") denyGbp();
+      requireMutationKey(c);
       if (selectedProvider === "dataforseo") {
         throw appError(
           "INVALID_CONNECTION_FLOW",
@@ -1387,13 +1321,8 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.get("/meo-api/oauth/:provider/callback", async (c) => {
-    const rawProvider = c.req.param("provider");
-    const selectedProvider = rawProvider === "google"
-      ? "google_business"
-      : rawProvider;
-    if (
-      selectedProvider !== "google_business" && selectedProvider !== "instagram"
-    ) {
+    const selectedProvider = c.req.param("provider");
+    if (selectedProvider !== "instagram") {
       return oauthFailure(c);
     }
     const state = c.req.query("state");
@@ -1437,8 +1366,9 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
     async (c) => {
       const actor = ownerId(c.var.supabaseContext);
       const selectedStoreId = storeId(c);
-      requireMutationKey(c);
       const selectedProvider = provider(c.req.param("provider"));
+      if (selectedProvider === "google_business") denyGbp();
+      requireMutationKey(c);
       if (selectedProvider === "dataforseo") {
         throw appError(
           "INVALID_CONNECTION_FLOW",
@@ -1600,6 +1530,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   app.get(
     "/meo-api/v1/stores/:storeId/connections/google_business/locations",
     async (c) => {
+      denyGbp();
       const actor = ownerId(c.var.supabaseContext);
       const selectedStoreId = storeId(c);
       const repository = dependencies.repository(c);
@@ -1636,6 +1567,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   app.patch(
     "/meo-api/v1/stores/:storeId/connections/google_business/location",
     async (c) => {
+      denyGbp();
       const actor = ownerId(c.var.supabaseContext);
       const selectedStoreId = storeId(c);
       const repository = dependencies.repository(c);
@@ -1708,6 +1640,26 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
     return success(c, { disconnected: true });
   });
 
+  app.delete(
+    "/meo-api/v1/stores/:storeId/connections/google_business/data",
+    async (c) => {
+      const actor = ownerId(c.var.supabaseContext);
+      requireMutationKey(c);
+      const selectedStoreId = storeId(c);
+      try {
+        await dependencies.repository(c).eraseGbpData(actor, selectedStoreId);
+      } catch (error) {
+        if (
+          error instanceof Error && error.message.includes("STORE_NOT_FOUND")
+        ) {
+          throw appError("STORE_NOT_FOUND", "店舗を確認してください。", 404);
+        }
+        throw error;
+      }
+      return success(c, { erased: true });
+    },
+  );
+
   app.post("/meo-api/v1/stores/:storeId/review-replies/draft", async (c) => {
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
@@ -1739,6 +1691,9 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
     const generationMode = body.generationMode === undefined
       ? "template"
       : body.generationMode;
+    if (generationMode === "owner_provider" || reviewComment || reviewerName) {
+      denyGbp();
+    }
     if (
       generationMode !== "template" && generationMode !== "owner_provider"
     ) {
@@ -1881,6 +1836,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.get("/meo-api/v1/stores/:storeId/reviews", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);
@@ -1911,6 +1867,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.post("/meo-api/v1/stores/:storeId/reviews/reply", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);
@@ -2253,6 +2210,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.get("/meo-api/v1/stores/:storeId/insights", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);
@@ -2261,6 +2219,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.post("/meo-api/v1/stores/:storeId/insights/manual", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);
@@ -2297,6 +2256,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.post("/meo-api/v1/stores/:storeId/insights/sync", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);
@@ -2352,6 +2312,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.get("/meo-api/v1/stores/:storeId/health/latest", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);
@@ -2371,6 +2332,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.post("/meo-api/v1/stores/:storeId/health/check", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);
@@ -2674,6 +2636,7 @@ export function createMeoApp(dependencies: MeoAppDependencies): Hono<AppEnv> {
   });
 
   app.post("/meo-api/v1/stores/:storeId/instagram/publish", async (c) => {
+    denyGbp();
     const actor = ownerId(c.var.supabaseContext);
     const selectedStoreId = storeId(c);
     const repository = dependencies.repository(c);

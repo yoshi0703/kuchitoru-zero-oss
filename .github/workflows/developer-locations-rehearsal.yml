@@ -1,0 +1,62 @@
+name: Developer locations rehearsal
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/developer-locations-rehearsal.yml
+      - docs/developer-locations-rehearsal.en.md
+      - e2e/developer-locations.rehearsal.mjs
+      - scripts/run-developer-locations-rehearsal.mjs
+      - package.json
+      - pnpm-lock.yaml
+      - supabase/config.toml
+      - supabase/functions/**
+      - supabase/migrations/**
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-loopback:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: "true"
+      DO_NOT_TRACK: "1"
+      SUPABASE_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Reserve local Supabase ports on this disposable runner
+        shell: bash
+        run: |
+          current_ports="$(sysctl -n net.ipv4.ip_local_reserved_ports)"
+          sudo sysctl -w "net.ipv4.ip_local_reserved_ports=${current_ports:+$current_ports,}56320-56329,58084"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+        with:
+          run_install: false
+          version: 10.34.4
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          cache: pnpm
+          node-version: 24.19.0
+      - run: pnpm install --frozen-lockfile
+      - name: Cache the pinned Supabase Edge Runtime from GHCR
+        shell: bash
+        run: |
+          edge_image=ghcr.io/supabase/edge-runtime@sha256:a82676277615aee03c4f288cbbbf68dedb5ba8693073e567ab8dbfdd11ba5d45
+          docker pull "$edge_image"
+          docker tag "$edge_image" ghcr.io/supabase/edge-runtime:v1.74.2
+      - name: Run synthetic loopback rehearsal
+        run: node scripts/run-developer-locations-rehearsal.mjs "$RUNNER_TEMP/developer-locations-rehearsal.json"
+      - name: Upload synthetic JSON
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: developer-locations-rehearsal
+          path: ${{ runner.temp }}/developer-locations-rehearsal.json
+          retention-days: 14
+          if-no-files-found: warn

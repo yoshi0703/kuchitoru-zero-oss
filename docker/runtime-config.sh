@@ -1,15 +1,15 @@
 #!/bin/sh
 set -eu
 
-escape_js_string() {
-  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
-}
+settings=$(jq -nace -f /etc/nginx/kuchitoru/runtime-config.jq)
+app_source=$(printf '%s' "$settings" | jq -er '.appSource')
+supabase_source=$(printf '%s' "$settings" | jq -er '.supabaseSource')
+runtime_config=$(printf '%s' "$settings" | jq -ace '.runtimeConfig')
 
-app_origin=$(escape_js_string "${KUCHITORU_APP_ORIGIN:-}")
-supabase_url=$(escape_js_string "${KUCHITORU_SUPABASE_URL:-}")
-publishable_key=$(escape_js_string "${KUCHITORU_SUPABASE_PUBLISHABLE_KEY:-}")
-turnstile_site_key=$(escape_js_string "${KUCHITORU_TURNSTILE_SITE_KEY:-}")
+# The validated sources cannot alter this include. Same-origin IPs use 'self'.
+sed -e "s| __APP_ORIGIN__|${app_source:+ $app_source}|g" \
+    -e "s| __SUPABASE_ORIGIN__|${supabase_source:+ $supabase_source}|g" \
+    /etc/nginx/kuchitoru/security-headers.template > /tmp/kuchitoru-security-headers.conf
 
-printf 'window.__KUCHITORU_RUNTIME_CONFIG__ = {"appOrigin":"%s","supabaseUrl":"%s","supabasePublishableKey":"%s","turnstileSiteKey":"%s"};\n' \
-  "$app_origin" "$supabase_url" "$publishable_key" "$turnstile_site_key" \
+printf 'window.__KUCHITORU_RUNTIME_CONFIG__ = %s;\n' "$runtime_config" \
   > /usr/share/nginx/html/runtime-config.js

@@ -1,3 +1,5 @@
+import { runByokProviderCall } from "../_shared/byok-daily-calls.ts";
+import { registerByokDailyCalls } from "./byok-daily-calls.ts";
 import { type Context, Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { CredentialStore } from "../_shared/credential-store.ts";
@@ -43,6 +45,9 @@ import type {
   ProviderName,
   SupabaseRequestContext,
 } from "../_shared/types.ts";
+import { registerDeveloperTokenAdmin } from "../developer-api/admin.ts";
+import type { DeveloperApiTransport } from "../developer-api/contract.ts";
+import { registerFeedbackComplaints } from "./feedback-complaints.ts";
 
 type OwnerRepository = Pick<
   SupabaseRepository,
@@ -85,6 +90,7 @@ const COMMUNITY_PROVIDERS: ProviderName[] = [
 
 export type OwnerAppDependencies = {
   allowedOrigins: ReadonlySet<string>;
+  developerApiTransport?: DeveloperApiTransport;
   authMiddleware: MiddlewareHandler<AppEnv>;
   repository(
     c: { var: { supabaseContext: SupabaseRequestContext } },
@@ -455,6 +461,9 @@ export function createOwnerApp(
   const app = new Hono<AppEnv>();
   configureHttp(app, dependencies.allowedOrigins);
   app.use("/owner-api/*", dependencies.authMiddleware);
+  registerDeveloperTokenAdmin(app, dependencies.developerApiTransport);
+  registerFeedbackComplaints(app);
+  registerByokDailyCalls(app);
 
   app.get("/owner-api/system-capabilities", (c) =>
     success(c, {
@@ -465,7 +474,7 @@ export function createOwnerApp(
         available: providerModelsConfigured(dependencies.models, provider),
       })),
       integrations: {
-        googleBusiness: true,
+        googleBusiness: false,
         instagram: true,
         dataForSeo: true,
       },
@@ -832,7 +841,7 @@ export function createOwnerApp(
         storeId: selectedStoreId,
         scope: "owner_connection_save",
         logicalBody: body,
-        execute: async () => {
+        execute: async (operationId) => {
           const store = await repository.ownerStore(owner, selectedStoreId);
           if (!store || typeof store.id !== "string") {
             throw appError(
@@ -846,8 +855,14 @@ export function createOwnerApp(
             dependencies.models,
             dependencies.providerFactory ?? defaultProviderFactory,
           );
-          await runtime.provider(selectedProvider, apiKey, model)
-            .validateCredential(apiKey, c.get("requestId"));
+          const aiProvider = runtime.provider(selectedProvider, apiKey, model);
+          await runByokProviderCall(
+            context,
+            selectedStoreId,
+            operationId,
+            { scope: "owner_connection_save" },
+            () => aiProvider.validateCredential(apiKey, c.get("requestId")),
+          );
           const credentialStore = new CredentialStore(
             repository,
             dependencies.credentialCipher,
@@ -883,7 +898,7 @@ export function createOwnerApp(
         storeId: selectedStoreId,
         scope: "owner_connection_revalidate",
         logicalBody: { provider: selectedProvider },
-        execute: async () => {
+        execute: async (operationId) => {
           const credentialStore = new CredentialStore(
             repository,
             dependencies.credentialCipher,
@@ -906,12 +921,25 @@ export function createOwnerApp(
             dependencies.providerFactory ?? defaultProviderFactory,
           );
           try {
-            await runtime.provider(
+            const aiProvider = runtime.provider(
               selectedProvider,
               credential.apiKey,
               credential.value.model,
-            )
-              .validateCredential(credential.apiKey, c.get("requestId"));
+            );
+            await runByokProviderCall(
+              context,
+              selectedStoreId,
+              operationId,
+              {
+                scope: "owner_connection_revalidate",
+                credential: credential.value,
+              },
+              () =>
+                aiProvider.validateCredential(
+                  credential.apiKey,
+                  c.get("requestId"),
+                ),
+            );
             return safeSavedConnection(
               await repository.markConnection(
                 owner,

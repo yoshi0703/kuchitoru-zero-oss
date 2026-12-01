@@ -1,10 +1,30 @@
 services:
+  api-gw:
+    ports: !reset []
+    volumes:
+      - ./community-lds.template.yaml:/etc/envoy/lds.template.yaml:ro
+    networks:
+      community-edge:
+
   db:
     # Preserve PostgreSQL ownership on macOS VM-backed Docker mounts.
     volumes:
       - community-db-data:/var/lib/postgresql/data
 
+  supavisor:
+    ports: !reset []
+    # The image sets RLIMIT_NOFILE to 100000 before starting migrations.
+    # Set the container limit explicitly so it starts with lower daemon defaults.
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+
   functions:
+    # Only Envoy shares the runtime network. The runtime still needs outbound
+    # access for its locked packages and operator-configured integrations.
+    networks:
+      - community-edge
     volumes:
       - ../../../supabase/functions:/home/deno/functions:ro,z
     environment:
@@ -18,7 +38,8 @@ services:
       VERIFY_JWT: "false"
       ALLOWED_ORIGINS: ${SITE_URL}
       MEO_APP_ORIGIN: ${SITE_URL}
-      AI_CREDENTIALS_MASTER_KEY_V1: ${AI_CREDENTIALS_MASTER_KEY_V1}
+      AI_CREDENTIALS_MASTER_KEY_V1: ${AI_CREDENTIALS_MASTER_KEY_V1:-}
+      AI_CREDENTIALS_MASTER_KEYS: ${AI_CREDENTIALS_MASTER_KEYS:-}
       AI_CREDENTIALS_ACTIVE_KEY_VERSION: ${AI_CREDENTIALS_ACTIVE_KEY_VERSION:-1}
       SESSION_TOKEN_DERIVATION_KEY: ${SESSION_TOKEN_DERIVATION_KEY}
       RATE_LIMIT_HMAC_KEY: ${RATE_LIMIT_HMAC_KEY}
@@ -50,6 +71,8 @@ services:
       MEO_JOBS_TOKEN: ${MEO_JOBS_TOKEN:-}
       MEO_JOBS_WORKER_ID: ${MEO_JOBS_WORKER_ID:-meo-jobs}
       MEO_JOBS_BATCH_LIMIT: ${MEO_JOBS_BATCH_LIMIT:-10}
+      MEO_GEO_GRID_TASK_USD: ${MEO_GEO_GRID_TASK_USD:-}
+      MEO_GEO_GRID_TARIFF_REFERENCE: ${MEO_GEO_GRID_TARIFF_REFERENCE:-}
       MEO_JOBS_LEASE_SECONDS: ${MEO_JOBS_LEASE_SECONDS:-180}
       MEO_AI_DRAFT_STORE_DAILY_LIMIT: ${MEO_AI_DRAFT_STORE_DAILY_LIMIT:-20}
       MEO_AI_DRAFT_GLOBAL_DAILY_LIMIT: ${MEO_AI_DRAFT_GLOBAL_DAILY_LIMIT:-500}
@@ -62,6 +85,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # Community policies use auth.jwt(), which GoTrue creates before serving /health.
+      auth:
+        condition: service_healthy
     environment:
       PGHOST: db
       PGPORT: ${POSTGRES_PORT}
@@ -72,6 +98,26 @@ services:
       - ../../../supabase/migrations:/community/migrations:ro
       - ../migrate.sh:/community/migrate.sh:ro
     entrypoint: ["/bin/sh", "/community/migrate.sh"]
+
+  community-credentials:
+    build:
+      context: ../../..
+      dockerfile: deploy/self-hosted/credentials.Dockerfile
+    profiles: ["credentials"]
+    restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      DENO_DIR: /tmp/deno-cache
+      PGHOST: db
+      PGPORT: ${POSTGRES_PORT}
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      AI_CREDENTIALS_MASTER_KEY_V1: ${AI_CREDENTIALS_MASTER_KEY_V1:-}
+      AI_CREDENTIALS_MASTER_KEYS: ${AI_CREDENTIALS_MASTER_KEYS:-}
+      AI_CREDENTIALS_ACTIVE_KEY_VERSION: ${AI_CREDENTIALS_ACTIVE_KEY_VERSION:-1}
 
   community-seed:
     image: supabase/postgres:17.6.1.136
@@ -114,8 +160,12 @@ services:
         condition: service_completed_successfully
       functions:
         condition: service_healthy
-    ports:
-      - "${WEB_PORT:-3000}:8080"
 
 volumes:
   community-db-data:
+
+networks:
+  community-edge:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: nat

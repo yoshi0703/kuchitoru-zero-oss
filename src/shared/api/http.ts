@@ -66,7 +66,7 @@ export async function apiRequest<T>(
   }
 
   if (options.ownerAuth === true) {
-    const accessToken = runtimeConfig.isE2ETestMode
+    const accessToken = import.meta.env.DEV && runtimeConfig.isE2ETestMode
       ? 'e2e-owner-access-token'
       : ((await supabase?.auth.getSession()) ?? { data: { session: null } }).data.session?.access_token
     if (accessToken === undefined) {

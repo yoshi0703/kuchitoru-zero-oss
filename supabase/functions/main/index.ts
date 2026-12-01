@@ -1,6 +1,7 @@
 import * as jose from "jose";
 
 const COMMUNITY_FUNCTIONS = new Set([
+  "developer-api",
   "meo-api",
   "meo-jobs",
   "meo-workspace",
@@ -80,27 +81,58 @@ export function communityFunctionName(pathname: string): string | null {
 export function createMainHandler(input: {
   runtime: EdgeWorkerRuntime;
   env: Record<string, string>;
+  log?: (record: {
+    event: "edge_request";
+    route: string;
+    status: number;
+    durationMs: number;
+    outcome: "ok" | "client_error" | "server_error" | "worker_exception";
+  }) => void;
 }): (request: Request) => Promise<Response> {
   return async (request) => {
-    if (request.method !== "OPTIONS" && input.env.VERIFY_JWT === "true") {
+    const started = performance.now();
+    const pathname = new URL(request.url).pathname;
+    const serviceName = communityFunctionName(pathname);
+    const finish = (response: Response, workerException = false) => {
+      const { status } = response;
+      const record = {
+        event: "edge_request" as const,
+        route: serviceName ?? "unmatched",
+        status,
+        durationMs: Math.round(performance.now() - started),
+        outcome: workerException
+          ? "worker_exception" as const
+          : status >= 500
+          ? "server_error" as const
+          : status >= 400
+          ? "client_error" as const
+          : "ok" as const,
+      };
+      if (input.log) input.log(record);
+      else if (status >= 500) console.error(JSON.stringify(record));
+      else console.info(JSON.stringify(record));
+      return response;
+    };
+    if (
+      request.method !== "OPTIONS" && input.env.VERIFY_JWT === "true" &&
+      serviceName !== "developer-api"
+    ) {
       let token: string;
       try {
         token = bearerToken(request);
       } catch {
-        return json(401, { msg: "Missing or invalid authorization" });
+        return finish(json(401, { msg: "Missing or invalid authorization" }));
       }
       if (!await validJwt(token, input.env)) {
-        return json(401, { msg: "Invalid JWT" });
+        return finish(json(401, { msg: "Invalid JWT" }));
       }
     }
 
-    const pathname = new URL(request.url).pathname;
     if (pathname === "/" || pathname === "") {
-      return json(400, { msg: "Missing function name" });
+      return finish(json(400, { msg: "Missing function name" }));
     }
-    const serviceName = communityFunctionName(pathname);
     if (!serviceName) {
-      return json(404, { msg: "Function not found" });
+      return finish(json(404, { msg: "Function not found" }));
     }
 
     const env = {
@@ -116,10 +148,9 @@ export function createMainHandler(input: {
         importMapPath: "/home/deno/functions/deno.json",
         envVars: Object.entries(env),
       });
-      return await worker.fetch(request);
-    } catch (error) {
-      console.error("Community function worker failed", error);
-      return json(500, { msg: "Function worker failed" });
+      return finish(await worker.fetch(request));
+    } catch {
+      return finish(json(500, { msg: "Function worker failed" }), true);
     }
   };
 }

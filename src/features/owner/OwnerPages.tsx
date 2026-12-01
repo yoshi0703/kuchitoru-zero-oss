@@ -46,8 +46,12 @@ import { Badge, Button, EmptyState, LoadingState, Notice, PageTitle, Panel } fro
 import { TurnstileWidget } from '../../shared/ui/TurnstileWidget'
 import { useAuth } from '../auth/auth-context'
 import { passwordMeetsRequirements } from '../auth/password-policy'
+import { GridSchedulePanel } from '../meo/GridSchedulePanel'
+import { feedbackComplaintsTitle } from '../feedback-complaints/copy'
 import { MEO_FEATURES, meoFeatureDefinition } from '../meo/feature-registry'
 import { meoFeatureCapabilitiesQueryOptions } from '../meo/meo-api'
+import { AiDailyCalls } from './AiDailyCalls'
+import { DashboardActions } from './DashboardActions'
 import { loadDashboardData, type DashboardSetupState } from './dashboard-data'
 import { MonthlySummaryPanel } from './MonthlySummaryPanel'
 import {
@@ -59,6 +63,7 @@ import {
   getInterviewHistory,
   getMonthlySummary,
   getOwnerStore,
+  getOwnerStores,
   getSurveyRevisions,
   revalidateAiConnection,
   selectAiModel,
@@ -150,6 +155,8 @@ export function DashboardPage() {
   const query = useQuery({
     queryKey: ['owner-dashboard', storeId],
     queryFn: () => loadDashboardData(storeId),
+    // Setup and status can change on other owner pages before Home remounts.
+    refetchOnMount: 'always',
   })
   if (query.isLoading) return <LoadingState label={text({ ja:'ホームを読み込んでいます', en:'Loading dashboard' })} />
   if (query.isError || !query.data) return <Notice tone="error">{text({ ja:'ホームを読み込めませんでした。', en:'Could not load the dashboard.' })}</Notice>
@@ -162,7 +169,8 @@ export function DashboardPage() {
 
   return (
     <div className="owner-page">
-      <PageTitle title={text({ ja:'ホーム', en:'Dashboard' })} />
+      <h1 className="dashboard-store-title">{store.name}</h1>
+      <DashboardActions storeId={storeId} />
       <MobileMeoRoadmap storeId={storeId} />
       <Fade asChild inView inViewOnce>
       <section className="metrics-section">
@@ -199,7 +207,7 @@ export function DashboardPage() {
 }
 
 function StoreSetupGate({ storeId, setup }: { storeId: string; setup: DashboardSetupState }) {
-  const { text } = useI18n()
+  const { text, formatNumber } = useI18n()
   const items = [
     {
       key: 'store',
@@ -211,7 +219,7 @@ function StoreSetupGate({ storeId, setup }: { storeId: string; setup: DashboardS
     },
     {
       key: 'survey',
-      title: text({ ja:'アンケート編集', en:'Survey editing' }),
+      title: text({ ja:'アンケート編集', en:'Edit survey' }),
       description: text({ ja:'内容を確認して、一度保存してください', en:'Review the survey and save it once' }),
       complete: setup.surveyEditingComplete,
       to: ownerStorePath(storeId, '/survey'),
@@ -219,11 +227,17 @@ function StoreSetupGate({ storeId, setup }: { storeId: string; setup: DashboardS
     },
   ]
 
+  const completedCount = items.filter((item) => item.complete).length
+  const nextItem = items.find((item) => !item.complete)
+
   return (
     <div className="owner-page owner-page--setup-gate">
       <section className="dashboard-setup-gate" aria-labelledby="dashboard-setup-gate-title">
         <header className="dashboard-setup-gate__header">
-          <span className="dashboard-setup-gate__eyebrow">{text({ ja:'はじめに', en:'Get started' })}</span>
+          <span className="dashboard-setup-gate__eyebrow">{text({
+            ja: `${formatNumber(items.length)}項目中${formatNumber(completedCount)}項目が完了`,
+            en: `${formatNumber(completedCount)} of ${formatNumber(items.length)} complete`,
+          })}</span>
           <h1 id="dashboard-setup-gate-title">{text({ ja:'初期設定を完了してください', en:'Complete your initial setup' })}</h1>
           <p>{text({ ja:'この店舗のホームを表示するには、次の2つの設定が必要です。', en:'Complete these two settings to view this store dashboard.' })}</p>
         </header>
@@ -234,13 +248,20 @@ function StoreSetupGate({ storeId, setup }: { storeId: string; setup: DashboardS
               <Link className="dashboard-setup-gate__item" data-complete={item.complete} key={item.key} to={item.to}>
                 <span className="dashboard-setup-gate__icon"><Icon aria-hidden="true" /></span>
                 <span className="dashboard-setup-gate__copy"><strong>{item.title}</strong><small>{item.description}</small></span>
-                <span className="dashboard-setup-gate__status">{item.complete ? <><CheckCircle2 aria-hidden="true" />{text({ ja:'完了', en:'Complete' })}</> : text({ ja:'設定する', en:'Set up' })}</span>
+                <span className="dashboard-setup-gate__status">
+                  {item.complete
+                    ? <><CheckCircle2 aria-hidden="true" />{text({ ja:'完了', en:'Complete' })}</>
+                    : item === nextItem
+                      ? text({ ja:'次に設定', en:'Next step' })
+                      : text({ ja:'未完了', en:'To do' })}
+                </span>
                 <ChevronRight className="dashboard-setup-gate__chevron" aria-hidden="true" />
               </Link>
             )
           })}
         </nav>
       </section>
+      <DashboardActions storeId={storeId} setup />
     </div>
   )
 }
@@ -392,6 +413,11 @@ function InterviewsPageForStore({ storeId }: { storeId: string }) {
   const canExport = Boolean(data?.rows.length) && !query.isError
   return (
     <div className="owner-page"><PageTitle title={text({ ja:'回答履歴', en:'Response history' })} action={<div className="button-group"><Button data-testid="analysis-download" variant="secondary" busy={exporting} disabled={!canExport} onClick={() => void exportJson()}><FileText />{text({ ja:'JSONをダウンロード', en:'Download JSON' })}</Button><Button data-testid="csv-download" busy={exporting} disabled={!canExport} onClick={() => void exportCsv()}><FileDown />{text({ ja:'CSVをダウンロード', en:'Download CSV' })}</Button></div>} />
+      <div>
+        <Link className="button button--secondary" to={ownerStorePath(storeId, '/interviews/complaints')}>
+          {text(feedbackComplaintsTitle)}
+        </Link>
+      </div>
       {exportError ? <Notice tone="error">{exportError}</Notice> : null}
       {query.isLoading ? <LoadingState label={text({ ja:'回答履歴を読み込んでいます', en:'Loading response history' })} /> : query.isError || !data ? <DataLoadError title={text({ ja:'回答履歴を取得できませんでした', en:'Could not load response history' })} description={text({ ja:'通信状況を確認して、もう一度お試しください。回答が0件という意味ではありません。', en:'Check your connection and try again. This does not mean there are no responses.' })} onRetry={() => void query.refetch()} /> : data.rows.length === 0 ? <EmptyState title={text({ ja:'まだ回答はありません', en:'No responses yet' })} action={<Link className="button button--primary" to={ownerStorePath(storeId, '/qr')}>{text({ ja:'回答を集める準備をする', en:'Get ready to collect responses' })}</Link>} /> : <div className="owner-motion-wrapper"><Fade inView inViewOnce><Panel className="table-panel"><InterviewTable rows={data.rows} /></Panel></Fade><Fade inView inViewOnce delay={70}><div className="pagination"><Button variant="secondary" disabled={previous.length === 0} onClick={() => { const copy=[...previous]; setCursor(copy.pop()); setPrevious(copy) }}>{text({ ja:'前へ', en:'Previous' })}</Button><Button variant="secondary" disabled={!data.nextCursor} onClick={() => { setPrevious((value) => [...value,cursor]); setCursor(data.nextCursor ?? undefined) }}>{text({ ja:'次へ', en:'Next' })}</Button></div></Fade></div>}
     </div>
@@ -454,6 +480,14 @@ function StorePageForStore({ storeId }: { storeId: string }) {
   return <StoreEditor key={storeId} storeId={storeId} store={query.data} />
 }
 
+function StoreGridSchedule({ storeId }: { storeId: string }) {
+  const { data: stores } = useQuery({ queryKey: ['owner-stores'], queryFn: getOwnerStores })
+  const store = stores?.find((record) => record.id === storeId)
+  if (!store || store.is_owned === false || (store.access_role && store.access_role !== 'owner')) return null
+
+  return <GridSchedulePanel mode="manage" storeId={storeId} />
+}
+
 function StoreEditor({ storeId, store }: { storeId: string; store: StoreRecord }) {
   const { locale, text } = useI18n()
   const storeSchema = createStoreSchema(locale)
@@ -483,6 +517,7 @@ function StoreEditor({ storeId, store }: { storeId: string; store: StoreRecord }
     <Fade asChild inView inViewOnce><section className="panel"><form className="form-stack" onSubmit={form.handleSubmit(async (values) => { await persistStore(values).catch(() => undefined) })}>
       {message ? <Notice tone={messageTone}>{message}</Notice> : null}<label>{text({ ja:'店舗名', en:'Store name' })}<input {...form.register('name')} /></label><label>{text({ ja:'業種', en:'Industry' })}<input {...form.register('industry')} /></label><label>{text({ ja:'住所', en:'Address' })}<input {...form.register('address')} /></label><label>{text({ ja:'店舗説明', en:'Store description' })}<textarea rows={4} {...form.register('description')} /></label><label>{text({ ja:'Webサイト', en:'Website' })}<input type="url" {...form.register('websiteUrl')} /></label><label>{text({ ja:'ウェルカムメッセージ', en:'Welcome message' })}<textarea rows={3} {...form.register('welcomeMessage')} /></label><label>{text({ ja:'終了メッセージ', en:'Closing message' })}<textarea rows={3} {...form.register('closingMessage')} /></label><label>{text({ ja:'Google口コミ投稿URL', en:'Google review URL' })}<input type="url" placeholder="https://g.page/r/.../review" {...form.register('googleReviewUrl')} /></label>{form.formState.errors.googleReviewUrl ? <span className="field-error">{form.formState.errors.googleReviewUrl.message}</span> : null}<p className="field-help">{text({ ja:'公開に必要です。Googleの口コミ投稿画面を開くURLを登録します。', en:'Required for publication. Enter the URL that opens the Google review form.' })}</p><label>{text({ ja:'GoogleマップのPlace ID', en:'Google Maps Place ID' })}<input placeholder="ChIJ..." autoCapitalize="none" autoCorrect="off" {...form.register('googlePlaceId')} /></label>{form.formState.errors.googlePlaceId ? <span className="field-error">{form.formState.errors.googlePlaceId.message}</span> : null}<p className="field-help">{text({ ja:'口コミ文の確認後にGoogleマップを開くために使います。', en:'Used to open Google Maps after the review text is confirmed.' })}</p><a className="button button--secondary" href="https://developers.google.com/maps/documentation/javascript/examples/places-placeid-finder" target="_blank" rel="noopener noreferrer"><ExternalLink/>{text({ ja:'Place IDを検索する', en:'Find a Place ID' })}</a><Button type="submit" busy={form.formState.isSubmitting}>{text({ ja:'保存する', en:'Save' })}</Button>
     </form></section></Fade>
+    <StoreGridSchedule storeId={storeId} />
   </div>
 }
 
@@ -514,6 +549,9 @@ function AiConnectionPageForStore({ storeId }: { storeId: string }) {
   const statusLabel=(status:AiConnectionPresentationStatus)=>({active:copy.active,connected:copy.connected,disconnected:copy.disconnected})[status]
   const providerSettingLabel=(provider:AiProviderName)=>text({ja:`${aiProviderLabel(provider, locale)}の設定を開く`,en:`Open ${aiProviderLabel(provider, locale)} settings`})
   const localizedError=(caught:unknown,fallback:string)=>{
+    if(caught instanceof ApiError && caught.code === 'AI_BYOK_DAILY_LIMIT_REACHED') {
+      return text({ja:'この店舗のAI利用は1日の上限に達しました。',en:'This store has reached its daily AI call limit.'})
+    }
     if(!(caught instanceof Error)||!caught.message)return fallback
     const known:Record<string,string>={
       '処理できませんでした。':copy.genericFailure,
@@ -543,8 +581,8 @@ function AiConnectionPageForStore({ storeId }: { storeId: string }) {
   const hasActiveConnection=activeProvider!==undefined
   useEffect(()=>{connections.forEach((connection)=>form.setValue(`models.${connection.provider}`,aiModelFor(connection.provider,connection.model,locale).id));if(!initializedProvider.current&&query.data!==undefined&&activeQuery.isSuccess){setEditingProvider(activeQuery.data?.provider??connections[0]?.provider??'openai');initializedProvider.current=true}},[activeQuery.data?.provider,activeQuery.isSuccess,connections,form,locale,query.data])
   const refresh=()=>{void queryClient.invalidateQueries({queryKey:['ai-connections',storeId]});void queryClient.invalidateQueries({queryKey:['ai-connection',storeId]})}
-  const runAction=async(action:()=>Promise<unknown>,success:string,actionId:string)=>{if(pendingAction)return;setError('');setMessage('');setPendingAction(actionId);try{await action();setMessage(success);refresh()}catch(caught){setError(localizedError(caught,copy.genericFailure))}finally{setPendingAction(null)}}
-  const saveProvider=async(provider:AiProviderName)=>{if(pendingAction)return;setError('');setMessage('');const apiKey=form.getValues(`apiKeys.${provider}`).trim();if(apiKey.length<12){setError(copy.invalidKey);return}const model=aiModelFor(provider,form.getValues(`models.${provider}`),locale);const activate=!hasActiveConnection;setPendingAction(`${provider}:save`);try{await validateAndSaveAiConnection(storeId,{provider,model:model.id,apiKey,activate});form.setValue(`apiKeys.${provider}`,'',{shouldDirty:false,shouldValidate:false});setVisibleProviders((current)=>({...current,[provider]:false}));setMessage(text({ja:`${aiProviderLabel(provider, locale)}のAPIキーを保存${activate?'し、使用中に設定':''}しました。`,en:`Saved the ${aiProviderLabel(provider, locale)} API key${activate?' and made it active':''}.`}));refresh()}catch(caught){setError(localizedError(caught,copy.saveFailed))}finally{setPendingAction(null)}}
+  const runAction=async(action:()=>Promise<unknown>,success:string,actionId:string)=>{if(pendingAction)return;setError('');setMessage('');setPendingAction(actionId);try{await action();setMessage(success);refresh()}catch(caught){setError(localizedError(caught,copy.genericFailure))}finally{setPendingAction(null);void queryClient.invalidateQueries({queryKey:['owner-ai-daily-calls']})}}
+  const saveProvider=async(provider:AiProviderName)=>{if(pendingAction)return;setError('');setMessage('');const apiKey=form.getValues(`apiKeys.${provider}`).trim();if(apiKey.length<12){setError(copy.invalidKey);return}const model=aiModelFor(provider,form.getValues(`models.${provider}`),locale);const activate=!hasActiveConnection;setPendingAction(`${provider}:save`);try{await validateAndSaveAiConnection(storeId,{provider,model:model.id,apiKey,activate});form.setValue(`apiKeys.${provider}`,'',{shouldDirty:false,shouldValidate:false});setVisibleProviders((current)=>({...current,[provider]:false}));setMessage(text({ja:`${aiProviderLabel(provider, locale)}のAPIキーを保存${activate?'し、使用中に設定':''}しました。`,en:`Saved the ${aiProviderLabel(provider, locale)} API key${activate?' and made it active':''}.`}));refresh()}catch(caught){setError(localizedError(caught,copy.saveFailed))}finally{setPendingAction(null);void queryClient.invalidateQueries({queryKey:['owner-ai-daily-calls']})}}
   const editingConnection=connectionsByProvider.get(editingProvider)
   const editingDisclosure=providerCatalog[editingProvider]
   const editingVisible=visibleProviders[editingProvider]===true
@@ -577,7 +615,7 @@ function AiConnectionPageForStore({ storeId }: { storeId: string }) {
       </div>
     </form></Fade>
   </>
-  return <div className="owner-page ai-settings-page"><h1 className="sr-only">{copy.title}</h1>{providerSettings}</div>
+  return <div className="owner-page ai-settings-page"><h1 className="sr-only">{copy.title}</h1>{providerSettings}<AiDailyCalls storeId={storeId} /></div>
 }
 
 export function AccountPage() {
@@ -651,6 +689,7 @@ export function AccountPage() {
       </section>
       <section className="panel account-theme-panel"><div><h2>{copy.display}</h2></div><ThemeSwitcher /></section>
       <section className="panel account-theme-panel" aria-labelledby="account-language-heading"><div><h2 id="account-language-heading">{text({ja:'言語',en:'Language'})}</h2><p className="field-help">{text({ja:'アプリで使用する言語',en:'Language used in the app'})}</p></div><div role="group" aria-label={text({ja:'言語を選択',en:'Choose language'})}><Button variant="secondary" aria-pressed={locale==='ja'} disabled={languagePending!==null} busy={languagePending==='ja'} onClick={()=>void changeLanguage('ja')}>日本語</Button><Button variant="secondary" aria-pressed={locale==='en'} disabled={languagePending!==null} busy={languagePending==='en'} onClick={()=>void changeLanguage('en')}>English</Button></div>{languageError?<Notice tone="error">{languageError}</Notice>:null}</section>
+      <section className="panel account-action-panel"><h2>{text({ ja: '開発者APIトークン', en: 'Developer API tokens' })}</h2><Link className="button button--secondary" to="/account/developer-tokens">{text({ ja: 'トークンを管理', en: 'Manage tokens' })}</Link></section>
       <section className="panel account-logout-panel account-action-panel"><h2>{copy.logout}</h2><Button variant="secondary" onClick={()=>void signOut().then(()=>navigate('/login')).catch((caught:unknown)=>setError(locale==='ja'&&caught instanceof Error?caught.message:copy.logoutFailed))}>{copy.logout}</Button></section>
     </Fades>
     <Panel className={confirming ? 'danger-zone danger-zone--confirming' : 'danger-zone account-action-panel'}>

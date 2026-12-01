@@ -1,3 +1,4 @@
+import { runByokProviderCall } from "../_shared/byok-daily-calls.ts";
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import type {
@@ -68,6 +69,11 @@ type PublicRepository = Pick<
   | "validateSession"
   | "sessionResume"
   | "claimTurn"
+  | "withdrawDeveloperConsent"
+  | "withdrawFeedbackWebhook"
+  | "withdrawComplaintConsent"
+  | "withdrawReviewParticipation"
+  | "feedbackWebhookOffer"
   | "claimReview"
   | "completeReviewResult"
   | "claimRewrite"
@@ -365,6 +371,25 @@ async function rejectGeneration(
   // Each client retry uses a fresh operation id, so this private operation
   // ledger retains every failed attempt and its specific internal reason.
   await repository.failOperation(operationId, errorCode).catch(() => undefined);
+  if (errorCode === "AI_BYOK_DAILY_LIMIT_REACHED") {
+    throw appError(
+      errorCode,
+      "口コミ文の作成は1日の上限に達しました。",
+      429,
+      false,
+      true,
+    );
+  }
+  if (errorCode === "AI_PROVIDER_RATE_LIMITED") {
+    throw new AppError({
+      code: errorCode,
+      message: "AIの利用が集中しています。時間をおいてお試しください。",
+      status: 429,
+      retryable: true,
+      retryAfter: 60,
+      answerSaved: true,
+    });
+  }
   throw publicGenerationError();
 }
 
@@ -374,6 +399,44 @@ export function createPublicInterviewApp(
   const app = new Hono<AppEnv>();
   configureHttp(app, dependencies.allowedOrigins);
   app.use("/public-interview/*", dependencies.authMiddleware);
+
+  for (
+    const [purpose, withdraw, invalidMessage] of [
+      [
+        "feedback",
+        "withdrawDeveloperConsent",
+        "共有停止リンクを確認してください。",
+      ],
+      [
+        "webhook",
+        "withdrawFeedbackWebhook",
+        "通知停止リンクを確認してください。",
+      ],
+      [
+        "complaint",
+        "withdrawComplaintConsent",
+        "店舗改善への同意の取り消しリンクを確認してください。",
+      ],
+      [
+        "review",
+        "withdrawReviewParticipation",
+        "口コミ下書きへの同意の取り消しリンクを確認してください。",
+      ],
+    ] as const
+  ) {
+    app.post(`/public-interview/${purpose}-consent/withdraw`, async (c) => {
+      const body = await readJsonObject(c, 512);
+      if (
+        typeof body.receipt !== "string" || !/^[a-f0-9]{64}$/.test(body.receipt)
+      ) {
+        throw appError("INVALID_CONSENT_RECEIPT", invalidMessage, 400);
+      }
+      const withdrawn = await dependencies.repository(c)[withdraw](
+        await sha256Hex(body.receipt),
+      );
+      return success(c, { withdrawn });
+    });
+  }
 
   app.get("/public-interview/stores/:slug", async (c) => {
     const publicSlug = requireString(c.req.param("slug"), {
@@ -469,12 +532,18 @@ export function createPublicInterviewApp(
         );
       }
       const replayedConfig = revisionConfig(snapshot);
+      const feedbackWebhookDisclosure = await repository.feedbackWebhookOffer?.(
+        sessionId,
+        tokenHash,
+        false,
+      ).catch(() => null);
       return success(c, {
         sessionId,
         sessionToken,
         expiresAt: replay.expires_at,
         surveyConfig: replayedConfig,
         surveyRevision: replayedConfig.revision,
+        ...(feedbackWebhookDisclosure ? { feedbackWebhookDisclosure } : {}),
       });
     }
 
@@ -527,20 +596,27 @@ export function createPublicInterviewApp(
       shownSurveyDefinition,
       dependencies.surveyRandom,
     );
+    const actualTokenHash = await sha256Hex(actualSessionToken);
     const snapshot = await repository.bindInterviewSurveySnapshot(
       actualSessionId,
-      await sha256Hex(actualSessionToken),
+      actualTokenHash,
       shownSurveyRevision,
       resolved.selection,
       resolved.config,
     );
     const snapshotConfig = revisionConfig(snapshot);
+    const feedbackWebhookDisclosure = await repository.feedbackWebhookOffer?.(
+      actualSessionId,
+      actualTokenHash,
+      result.replayed === false,
+    ).catch(() => null);
     return success(c, {
       sessionId: actualSessionId,
       sessionToken: actualSessionToken,
       expiresAt: result.expires_at,
       surveyConfig: snapshotConfig,
       surveyRevision: snapshotConfig.revision,
+      ...(feedbackWebhookDisclosure ? { feedbackWebhookDisclosure } : {}),
     }, 201);
   });
 
@@ -556,6 +632,13 @@ export function createPublicInterviewApp(
       sessionId,
       authentication.hash,
     );
+    const feedbackWebhookDisclosure = result.interview_complete === true
+      ? null
+      : await repository.feedbackWebhookOffer?.(
+        sessionId,
+        authentication.hash,
+        false,
+      ).catch(() => null);
     const nextKind = result.next_kind;
     const next = nextKind === "conversation"
       ? {
@@ -582,6 +665,7 @@ export function createPublicInterviewApp(
           surveyRevision: surveyRevision(snapshot.survey_revision),
         }
         : {}),
+      ...(feedbackWebhookDisclosure ? { feedbackWebhookDisclosure } : {}),
       next,
     });
   });
@@ -660,6 +744,83 @@ export function createPublicInterviewApp(
       p_visit_frequency: validated.visitFrequency,
     };
 
+    function writtenChoice(value: unknown) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return;
+      const choice = value as JsonObject;
+      if (choice.version !== 1 || choice.allow !== true) return;
+      const answers = validated.structuredAnswers.answers as Record<
+        string,
+        SurveyAnswer
+      >;
+      const nominated = typeof choice.questionId === "string" &&
+          Object.hasOwn(answers, choice.questionId)
+        ? answers[choice.questionId]
+        : undefined;
+      const shareable = nominated &&
+        (nominated.type === "short_text" || nominated.type === "long_text") &&
+        typeof nominated.value === "string" &&
+        !/(?:https?:\/\/|www\.|[^\s@]+@[^\s@]+\.[^\s@]+|(?:\d[ .()-]?){8,}|google maps|google business profile)/iu
+          .test(nominated.value);
+      return { questionId: shareable ? choice.questionId : null, choice };
+    }
+
+    const developer = writtenChoice(body.developerConsent);
+    let receipt: string | undefined;
+    let reviewReceipt: string | undefined;
+    if (developer && (developer.questionId || validated.rating !== null)) {
+      receipt = await dependencies.secretDeriver.subjectHash(
+        "session",
+        `developer-consent:v1:${sessionId}:${authentication.raw}`,
+      );
+      params.p_withdrawal_hash = await sha256Hex(receipt);
+      params.p_question_id = developer.questionId;
+      params.p_review_participation = developer.questionId !== null &&
+        developer.choice.reviewParticipation === true;
+      if (params.p_review_participation === true) {
+        reviewReceipt = await dependencies.secretDeriver.subjectHash(
+          "session",
+          `review-participation:v1:${sessionId}:${authentication.raw}`,
+        );
+        params.p_review_withdrawal_hash = await sha256Hex(reviewReceipt);
+      }
+    }
+
+    const complaint = writtenChoice(body.complaintConsent);
+    let complaintReceipt: string | undefined;
+    if (complaint?.questionId) {
+      complaintReceipt = await dependencies.secretDeriver.subjectHash(
+        "session",
+        `complaint-consent:v1:${sessionId}:${authentication.raw}`,
+      );
+      params.p_complaint_withdrawal_hash = await sha256Hex(complaintReceipt);
+      params.p_complaint_question_id = complaint.questionId;
+      params.p_withdrawal_hash ??= null;
+      params.p_question_id ??= null;
+      params.p_review_participation ??= false;
+    }
+    const webhookChoice = body.webhookConsent;
+    let webhookReceipt: string | undefined;
+    if (
+      webhookChoice && typeof webhookChoice === "object" &&
+      !Array.isArray(webhookChoice)
+    ) {
+      const choice = webhookChoice as JsonObject;
+      if (
+        choice.allow === true && choice.version === 1 &&
+        typeof choice.disclosureId === "string" &&
+        /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(
+          choice.disclosureId,
+        )
+      ) {
+        const disclosureId = choice.disclosureId.toLowerCase();
+        webhookReceipt = await dependencies.secretDeriver.subjectHash(
+          "session",
+          `webhook-feedback-consent:v1:${sessionId}:${disclosureId}:${authentication.raw}`,
+        );
+        params.p_webhook_disclosure_id = disclosureId;
+        params.p_webhook_withdrawal_hash = await sha256Hex(webhookReceipt);
+      }
+    }
     const claim = await repository.claimTurn(params);
     const turnCount = numeric(claim.ai_turn_count);
     return success(c, {
@@ -667,6 +828,18 @@ export function createPublicInterviewApp(
       turnCount,
       maxTurns: MAX_TURNS,
       next: { kind: "ready_for_review" },
+      ...(receipt && claim.developer_consent_saved === true
+        ? { withdrawalReceipt: receipt }
+        : {}),
+      ...(webhookReceipt && claim.webhook_consent_saved === true
+        ? { webhookWithdrawalReceipt: webhookReceipt }
+        : {}),
+      ...(complaintReceipt && claim.complaint_consent_saved === true
+        ? { complaintWithdrawalReceipt: complaintReceipt }
+        : {}),
+      ...(reviewReceipt && claim.review_participation_saved === true
+        ? { reviewWithdrawalReceipt: reviewReceipt }
+        : {}),
     });
   });
 
@@ -737,7 +910,19 @@ export function createPublicInterviewApp(
         sessionId,
         operation: "review_generation",
         requestId: c.get("requestId"),
-      });
+      }, (dispatch) =>
+        runByokProviderCall(
+          c.var.supabaseContext,
+          storeId,
+          operationId,
+          {
+            scope: "review",
+            sessionId,
+            tokenHash: authentication.hash,
+            credential: resolvedGeneration.credential.value,
+          },
+          dispatch,
+        ));
       return success(
         c,
         reviewResponse(
@@ -872,7 +1057,19 @@ export function createPublicInterviewApp(
         operation: "review_rewrite",
         requestId: c.get("requestId"),
         currentReview,
-      });
+      }, (dispatch) =>
+        runByokProviderCall(
+          c.var.supabaseContext,
+          storeId,
+          operationId,
+          {
+            scope: "rewrite",
+            sessionId,
+            tokenHash: authentication.hash,
+            credential: resolvedGeneration.credential.value,
+          },
+          dispatch,
+        ));
       return success(
         c,
         reviewResponse(

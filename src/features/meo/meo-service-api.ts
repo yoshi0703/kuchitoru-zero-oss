@@ -190,6 +190,13 @@ export function disconnectMeoProvider(storeId: string, provider: MeoExternalProv
   })
 }
 
+export function eraseGoogleBusinessData(storeId: string): Promise<{ erased: true }> {
+  return apiRequest(storePath(storeId, '/connections/google_business/data'), {
+    method: 'DELETE',
+    ownerAuth: true,
+  })
+}
+
 export function createReviewReplyDraft(
   storeId: string,
   input: {

@@ -136,6 +136,7 @@ export function LandingPage() {
               <p className="landing__microcopy">{text({ ja: '自分の環境に導入して運用できます。', en: 'Deploy and run it in your own environment.' })}</p>
               <div className="button-row">
                 <Link className="button button--primary landing__primary-cta" to="/register">{text({ ja: 'アカウントを作成', en: 'Create account' })} <ArrowRight aria-hidden="true" /></Link>
+                <a className="button button--secondary" href={`/demo/index.html?lang=${locale}`}>{text({ ja: 'サンプルデータで試す', en: 'Try the synthetic demo' })}</a>
               </div>
             </div>
             <div className="landing__hero-visual" aria-label={text({ ja: 'QRアンケートからお客様の声を集める流れ', en: 'Collecting customer feedback through a QR survey' })}>

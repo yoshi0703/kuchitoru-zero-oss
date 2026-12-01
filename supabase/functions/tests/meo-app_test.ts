@@ -153,7 +153,7 @@ Deno.test("hidden feature fails closed before deterministic draft generation", a
   assertEquals(payload.error.code, "FEATURE_HIDDEN");
 });
 
-Deno.test("hidden Google features block OAuth before state creation", async () => {
+Deno.test("GBP OAuth stays off when the feature is hidden", async () => {
   let stateCreations = 0;
   const response = await app(
     {},
@@ -174,10 +174,11 @@ Deno.test("hidden Google features block OAuth before state creation", async () =
       },
     },
   );
-  assertEquals(response.status, 404);
-  assertEquals(stateCreations, 0);
+  assertEquals(response.status, 403);
   const payload = await response.json();
-  assertEquals(payload.error.code, "FEATURE_HIDDEN");
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
+  assertEquals(stateCreations, 0);
 });
 
 Deno.test("paused Instagram feature blocks OAuth before state creation", async () => {
@@ -211,8 +212,8 @@ Deno.test("OAuth start binds the stored state to the initiating browser challeng
   const saved: JsonObject[] = [];
   const response = await app(
     {
-      google: {
-        clientId: "client",
+      instagram: {
+        appId: "client",
         redirectUri: "https://api.example.test/callback",
         client: {},
       },
@@ -224,7 +225,7 @@ Deno.test("OAuth start binds the stored state to the initiating browser challeng
       },
     }),
   ).request(
-    `/meo-api/v1/stores/${storeId}/connections/google_business/start`,
+    `/meo-api/v1/stores/${storeId}/connections/instagram/start`,
     {
       method: "POST",
       headers: {
@@ -243,8 +244,8 @@ Deno.test("provider quota rejects OAuth abuse before creating another state", as
   let stateCreations = 0;
   const response = await app(
     {
-      google: {
-        clientId: "client",
+      instagram: {
+        appId: "client",
         redirectUri: "https://api.example.test/callback",
         client: {},
       },
@@ -262,7 +263,7 @@ Deno.test("provider quota rejects OAuth abuse before creating another state", as
       },
     }),
   ).request(
-    `/meo-api/v1/stores/${storeId}/connections/google_business/start`,
+    `/meo-api/v1/stores/${storeId}/connections/instagram/start`,
     {
       method: "POST",
       headers: {
@@ -279,7 +280,7 @@ Deno.test("provider quota rejects OAuth abuse before creating another state", as
   assertEquals(payload.error.code, "PROVIDER_RATE_LIMITED");
 });
 
-Deno.test("manual GBP health requires an idempotency key before persistence", async () => {
+Deno.test("Manual GBP diagnosis without a key is paused before persistence", async () => {
   let saves = 0;
   const response = await app(
     {},
@@ -309,12 +310,14 @@ Deno.test("manual GBP health requires an idempotency key before persistence", as
     }),
   });
 
-  assertEquals(response.status, 400);
-  assertEquals((await response.json()).error.code, "IDEMPOTENCY_KEY_REQUIRED");
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
   assertEquals(saves, 0);
 });
 
-Deno.test("manual GBP health persists the bounded result and returns the database readback", async () => {
+Deno.test("Manual GBP diagnosis with a key is paused before persistence", async () => {
   const saves: JsonObject[] = [];
   const response = await app(
     {},
@@ -352,21 +355,14 @@ Deno.test("manual GBP health persists the bounded result and returns the databas
     }),
   });
 
-  assertEquals(response.status, 200);
+  assertEquals(response.status, 403);
   const payload = await response.json();
-  assertEquals(saves.length, 1);
-  assertEquals(saves[0]?.actorId, ownerId);
-  assertEquals(saves[0]?.storeId, storeId);
-  assert(/^[0-9a-f]{64}$/.test(String(saves[0]?.keyHash)));
-  assert(/^[0-9a-f]{64}$/.test(String(saves[0]?.requestHash)));
-  assertEquals(payload.data, {
-    source: "manual",
-    diagnosedAt,
-    result: saves[0]?.result,
-  });
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
+  assertEquals(saves, []);
 });
 
-Deno.test("manual GBP health returns an exact persisted replay", async () => {
+Deno.test("Previously persisted manual GBP diagnosis cannot be replayed", async () => {
   const response = await app(
     {},
     repository({
@@ -401,15 +397,13 @@ Deno.test("manual GBP health returns an exact persisted replay", async () => {
     }),
   });
 
-  assertEquals(response.status, 200);
-  assertEquals((await response.json()).data, {
-    source: "manual",
-    diagnosedAt,
-    result: replayedHealthResult,
-  });
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
 });
 
-Deno.test("manual GBP health maps a same-key payload conflict", async () => {
+Deno.test("Manual GBP diagnosis is paused regardless of a reused key", async () => {
   const response = await app(
     {},
     repository({
@@ -440,21 +434,25 @@ Deno.test("manual GBP health maps a same-key payload conflict", async () => {
     }),
   });
 
-  assertEquals(response.status, 409);
-  assertEquals((await response.json()).error.code, "IDEMPOTENCY_CONFLICT");
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
 });
 
-Deno.test("latest GBP health returns null when no saved result exists", async () => {
+Deno.test("Latest GBP diagnosis endpoint is paused when there is no stored result", async () => {
   const response = await app().request(
     `/meo-api/v1/stores/${storeId}/health/latest`,
     { headers: { Origin: origin } },
   );
 
-  assertEquals(response.status, 200);
-  assertEquals((await response.json()).data, null);
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
 });
 
-Deno.test("latest GBP health returns one bounded saved result", async () => {
+Deno.test("Latest stored GBP diagnosis is withheld", async () => {
   const diagnosedAt = "2026-08-12T12:34:56.000Z";
   const response = await app(
     {},
@@ -470,15 +468,13 @@ Deno.test("latest GBP health returns one bounded saved result", async () => {
     headers: { Origin: origin },
   });
 
-  assertEquals(response.status, 200);
-  assertEquals((await response.json()).data, {
-    source: "manual",
-    diagnosedAt,
-    result: replayedHealthResult,
-  });
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
 });
 
-Deno.test("connected GBP health requires an idempotency key before claiming usage", async () => {
+Deno.test("Connected GBP diagnosis without a key cannot claim usage", async () => {
   let claims = 0;
   const response = await app(
     {},
@@ -494,12 +490,14 @@ Deno.test("connected GBP health requires an idempotency key before claiming usag
     body: JSON.stringify({ useConnection: true }),
   });
 
-  assertEquals(response.status, 400);
-  assertEquals((await response.json()).error.code, "IDEMPOTENCY_KEY_REQUIRED");
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
   assertEquals(claims, 0);
 });
 
-Deno.test("connected GBP health exact replay returns the same bounded result without Google or settlement", async () => {
+Deno.test("Stored connected GBP diagnosis replay stays paused", async () => {
   let googleCalls = 0;
   let settlements = 0;
   const response = await app(
@@ -540,17 +538,15 @@ Deno.test("connected GBP health exact replay returns the same bounded result wit
     body: JSON.stringify({ useConnection: true }),
   });
 
-  assertEquals(response.status, 200);
-  assertEquals((await response.json()).data, {
-    source: "google_business",
-    diagnosedAt,
-    result: replayedHealthResult,
-  });
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
   assertEquals(googleCalls, 0);
   assertEquals(settlements, 0);
 });
 
-Deno.test("connected GBP health rejects a same-key payload conflict before Google", async () => {
+Deno.test("Connected GBP diagnosis with a reused key stays paused", async () => {
   let googleCalls = 0;
   const response = await app(
     {
@@ -579,18 +575,15 @@ Deno.test("connected GBP health rejects a same-key payload conflict before Googl
     body: JSON.stringify({ useConnection: true }),
   });
 
-  assertEquals(response.status, 409);
-  assertEquals((await response.json()).error.code, "IDEMPOTENCY_CONFLICT");
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
   assertEquals(googleCalls, 0);
 });
 
 for (
-  const [status, expectedCode] of [
-    ["processing", "HEALTH_DIAGNOSIS_IN_PROGRESS"],
-    ["failed", "HEALTH_DIAGNOSIS_PREVIOUSLY_FAILED"],
-    ["attention_required", "HEALTH_DIAGNOSIS_ATTENTION_REQUIRED"],
-    ["expired", "HEALTH_DIAGNOSIS_RESULT_EXPIRED"],
-  ] as const
+  const status of ["processing", "failed", "attention_required", "expired"]
 ) {
   Deno.test(`connected GBP health ${status} replay never calls Google`, async () => {
     let googleCalls = 0;
@@ -626,13 +619,13 @@ for (
       body: JSON.stringify({ useConnection: true }),
     });
 
-    assertEquals(response.status, status === "expired" ? 410 : 409);
-    assertEquals((await response.json()).error.code, expectedCode);
+    assertEquals(response.status, 403);
+    assertEquals((await response.json()).error.code, "GBP_POLICY_DISABLED");
     assertEquals(googleCalls, 0);
   });
 }
 
-Deno.test("connected GBP health treats empty Google containers as missing and records readback success", async () => {
+Deno.test("GBP diagnosis cannot score or store empty Google containers", async () => {
   const settlements: JsonObject[] = [];
   const response = await app(
     {
@@ -732,37 +725,14 @@ Deno.test("connected GBP health treats empty Google containers as missing and re
     body: JSON.stringify({ useConnection: true }),
   });
 
-  assertEquals(response.status, 200);
+  assertEquals(response.status, 403);
   const payload = await response.json();
-  assertEquals(payload.data.source, "google_business");
-  assertEquals(payload.data.diagnosedAt, diagnosedAt);
-  const checks = payload.data.result.checks as JsonObject[];
-  for (
-    const [id, status] of [
-      ["description", "action"],
-      ["hours", "action"],
-      ["website", "warning"],
-      ["phone", "warning"],
-      ["category", "action"],
-      ["media", "action"],
-      ["posts", "action"],
-      ["review-replies", "action"],
-      ["recent-reviews", "action"],
-    ]
-  ) {
-    assertEquals(checks.find((check) => check.id === id)?.status, status);
-  }
-  assertEquals(settlements.length, 1);
-  assertEquals(
-    settlements[0]?.operationId,
-    "77777777-7777-4777-8777-777777777777",
-  );
-  assertEquals(settlements[0]?.outcome, "success");
-  assertEquals(settlements[0]?.safeErrorCode, null);
-  assertEquals(settlements[0]?.result, payload.data.result);
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
+  assertEquals(settlements, []);
 });
 
-Deno.test("GBP health fails closed when successful Google reads cannot be settled", async () => {
+Deno.test("GBP diagnosis stays paused before provider and settlement failures", async () => {
   const outcomes: string[] = [];
   const response = await app(
     {
@@ -822,15 +792,14 @@ Deno.test("GBP health fails closed when successful Google reads cannot be settle
     body: JSON.stringify({ useConnection: true }),
   });
 
-  assertEquals(response.status, 503);
-  assertEquals(
-    (await response.json()).error.code,
-    "PROVIDER_RESULT_SETTLEMENT_FAILED",
-  );
-  assertEquals(outcomes, ["success"]);
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
+  assertEquals(outcomes, []);
 });
 
-Deno.test("GBP health atomic result persistence failure is quarantined without a second settlement", async () => {
+Deno.test("GBP diagnosis never reaches scoring or result persistence", async () => {
   let providerCalls = 0;
   const settlements: JsonObject[] = [];
   const response = await app(
@@ -901,21 +870,15 @@ Deno.test("GBP health atomic result persistence failure is quarantined without a
     body: JSON.stringify({ useConnection: true }),
   });
 
-  assertEquals(response.status, 503);
-  assertEquals(
-    (await response.json()).error.code,
-    "PROVIDER_RESULT_SETTLEMENT_FAILED",
-  );
-  assertEquals(providerCalls, 4);
-  assertEquals(settlements.length, 1);
-  assertEquals(settlements[0]?.outcome, "success");
-  assertEquals(
-    (settlements[0]?.result as JsonObject)?.checks instanceof Array,
-    true,
-  );
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
+  assertEquals(providerCalls, 0);
+  assertEquals(settlements, []);
 });
 
-Deno.test("GBP health does not score incomplete paginated review metrics", async () => {
+Deno.test("GBP diagnosis does not score paginated review data under the policy", async () => {
   const response = await app(
     {
       credentialCipher: {
@@ -979,16 +942,13 @@ Deno.test("GBP health does not score incomplete paginated review metrics", async
     body: JSON.stringify({ useConnection: true }),
   });
 
-  assertEquals(response.status, 200);
-  const checks = (await response.json()).data.result.checks as JsonObject[];
-  for (const id of ["review-replies", "recent-reviews"]) {
-    const check = checks.find((candidate) => candidate.id === id);
-    assertEquals(check?.status, "unknown");
-    assertEquals(check?.nextAction, null);
-  }
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
 });
 
-Deno.test("GBP health does not score incomplete media or local post metrics", async () => {
+Deno.test("GBP diagnosis does not score paginated media or post data under the policy", async () => {
   const response = await app(
     {
       credentialCipher: {
@@ -1055,16 +1015,13 @@ Deno.test("GBP health does not score incomplete media or local post metrics", as
     body: JSON.stringify({ useConnection: true }),
   });
 
-  assertEquals(response.status, 200);
-  const checks = (await response.json()).data.result.checks as JsonObject[];
-  for (const id of ["media", "posts"]) {
-    const check = checks.find((candidate) => candidate.id === id);
-    assertEquals(check?.status, "unknown");
-    assertEquals(check?.nextAction, null);
-  }
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
 });
 
-Deno.test("GBP health provider failure is isolated to a safe failed usage record", async () => {
+Deno.test("GBP diagnosis cannot reach the provider failure path or write usage", async () => {
   const settlements: JsonObject[] = [];
   let connectionWrites = 0;
   const response = await app(
@@ -1129,19 +1086,15 @@ Deno.test("GBP health provider failure is isolated to a safe failed usage record
     body: JSON.stringify({ useConnection: true }),
   });
 
-  assertEquals(response.status, 500);
-  const body = await response.text();
-  assert(!body.includes("secret provider detail"));
-  assertEquals(JSON.parse(body).error.code, "INTERNAL_ERROR");
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
   assertEquals(connectionWrites, 0);
-  assertEquals(settlements, [{
-    operationId: "77777777-7777-4777-8777-777777777777",
-    outcome: "failed",
-    safeErrorCode: "PROVIDER_CALL_FAILED",
-  }]);
+  assertEquals(settlements, []);
 });
 
-Deno.test("paused GBP health stops before provider reservation or connection read", async () => {
+Deno.test("Paused GBP rollout cannot reserve usage or read a connection", async () => {
   let claims = 0;
   let connectionReads = 0;
   const response = await app(
@@ -1167,8 +1120,10 @@ Deno.test("paused GBP health stops before provider reservation or connection rea
     body: JSON.stringify({ useConnection: true }),
   });
 
-  assertEquals(response.status, 503);
-  assertEquals((await response.json()).error.code, "FEATURE_PAUSED");
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
   assertEquals(claims, 0);
   assertEquals(connectionReads, 0);
 });
@@ -1181,7 +1136,6 @@ Deno.test("review reply template works without AI or Google connection", async (
       headers: { Origin: origin, "Content-Type": "application/json" },
       body: JSON.stringify({
         rating: 4,
-        reviewComment: "落ち着けました",
         storeName: "テスト店",
         tone: "short",
       }),
@@ -1202,7 +1156,6 @@ Deno.test("review reply template honors English locale and rejects unsupported l
       headers: { Origin: origin, "Content-Type": "application/json" },
       body: JSON.stringify({
         rating: 5,
-        reviewComment: "料理が最高でした",
         storeName: "クチトル食堂",
         tone: "warm",
         locale: "en",
@@ -1235,7 +1188,7 @@ Deno.test("review reply rejects a fractional rating instead of silently rounding
     {
       method: "POST",
       headers: { Origin: origin, "Content-Type": "application/json" },
-      body: JSON.stringify({ rating: 4.4, reviewComment: "よかったです" }),
+      body: JSON.stringify({ rating: 4.4 }),
     },
   );
   assertEquals(response.status, 400);
@@ -1243,7 +1196,7 @@ Deno.test("review reply rejects a fractional rating instead of silently rounding
   assertEquals(payload.error.code, "INVALID_REVIEW_RATING");
 });
 
-Deno.test("owner-provider review mode uses only the active owner credential", async () => {
+Deno.test("GBP review draft cannot use an active owner credential", async () => {
   const settlements: JsonObject[] = [];
   const response = await app(
     {
@@ -1311,13 +1264,14 @@ Deno.test("owner-provider review mode uses only the active owner credential", as
       generationMode: "owner_provider",
     }),
   });
-  assertEquals(response.status, 200);
+  assertEquals(response.status, 403);
   const payload = await response.json();
-  assertEquals(payload.data.source, "owner_provider");
-  assertEquals(settlements[0]?.credentialSource, "owner_provider");
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
+  assertEquals(settlements, []);
 });
 
-Deno.test("Google review write refuses an unconfirmed draft before provider access", async () => {
+Deno.test("Unconfirmed Google review writes fail before provider access", async () => {
   let connectionReads = 0;
   const response = await app(
     {},
@@ -1340,13 +1294,14 @@ Deno.test("Google review write refuses an unconfirmed draft before provider acce
       confirmed: false,
     }),
   });
-  assertEquals(response.status, 409);
-  assertEquals(connectionReads, 0);
+  assertEquals(response.status, 403);
   const payload = await response.json();
-  assertEquals(payload.error.code, "PUBLISH_CONFIRMATION_REQUIRED");
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
+  assertEquals(connectionReads, 0);
 });
 
-Deno.test("external writes are disabled by default and owner enablement is explicit", async () => {
+Deno.test("External writes are reported disabled and cannot be enabled", async () => {
   const getResponse = await app().request(
     `/meo-api/v1/stores/${storeId}/external-writes`,
     { headers: { Origin: origin } },
@@ -1355,7 +1310,7 @@ Deno.test("external writes are disabled by default and owner enablement is expli
   assertEquals((await getResponse.json()).data, {
     enabled: false,
     canManage: true,
-    canExecute: true,
+    canExecute: false,
   });
 
   let setting: JsonObject | null = null;
@@ -1380,16 +1335,12 @@ Deno.test("external writes are disabled by default and owner enablement is expli
     },
     body: JSON.stringify({ enabled: true }),
   });
-  assertEquals(patchResponse.status, 200);
-  assertEquals(setting, { actorId: ownerId, storeId, enabled: true });
-  assertEquals((await patchResponse.json()).data, {
-    enabled: true,
-    canManage: true,
-    canExecute: true,
-  });
+  assertEquals(patchResponse.status, 403);
+  assertEquals(setting, null);
+  assertEquals((await patchResponse.json()).error.code, "GBP_POLICY_DISABLED");
 });
 
-Deno.test("confirmed external writes still fail while the store gate is disabled", async () => {
+Deno.test("Confirmed Google writes cannot execute with the store gate disabled", async () => {
   const response = await app(
     {},
     repository({
@@ -1409,11 +1360,13 @@ Deno.test("confirmed external writes still fail while the store gate is disabled
       confirmed: true,
     }),
   });
-  assertEquals(response.status, 409);
-  assertEquals((await response.json()).error.code, "EXTERNAL_WRITES_DISABLED");
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
 });
 
-Deno.test("read-only members cannot claim a confirmed external write", async () => {
+Deno.test("Read-only members cannot start a confirmed Google write", async () => {
   const response = await app(
     {},
     repository({
@@ -1434,13 +1387,12 @@ Deno.test("read-only members cannot claim a confirmed external write", async () 
     }),
   });
   assertEquals(response.status, 403);
-  assertEquals(
-    (await response.json()).error.code,
-    "EXTERNAL_WRITE_ROLE_REQUIRED",
-  );
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
 });
 
-Deno.test("Google review write completes only after an exact provider readback", async () => {
+Deno.test("Google review write cannot reach provider readback or completion", async () => {
   const calls: string[] = [];
   const reviewName = "accounts/a/locations/l/reviews/r";
   const completions: JsonObject[] = [];
@@ -1508,14 +1460,15 @@ Deno.test("Google review write completes only after an exact provider readback",
       confirmed: true,
     }),
   });
-  assertEquals(response.status, 200);
-  assertEquals(calls, ["write", "readback"]);
-  assertEquals(completions[0]?.providerResourceName, reviewName);
+  assertEquals(response.status, 403);
   const payload = await response.json();
-  assertEquals(payload.data.readBackAt, "2026-08-11T00:00:00.000Z");
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
+  assertEquals(calls, []);
+  assertEquals(completions, []);
 });
 
-Deno.test("a different review with the same reply text is never accepted as readback", async () => {
+Deno.test("Google review write is paused even with a mismatched readback ready", async () => {
   const reviewName = "accounts/a/locations/l/reviews/requested";
   let attentionCalls = 0;
   let completionCalls = 0;
@@ -1588,15 +1541,16 @@ Deno.test("a different review with the same reply text is never accepted as read
     }),
   });
 
-  assertEquals(response.status, 409);
+  assertEquals(response.status, 403);
   const payload = await response.json();
-  assertEquals(payload.error.code, "EXTERNAL_ACTION_OUTCOME_UNKNOWN");
-  assertEquals(attentionCalls, 1);
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
+  assertEquals(attentionCalls, 0);
   assertEquals(completionCalls, 0);
   assertEquals(failureCalls, 0);
 });
 
-Deno.test("ambiguous Google review write is quarantined and never recorded as a definite failure", async () => {
+Deno.test("Google review write cannot reach an ambiguous provider outcome", async () => {
   let attentionCalls = 0;
   let failureCalls = 0;
   const reviewName = "accounts/a/locations/l/reviews/r";
@@ -1652,15 +1606,15 @@ Deno.test("ambiguous Google review write is quarantined and never recorded as a 
       confirmed: true,
     }),
   });
-  assertEquals(response.status, 409);
+  assertEquals(response.status, 403);
   const payload = await response.json();
-  assertEquals(payload.error.code, "EXTERNAL_ACTION_OUTCOME_UNKNOWN");
-  assert(payload.error.message.includes("再送せず"));
-  assertEquals(attentionCalls, 1);
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
+  assertEquals(attentionCalls, 0);
   assertEquals(failureCalls, 0);
 });
 
-Deno.test("confirmed Google write with a receipt failure is quarantined instead of marked failed", async () => {
+Deno.test("Google review write never reaches receipt creation", async () => {
   let attentionCalls = 0;
   let failureCalls = 0;
   const reviewName = "accounts/a/locations/l/reviews/r";
@@ -1729,15 +1683,15 @@ Deno.test("confirmed Google write with a receipt failure is quarantined instead 
       confirmed: true,
     }),
   });
-  assertEquals(response.status, 500);
+  assertEquals(response.status, 403);
   const payload = await response.json();
-  assertEquals(payload.error.code, "EXTERNAL_ACTION_RECEIPT_FAILED");
-  assert(payload.error.message.includes("再送せず"));
-  assertEquals(attentionCalls, 1);
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
+  assertEquals(attentionCalls, 0);
   assertEquals(failureCalls, 0);
 });
 
-Deno.test("confirmed Google write with a receipt settlement failure is quarantined", async () => {
+Deno.test("Google review write never reaches receipt settlement", async () => {
   let attentionCalls = 0;
   let failureCalls = 0;
   let completionCalls = 0;
@@ -1813,17 +1767,16 @@ Deno.test("confirmed Google write with a receipt settlement failure is quarantin
     }),
   });
 
-  assertEquals(response.status, 409);
-  assertEquals(
-    (await response.json()).error.code,
-    "EXTERNAL_ACTION_OUTCOME_UNKNOWN",
-  );
-  assertEquals(attentionCalls, 1);
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
+  assertEquals(attentionCalls, 0);
   assertEquals(failureCalls, 0);
   assertEquals(completionCalls, 0);
 });
 
-Deno.test("manual image post completes only when readback has the exact source URL", async () => {
+Deno.test("Google image posts stay paused for both matching and mismatched media readback", async () => {
   const locationName = "accounts/a/locations/l";
   const postName = `${locationName}/localPosts/post-1`;
   const imageUrl = "https://cdn.example.test/manual-image.jpg";
@@ -1907,15 +1860,12 @@ Deno.test("manual image post completes only when readback has the exact source U
       }),
     });
 
-    assertEquals(writes, 1);
-    assertEquals(response.status, exactMedia ? 200 : 409);
-    assertEquals(completionCalls, exactMedia ? 1 : 0);
-    assertEquals(attentionCalls, exactMedia ? 0 : 1);
+    assertEquals(writes, 0);
+    assertEquals(response.status, 403);
+    assertEquals(completionCalls, 0);
+    assertEquals(attentionCalls, 0);
     assertEquals(failureCalls, 0);
-    if (!exactMedia) {
-      const payload = await response.json();
-      assertEquals(payload.error.code, "EXTERNAL_ACTION_OUTCOME_UNKNOWN");
-    }
+    assertEquals((await response.json()).error.code, "GBP_POLICY_DISABLED");
   }
 });
 
@@ -2127,7 +2077,7 @@ Deno.test("OAuth callback expired failure uses constant localized copy", async (
       prepareOauthCallback: () => Promise.reject(new Error("database detail")),
     }),
   ).request(
-    `/meo-api/oauth/google/callback?state=${oauthState}`,
+    `/meo-api/oauth/instagram/callback?state=${oauthState}`,
     { headers: { "Accept-Language": "en-GB" } },
   );
 
@@ -2162,7 +2112,7 @@ Deno.test("public OAuth callback receives a Supabase context before consuming st
       }) as never;
     },
   }).request(
-    `/meo-api/oauth/google/callback?state=${oauthState}&error=access_denied`,
+    `/meo-api/oauth/instagram/callback?state=${oauthState}&error=access_denied`,
   );
   assertEquals(response.status, 303);
   assertEquals(repositorySawContext, true);
@@ -2200,21 +2150,21 @@ Deno.test("public OAuth callback never exchanges or stores provider tokens", asy
       },
     }),
   ).request(
-    `/meo-api/oauth/google/callback?state=${oauthState}&code=authorization-code`,
+    `/meo-api/oauth/instagram/callback?state=${oauthState}&code=authorization-code`,
   );
   assertEquals(response.status, 303);
   const redirect = new URL(response.headers.get("location")!);
   const fragment = new URLSearchParams(redirect.hash.slice(1));
   assertEquals(redirect.search, "");
   assertEquals(fragment.get("connection"), "oauth_callback");
-  assertEquals(fragment.get("provider"), "google_business");
+  assertEquals(fragment.get("provider"), "instagram");
   assertEquals(fragment.get("state"), oauthState);
   assertEquals(fragment.get("code"), "authorization-code");
   assertEquals(exchanges, 0);
   assertEquals(saves, 0);
 });
 
-Deno.test("OAuth completion rejects a different browser before token exchange", async () => {
+Deno.test("Google OAuth completion cannot exchange a token from another browser", async () => {
   let exchanges = 0;
   const response = await app(
     {
@@ -2249,13 +2199,14 @@ Deno.test("OAuth completion rejects a different browser before token exchange", 
       }),
     },
   );
-  assertEquals(response.status, 409);
+  assertEquals(response.status, 403);
   const payload = await response.json();
-  assertEquals(payload.error.code, "OAUTH_BROWSER_MISMATCH");
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
   assertEquals(exchanges, 0);
 });
 
-Deno.test("Google OAuth never auto-selects even one returned location", async () => {
+Deno.test("Google OAuth completion never selects or saves an eligible location while paused", async () => {
   const saves: JsonObject[] = [];
   const response = await app(
     {
@@ -2305,18 +2256,14 @@ Deno.test("Google OAuth never auto-selects even one returned location", async ()
     },
   );
 
-  assertEquals(response.status, 200);
-  assertEquals((await response.json()).data, {
-    connected: true,
-    selectLocation: true,
-  });
-  assertEquals(saves.length, 1);
-  assertEquals(saves[0]?.externalAccountId, "accounts/a");
-  assertEquals(saves[0]?.locationName, null);
-  assertEquals(saves[0]?.displayName, null);
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
+  assertEquals(saves, []);
 });
 
-Deno.test("OAuth connection saved before receipt settlement failure is not settled as failed", async () => {
+Deno.test("Google OAuth completion is paused before saving or settling usage", async () => {
   const settlements: string[] = [];
   let saves = 0;
   const response = await app(
@@ -2366,16 +2313,15 @@ Deno.test("OAuth connection saved before receipt settlement failure is not settl
     },
   );
 
-  assertEquals(response.status, 503);
-  assertEquals(
-    (await response.json()).error.code,
-    "PROVIDER_RESULT_SETTLEMENT_FAILED",
-  );
-  assertEquals(saves, 1);
-  assertEquals(settlements, ["success"]);
+  assertEquals(response.status, 403);
+  const payload = await response.json();
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
+  assertEquals(saves, 0);
+  assertEquals(settlements, []);
 });
 
-Deno.test("manual performance analysis remains available without Google", async () => {
+Deno.test("Manual GBP performance data cannot be stored or compared", async () => {
   const response = await app().request(
     `/meo-api/v1/stores/${storeId}/insights/manual`,
     {
@@ -2405,7 +2351,178 @@ Deno.test("manual performance analysis remains available without Google", async 
       }),
     },
   );
-  assertEquals(response.status, 200);
+  assertEquals(response.status, 403);
   const payload = await response.json();
-  assertEquals(payload.data.comparison[0].changeRate, 100);
+  assertEquals(payload.error.code, "GBP_POLICY_DISABLED");
+  assertEquals(payload.data, undefined);
+});
+
+Deno.test("GBP policy blocks every live or persisted-data route before repository and provider use", async () => {
+  const base = `/meo-api/v1/stores/${storeId}`;
+  let repositoryCalls = 0;
+  let providerCalls = 0;
+  const server = app({
+    repository: () => {
+      repositoryCalls++;
+      throw new Error("Unexpected repository call");
+    },
+    google: {
+      client: new Proxy({}, {
+        get() {
+          providerCalls++;
+          throw new Error("Unexpected Google call");
+        },
+      }),
+    },
+    providerFactory: () => {
+      providerCalls++;
+      throw new Error("Unexpected BYOK call");
+    },
+  });
+  const requests = [
+    ["POST", "/connections/google_business/start"],
+    ["POST", "/connections/google_business/complete"],
+    ["GET", "/connections/google_business/locations"],
+    ["PATCH", "/connections/google_business/location"],
+    ["GET", "/reviews"],
+    ["POST", "/reviews/reply", { confirmed: true }],
+    ["GET", "/insights"],
+    ["POST", "/insights/manual"],
+    ["POST", "/insights/sync"],
+    ["GET", "/health/latest"],
+    ["POST", "/health/check", { useConnection: true }],
+    ["POST", "/health/check", { useConnection: false }],
+    ["POST", "/instagram/publish", { confirmed: true }],
+    ["PATCH", "/external-writes", { enabled: true }],
+  ] as const;
+  for (const [method, path, body] of requests) {
+    const response = await server.request(base + path, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": mutationKey,
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    assertEquals(response.status, 403, path);
+    assertEquals(
+      (await response.json()).error.code,
+      "GBP_POLICY_DISABLED",
+      path,
+    );
+  }
+  for (const provider of ["google", "google_business"]) {
+    const response = await server.request(
+      `/meo-api/oauth/${provider}/callback?state=${oauthState}&code=synthetic-code`,
+    );
+    assertEquals(response.status, 400);
+    assertEquals(response.headers.get("location"), null);
+    assert(!(await response.text()).includes("synthetic-code"));
+  }
+  assertEquals(repositoryCalls, 0);
+  assertEquals(providerCalls, 0);
+});
+
+Deno.test("review text and owner-provider drafts are rejected before BYOK or persistence", async () => {
+  let calls = 0;
+  const server = app(
+    {
+      ownerAiRepository: () => {
+        calls++;
+        throw new Error("Unexpected credential access");
+      },
+      providerFactory: () => {
+        calls++;
+        throw new Error("Unexpected provider call");
+      },
+    },
+    repository({
+      reserveAiDraft: () => {
+        calls++;
+        throw new Error("Unexpected persistence");
+      },
+      requireFeature: () =>
+        Promise.resolve({
+          state: "available",
+          execution_mode: "owner_provider",
+        }),
+    }),
+  );
+  for (
+    const input of [
+      { reviewComment: "synthetic review" },
+      { reviewerName: "synthetic reviewer" },
+      { generationMode: "owner_provider" },
+    ]
+  ) {
+    const response = await server.request(
+      `/meo-api/v1/stores/${storeId}/review-replies/draft`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rating: 5, ...input }),
+      },
+    );
+    assertEquals(response.status, 403);
+    assertEquals((await response.json()).error.code, "GBP_POLICY_DISABLED");
+  }
+  assertEquals(calls, 0);
+});
+
+Deno.test("GBP disconnect and erasure remain local, with only redacted connection status", async () => {
+  const calls: unknown[] = [];
+  const server = app(
+    {},
+    repository({
+      connections: () =>
+        Promise.resolve([{
+          provider: "google_business",
+          status: "active",
+          display_name: "synthetic location",
+          location_name: "synthetic resource",
+        }]),
+      externalWriteSettings: () =>
+        Promise.resolve({ enabled: true, can_execute: true }),
+      deleteConnection: (...args: unknown[]) => {
+        calls.push(args);
+        return Promise.resolve();
+      },
+      eraseGbpData: (...args: unknown[]) => {
+        calls.push(args);
+        return Promise.resolve();
+      },
+    }),
+  );
+  const base = `/meo-api/v1/stores/${storeId}`;
+  const response = await server.request(base + "/connections");
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).data, [{
+    provider: "google_business",
+    status: "active",
+    displayName: null,
+    locationName: null,
+    expiresAt: null,
+    connectedAt: null,
+    safeErrorCode: null,
+  }]);
+  const settings =
+    (await (await server.request(base + "/external-writes")).json()).data;
+  assertEquals(settings.enabled, false);
+  assertEquals(settings.canExecute, false);
+  for (
+    const path of [
+      "/connections/google_business",
+      "/connections/google_business/data",
+    ]
+  ) {
+    const response = await server.request(base + path, {
+      method: "DELETE",
+      headers: { "Idempotency-Key": mutationKey },
+    });
+    assertEquals(response.status, 200);
+  }
+  assertEquals(calls, [[ownerId, storeId, "google_business"], [
+    ownerId,
+    storeId,
+  ]]);
 });

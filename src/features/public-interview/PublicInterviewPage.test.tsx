@@ -17,9 +17,13 @@ const api = vi.hoisted(() => ({
   rewriteReview: vi.fn(),
   saveReviewEdit: vi.fn(),
   recordReviewHandoff: vi.fn(),
+  withdrawSurveySharing: vi.fn(),
 }))
 
-vi.mock('./public-interview-api', () => api)
+vi.mock(import('./public-interview-api'), async (importOriginal) => ({
+  ...await importOriginal(),
+  ...api,
+}))
 vi.mock('../../shared/i18n', () => ({
   useI18n: () => {
     const localeTag = testI18n.locale === 'ja' ? 'ja-JP' : 'en-US'
@@ -43,6 +47,7 @@ vi.mock('../../shared/config/runtime', () => ({
 vi.mock('./useInterviewViewport', () => ({ useInterviewViewport: vi.fn() }))
 
 import { PublicInterviewPage } from './PublicInterviewPage'
+import { SurveySharingPage } from './SurveySharing'
 
 const store = {
   publicSlug: 'test-store-123456',
@@ -123,12 +128,14 @@ describe('public survey required-only completion contract', () => {
       const user = await reachSurvey()
       const submit = await completeRequiredQuestions(user, rating)
       expect(submit).toBeEnabled()
+      expect(screen.getByRole('checkbox', { name: /開発者API利用者/ })).not.toBeChecked()
       await user.click(submit)
 
       await screen.findByTestId('review-editor')
       await waitFor(() => expect(api.saveInterviewTurn).toHaveBeenCalledOnce())
       const body = api.saveInterviewTurn.mock.calls[0]?.[0].body
       expect(body.surveyRevision).toBe(1)
+      expect(body).not.toHaveProperty('developerConsent')
       if (rating === null) {
         expect(body.answers.q_000000000002).toBeUndefined()
       } else {
@@ -136,6 +143,127 @@ describe('public survey required-only completion contract', () => {
       }
     })
   }
+
+  for (const optIn of [false, true]) {
+    it(`requires an independent choice for the disclosed webhook recipient (opt-in ${optIn})`, async () => {
+      const disclosure = {
+        id: '28d05c9a-3863-4c9a-9c69-4d1864b4e601',
+        storeName: store.name,
+        recipientLabel: '店舗の通知サービス',
+        recipientHost: 'receiver.example.test',
+        purpose: 'survey_submission_notice',
+        version: 1,
+      }
+      const receipt = 'c'.repeat(64)
+      api.startInterviewSession.mockResolvedValue({ ...session, feedbackWebhookDisclosure: disclosure })
+      if (optIn) api.saveInterviewTurn.mockResolvedValue({
+        answerSaved: true, turnCount: 0, maxTurns: 8, next: { kind: 'ready_for_review' },
+        webhookWithdrawalReceipt: receipt,
+      })
+
+      const user = await reachSurvey()
+      const submit = await completeRequiredQuestions(user, 5)
+      const notice = screen.getByRole('group', { name: 'アンケートの受信通知（任意）' })
+      expect(within(notice).getByText(/店舗の通知サービス \(receiver.example.test\)/)).toBeVisible()
+      expect(within(notice).getByText(/回答内容や評価は送信されません/)).toBeVisible()
+      expect(within(notice).getByText(/取り消し後に届くことがあります/)).toBeVisible()
+      const choice = within(notice).getByRole('checkbox')
+      expect(choice).not.toBeChecked()
+      if (optIn) await user.click(choice)
+      await user.click(submit)
+
+      await screen.findByTestId('review-editor')
+      const body = api.saveInterviewTurn.mock.calls[0]?.[0].body
+      expect(body).not.toHaveProperty('developerConsent')
+      if (optIn) {
+        expect(body.webhookConsent).toEqual({ allow: true, disclosureId: disclosure.id, version: 1 })
+        expect(screen.getByRole('link', { name: '受信通知の設定' }))
+          .toHaveAttribute('href', `/survey-webhook-sharing#${receipt}`)
+      } else {
+        expect(body).not.toHaveProperty('webhookConsent')
+      }
+    })
+  }
+
+  it('keeps the four purpose choices and their withdrawal links separate', async () => {
+    const disclosure = {
+      id: '28d05c9a-3863-4c9a-9c69-4d1864b4e601',
+      storeName: store.name,
+      recipientLabel: '架空の通知先',
+      recipientHost: 'receiver.example.test',
+      purpose: 'survey_submission_notice',
+      version: 1,
+    }
+    const receipts = {
+      withdrawalReceipt: 'a'.repeat(64),
+      reviewWithdrawalReceipt: 'b'.repeat(64),
+      complaintWithdrawalReceipt: 'c'.repeat(64),
+      webhookWithdrawalReceipt: 'd'.repeat(64),
+    }
+    api.startInterviewSession.mockResolvedValue({ ...session, feedbackWebhookDisclosure: disclosure })
+    api.saveInterviewTurn.mockResolvedValue({
+      answerSaved: true, turnCount: 0, maxTurns: 8, next: { kind: 'ready_for_review' },
+      ...receipts,
+    })
+    const user = await reachSurvey()
+    const submit = await completeRequiredQuestions(user, 5)
+    const sharing = within(screen.getByRole('group', { name: '回答の共有（任意）' }))
+    const complaint = within(screen.getByRole('group', { name: '店舗内での改善への利用（任意）' }))
+    const webhook = within(screen.getByRole('group', { name: 'アンケートの受信通知（任意）' }))
+
+    await user.click(sharing.getByRole('checkbox'))
+    await user.selectOptions(sharing.getByRole('combobox'), 'q_000000000005')
+    const review = sharing.getByRole('checkbox', { name: /非公開の口コミ下書き/ })
+    await user.selectOptions(complaint.getByRole('combobox'), 'q_000000000004')
+    expect(review).not.toBeChecked()
+    expect(complaint.getByRole('checkbox')).not.toBeChecked()
+    expect(webhook.getByRole('checkbox')).not.toBeChecked()
+    expect(webhook.getByText(/架空の通知先 \(receiver\.example\.test\)/)).toBeInTheDocument()
+    await user.click(review)
+    await user.click(complaint.getByRole('checkbox'))
+    await user.click(webhook.getByRole('checkbox'))
+    await user.click(submit)
+    await screen.findByTestId('review-editor')
+
+    expect(api.saveInterviewTurn.mock.calls[0]?.[0].body).toMatchObject({
+      developerConsent: { allow: true, version: 1, questionId: 'q_000000000005', reviewParticipation: true },
+      complaintConsent: { allow: true, version: 1, questionId: 'q_000000000004' },
+      webhookConsent: { allow: true, version: 1, disclosureId: disclosure.id },
+    })
+    for (const [name, path, receipt] of [
+      ['回答の共有設定', '/survey-sharing', receipts.withdrawalReceipt],
+      ['口コミ下書きへの参加設定', '/survey-review-participation', receipts.reviewWithdrawalReceipt],
+      ['店舗改善への回答利用を停止する', '/survey-complaint-sharing', receipts.complaintWithdrawalReceipt],
+      ['受信通知の設定', '/survey-webhook-sharing', receipts.webhookWithdrawalReceipt],
+    ] as const) {
+      expect(screen.getByRole('link', { name })).toHaveAttribute('href', `${path}#${receipt}`)
+    }
+  })
+
+  it('sends the nominated answer and explicit review participation only after opt-in', async () => {
+    const receipt = 'd'.repeat(64)
+    api.saveInterviewTurn.mockResolvedValue({
+      answerSaved: true,
+      turnCount: 0,
+      maxTurns: 8,
+      next: { kind: 'ready_for_review' },
+      withdrawalReceipt: receipt,
+    })
+    const user = await reachSurvey()
+    const submit = await completeRequiredQuestions(user, 5)
+    await user.click(screen.getByRole('checkbox', { name: /開発者API利用者/ }))
+    await user.selectOptions(screen.getByLabelText('共有する自由記入の回答'), 'q_000000000005')
+    const participation = screen.getByRole('checkbox', { name: /一字一句変えずに/ })
+    expect(participation).not.toBeChecked()
+    expect(submit).toBeEnabled()
+    await user.click(participation)
+    await user.click(submit)
+    expect(await screen.findByRole('link', { name: '回答の共有設定' }))
+      .toHaveAttribute('href', `/survey-sharing#${receipt}`)
+    expect(api.saveInterviewTurn.mock.calls[0]?.[0].body.developerConsent).toEqual({
+      version: 1, allow: true, questionId: 'q_000000000005', reviewParticipation: true,
+    })
+  })
 
 
   it('keeps optional details collapsed on the short welcome screen', async () => {
@@ -328,6 +456,40 @@ function renderInterviewPage() {
     </MemoryRouter>,
   )
 }
+
+describe('survey notification consent withdrawal', () => {
+  afterEach(cleanup)
+
+  it.each([
+    {
+      locale: 'ja' as const,
+      button: '通知への同意を取り消す',
+      withdrawn: '受信通知への同意を取り消しました。',
+      timing: '取り消し前に送信の許可が確認された通知は、取り消し後に届くことがあります。すでに届いた通知は取り消せません。',
+    },
+    {
+      locale: 'en' as const,
+      button: 'Withdraw notification consent',
+      withdrawn: 'Notification consent was withdrawn.',
+      timing: 'A notice already cleared for delivery may still arrive after you withdraw. Notices already delivered cannot be recalled.',
+    },
+  ])('shows the possible late arrival before and after withdrawal in $locale', async ({ locale, button, withdrawn, timing }) => {
+    const receipt = 'c'.repeat(64)
+    testI18n.locale = locale
+    api.withdrawSurveySharing.mockReset().mockResolvedValue(true)
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter initialEntries={[`/survey-webhook-sharing#${receipt}`]}>
+        <SurveySharingPage purpose="webhook" />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText(timing)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: button }))
+    expect(await screen.findByRole('status')).toHaveTextContent(withdrawn)
+    expect(screen.getByText(timing)).toBeVisible()
+    expect(api.withdrawSurveySharing).toHaveBeenCalledExactlyOnceWith(receipt, 'webhook')
+  })
+})
 
 function StoreSwitcher() {
   const navigate = useNavigate()

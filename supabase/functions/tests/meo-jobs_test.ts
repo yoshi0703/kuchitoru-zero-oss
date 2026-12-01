@@ -285,7 +285,7 @@ Deno.test("pending rank tasks back off and dead-letter at the cap", async () => 
   assertEquals(nextRetryAt(5, 5, now), null);
 });
 
-Deno.test("GBP insights sync stores allowlisted totals", async () => {
+Deno.test("GBP insights sync cannot prepare or store even allowlisted totals", async () => {
   const credentialCipher = await cipher();
   const harness = repositoryHarness();
   const google = await connection(credentialCipher, "google_business", {
@@ -337,19 +337,17 @@ Deno.test("GBP insights sync stores allowlisted totals", async () => {
       harness.repository,
       job,
     ),
-    "completed",
+    "failed",
   );
-  const completed = harness.events.find((event) =>
-    event.type === "completeInsights"
-  )
-    ?.input as Record<string, unknown>;
-  assertEquals(completed.metrics, {
-    searches: 18,
-    views: 5,
-    websiteClicks: 2,
-    calls: 0,
-    directionRequests: 0,
-  });
+  assertEquals(harness.events, [{
+    type: "finish",
+    input: {
+      jobId,
+      claimToken,
+      state: "failed",
+      errorCode: "GBP_POLICY_DISABLED",
+    },
+  }]);
 });
 
 Deno.test("performance aggregation ignores unknown and negative counts", () => {
@@ -378,4 +376,170 @@ Deno.test("performance aggregation ignores unknown and negative counts", () => {
       directionRequests: 4,
     },
   );
+});
+Deno.test("scheduler requests only rank jobs and never enqueues GBP work", async () => {
+  const { events, repository } = repositoryHarness();
+  const response = await createMeoJobsApp(
+    dependencyBase(repository, await cipher()),
+  )
+    .request("/meo-jobs/run", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${schedulerToken}` },
+    });
+  assertEquals(response.status, 200);
+  assertEquals(events, [{
+    type: "claim",
+    input: {
+      jobTypes: ["rank_measurement"],
+      limit: 3,
+      workerId: "meo-jobs",
+      leaseSeconds: 180,
+    },
+  }]);
+  assertEquals((await response.json()).scheduled, { gbp_insights_sync: 0 });
+});
+
+function invokeWorker(dependencies: MeoJobsDependencies) {
+  return createMeoJobsApp(dependencies).request("/meo-jobs/run", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${schedulerToken}` },
+    body: '{"limit":25}',
+  });
+}
+
+Deno.test("scheduler leaves a late claim untouched when there is no time to prepare it", async () => {
+  const harness = repositoryHarness();
+  let monotonic = 0;
+  harness.repository.claimDueJobs = async ({ limit }) => {
+    assertEquals(limit, 3);
+    monotonic = 31_000;
+    return [rankJob()];
+  };
+  const response = await invokeWorker({
+    ...dependencyBase(harness.repository, await cipher()),
+    monotonicNow: () => monotonic,
+  });
+  assertEquals(response.status, 500);
+  assertEquals((await response.json()).unsettled, 1);
+  assertEquals(harness.events, []);
+});
+
+Deno.test("a lost settlement response leaves the claim intact and finishes its sibling", async () => {
+  const harness = repositoryHarness();
+  const credentialCipher = await cipher();
+  harness.setPrepared({
+    runnable: true,
+    reasonCode: null,
+    connections: {
+      dataforseo: await connection(credentialCipher, "dataforseo", {
+        login: "synthetic",
+        password: "synthetic",
+      }),
+    },
+  });
+  const sibling = rankJob({ jobId: "55555555-5555-4555-8555-555555555555" });
+  harness.repository.claimDueJobs = async () => [rankJob(), sibling];
+  const completeRank = harness.repository.completeRank;
+  harness.repository.completeRank = (input) =>
+    input.jobId === jobId
+      ? Promise.reject(new Error("synthetic-untrusted-settlement-error"))
+      : completeRank(input);
+
+  const response = await invokeWorker({
+    ...dependencyBase(harness.repository, credentialCipher),
+    dataForSeoFactory: () => ({
+      mapsTask: async () => ({ ready: true, results: [] }),
+    }),
+  });
+  assertEquals(response.status, 500);
+  const result = await response.json();
+  assertEquals(result.completed, 1);
+  assertEquals(result.unsettled, 1);
+  assertEquals(JSON.stringify(result).includes("synthetic-untrusted"), false);
+  assertEquals(harness.events.map(({ type }) => type), [
+    "prepare",
+    "prepare",
+    "completeRank",
+  ]);
+});
+
+Deno.test("rank 429 honors Retry-After and records a fixed error code", async () => {
+  const harness = repositoryHarness();
+  const credentialCipher = await cipher();
+  harness.setPrepared({
+    runnable: true,
+    reasonCode: null,
+    connections: {
+      dataforseo: await connection(credentialCipher, "dataforseo", {
+        login: "synthetic",
+        password: "synthetic",
+      }),
+    },
+  });
+  const outcome = await processIntegrationJob(
+    {
+      ...dependencyBase(harness.repository, credentialCipher),
+      dataForSeoFactory: () => ({
+        mapsTask: () =>
+          Promise.reject(Object.assign(new Error("PRIVATE_DATA"), {
+            httpStatus: 429,
+            retryAfter: "240",
+          })),
+      }),
+    },
+    harness.repository,
+    rankJob(),
+  );
+  assertEquals(outcome, "retried");
+  assertEquals(harness.events.at(-1), {
+    type: "reschedule",
+    input: {
+      jobId,
+      claimToken,
+      errorCode: "DATAFORSEO_PROVIDER_THROTTLED",
+      availableAt: "2026-08-11T03:04:00.000Z",
+    },
+  });
+});
+
+Deno.test("a failed rank claim still awaits settlement of an already claimed grid job", async () => {
+  const harness = repositoryHarness();
+  harness.repository.claimDueJobs = () =>
+    Promise.reject(new Error("private-rpc-response"));
+  const events: string[] = [];
+  const response = await invokeWorker({
+    ...dependencyBase(harness.repository, await cipher()),
+    geoGrid: {
+      claim: async (limit) => {
+        assertEquals(limit, 1);
+        return [{
+          job_id: jobId,
+          store_id: storeId,
+          claim_token: claimToken,
+          stage: "submit",
+          attempt_count: 1,
+          max_attempts: 5,
+          provider_task_id: null,
+          payload: {
+            keyword: "synthetic",
+            latitude: 0,
+            longitude: 0,
+            target_place_id: "place-fixture",
+          },
+        }];
+      },
+      process: async () => {
+        await Promise.resolve();
+        events.push("settled");
+        return "submitted";
+      },
+    },
+  });
+  assertEquals(response.status, 500);
+  const result = await response.json();
+  assertEquals(events, ["settled"]);
+  assertEquals(result.claimed, 1);
+  assertEquals(result.submitted, 1);
+  assertEquals(result.unsettled, 0);
+  assertEquals(JSON.stringify(result).includes("private-rpc-response"), false);
 });

@@ -1,0 +1,44 @@
+name: Official Codex MCP client
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/codex-mcp-client.yml'
+      - 'packages/agent-client/**'
+      - 'scripts/agent-client/codex-rehearsal.mjs'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/codex-mcp-client.yml'
+      - 'packages/agent-client/**'
+      - 'scripts/agent-client/codex-rehearsal.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    name: Discover and call the stdio server with Codex
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24.19.0
+          package-manager-cache: false
+      - name: Install the official pinned test client
+        run: npm install --prefix "$RUNNER_TEMP/codex-client" --no-audit --no-fund --ignore-scripts @openai/codex@0.171.0
+      - name: Exercise stdio with a loopback-only network
+        shell: bash
+        run: |
+          set -euo pipefail
+          codex_bin="$RUNNER_TEMP/codex-client/node_modules/.bin/codex"
+          "$codex_bin" --version
+          sudo unshare --net bash -euc '
+            ip link set lo up
+            exec sudo -u "$1" -- env "PATH=$2" "KUCHITORU_TEST_CODEX_BIN=$3" "$4" --test scripts/agent-client/codex-rehearsal.mjs
+          ' isolated-client "$USER" "$PATH" "$codex_bin" "$(command -v node)"

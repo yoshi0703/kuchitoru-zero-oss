@@ -22,6 +22,8 @@ v1.0.0はSupabase Storageをアプリデータに使いません。将来有効�
 
 Docker版のSupabase bundleは自動更新しません。Community Releaseが指定するbundle tagだけを使い、Supabaseの[更新手順](https://supabase.com/docs/guides/self-hosting/updating)を確認してから更新します。
 
+outbox ワーカーを運用している場合は、Migration の適用や新しい配布版の起動の前に、[outbox の更新手順](first-party-outbox.ja.md#既存の-outbox-を更新する)に従ってください。
+
 ## 監視
 
 - Web `/_deployment.json` の到達性と、`buildSha`、`releaseChannel`、Supabase URL
@@ -34,6 +36,12 @@ Docker版のSupabase bundleは自動更新しません。Community Releaseが指
 リクエスト本文、Authorization header、APIキーはログへ記録しません。店舗IDや相関IDにも保存期間を設定します。Communityはクチトル側の月次AI使用量やprovider原価を記録しません。providerの請求・上限は導入者自身の管理画面で監視してください。
 
 `supabase/seed.sql` は架空データを使う評価専用です。本番、staging、復旧先では実行しません。通常の起動、更新、Migration、DB resetにも組み込まないでください。
+
+## AIの1日の利用上限
+
+店舗オーナーは、店舗の **AI接続** で、口コミ文の作成・書き直し・APIキーの確認に共通の上限を設定できます。空欄なら上限はなく、0を設定すると新しい呼び出しが止まります。集計は毎日 00:00 UTC（日本時間の午前9時）に切り替わります。画面には受け付けた件数、失敗、結果未確定の件数と、プロバイダーが報告したトークン数が表示されます。
+
+呼び出しを受け付けると1回分を使い、失敗や結果未確定の場合もその回数は戻りません。応答が途切れても、プロバイダー側で課金されることがあります。通信が途切れた場合、タイムアウトした場合、プロバイダーがサーバーエラーを返した場合は、自動で再送しません。上限が未設定でも同じです。混雑のために拒否された場合は、案内された時間を空けてから再実行してください。再実行には新たに1回分を使います。実際の請求額はプロバイダーの管理画面で確認してください。
 
 ## 障害対応
 

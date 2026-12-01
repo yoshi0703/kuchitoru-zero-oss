@@ -4,12 +4,11 @@
 
 ## 1. 準備
 
-Docker EngineとCompose v2、Git、OpenSSLを用意します。外部公開にはDNSとTLS終端用のリバースプロキシも必要です。
+Docker Engine 28以降、Docker Compose 2.24.4以降、Git、OpenSSLを用意します。HTTPSモードでは同梱のnginxがTLSを終端します。外部公開にはDNS名と、その名前に対応する証明書チェーンおよび秘密鍵を用意します。
 
 ```bash
 git clone https://github.com/yoshi0703/kuchitoru-zero-oss.git
 cd kuchitoru-zero-oss
-git checkout v1.0.0
 ./scripts/self-host.sh bootstrap
 ```
 
@@ -24,9 +23,6 @@ git checkout v1.0.0
 
 `deploy/self-hosted/supabase/.env` を開き、まず公式bundleの次の値を本番用に設定します。
 
-- `SUPABASE_PUBLIC_URL`: ブラウザから到達できるSupabase URL
-- `API_EXTERNAL_URL`: 通常は `${SUPABASE_PUBLIC_URL}/auth/v1`
-- `SITE_URL`: Community Webの公開URL
 - `ADDITIONAL_REDIRECT_URLS`: 認証callbackの許可URL
 - `DASHBOARD_USERNAME` と生成済み `DASHBOARD_PASSWORD`
 - `SMTP_*`: 確認メールを送る本番SMTP
@@ -42,20 +38,14 @@ Compose overrideは `SITE_URL` を `ALLOWED_ORIGINS` と `MEO_APP_ORIGIN` に渡
 
 ## 3. 任意の外部接続
 
-Google Business Profileを使う場合は、次の3値をまとめて設定します。
+このバージョンのCommunityでは、Google ビジネス プロフィールとの接続を停止しています。Google OAuthの環境変数は空欄のままにしてください。対象機能と再開の条件は[Google ビジネス プロフィールの利用方針](gbp-policy.md)で確認できます。
 
-```dotenv
-GOOGLE_BUSINESS_CLIENT_ID=
-GOOGLE_BUSINESS_CLIENT_SECRET=
-GOOGLE_BUSINESS_REDIRECT_URI=https://supabase.example.com/functions/v1/meo-api/oauth/google/callback
-```
-
-Instagramを使う場合も、次の3値をまとめて設定します。
+Instagramを使う場合は、次の3値をまとめて設定します。
 
 ```dotenv
 INSTAGRAM_APP_ID=
 INSTAGRAM_APP_SECRET=
-INSTAGRAM_REDIRECT_URI=https://supabase.example.com/functions/v1/meo-api/oauth/instagram/callback
+INSTAGRAM_REDIRECT_URI=https://community.example.invalid/functions/v1/meo-api/oauth/instagram/callback
 INSTAGRAM_API_VERSION=v25.0
 ```
 
@@ -63,27 +53,47 @@ INSTAGRAM_API_VERSION=v25.0
 
 ## 4. 起動
 
-設定を展開してから起動します。
+### ローカル開発
+
+開発モードでは、Web、APIゲートウェイ、プーラーの公開先をDockerホストのIPv4ループバックに限定します。このローカル構成に限り、開発者トークンのエンドポイントでHTTPを許可します。モードを指定しない従来のコマンドも開発モードを選択します。
 
 ```bash
-./scripts/self-host.sh config
-./scripts/self-host.sh up
-./scripts/self-host.sh status
+./scripts/self-host.sh --dev config
+./scripts/self-host.sh --dev up
+./scripts/self-host.sh --dev status
 ```
 
-初回起動時は空DBへCommunity baseline Migrationを適用します。Webは既定で `http://localhost:3000`、Supabase gatewayは `http://localhost:8000` です。通常の `bootstrap`、`up`、Migrationでは架空データを投入しません。初期アカウントと店舗は画面から作成してください。
+新規bundleでは、Webは <http://127.0.0.1:3000>、ゲートウェイは <http://127.0.0.1:8000> を使用します。既存bundleの `localhost` を `127.0.0.1` に切り替える場合は、`SITE_URL`、`SUPABASE_PUBLIC_URL`、`API_EXTERNAL_URL` と設定済みコールバックURLをまとめて変更してください。ブラウザで開くオリジンは `SITE_URL` と完全に一致させます。Dockerの既定のプライベートブリッジを使用し、これらのポートを他のホストへ転送しないでください。以前の設定で平文ポートを公開していた場合は、更新後の構成を起動する前に旧スタックを停止してください。別途Supabase CLIで開発する場合も、`pnpm supabase:start` で起動するとブリッジの公開先がループバックになります。
 
 ローカル評価用の架空アカウントと店舗が必要な場合だけ、明示的にseedを実行できます。本番環境では実行しないでください。
 
 ```bash
-./scripts/self-host.sh seed
+./scripts/self-host.sh --dev seed
 ```
 
 このコマンドだけが `community-seed` profileを起動し、`supabase/seed.sql` を適用します。
 
-公式Functionsコンテナ内のdispatcherが、次の5 Functionsへルーティングします。
+### 同一オリジンのHTTPS
+
+Webとブラウザ向けSupabase APIは同じHTTPSオリジンを使用します。公開されるのはnginxのTLSポートだけです。nginxはクライアントからの転送ヘッダーを上書きし、ネットワーク名前空間を共有するEnvoyのループバック専用リスナーに接続します。Edge RuntimeはEnvoyだけが参加する別のDockerブリッジに置きます。Envoyのポート8000と8001、Edgeのポート9000は内部に留めてください。同梱のComposeネットワーク設定を使用し、Edge用ブリッジに別のワークロードを参加させないでください。
+
+nginxとEnvoyの両リスナーのアクセスログはHTTPステータスと処理時間だけを記録します。GoTrue、Edge Runtime、その他のコンポーネントのログ設定はそれぞれ独立しています。外部転送や広範な閲覧を有効にする前に、個別に確認してください。
+
+```bash
+export KUCHITORU_HTTPS_HOST=community.example.invalid
+export KUCHITORU_HTTPS_CERT_FILE=/etc/kuchitoru/tls/fullchain.pem
+export KUCHITORU_HTTPS_KEY_FILE=/etc/kuchitoru/tls/privkey.pem
+./scripts/self-host.sh --https config
+./scripts/self-host.sh --https up
+./scripts/self-host.sh --https status
+```
+
+例のホスト名とパスは、ご自身のDNS名と管理するPEMファイルに置き換えてください。プロキシは証明書と秘密鍵を読み取り専用でマウントします。443以外を使う場合は `KUCHITORU_HTTPS_PORT` を設定します。ローカル検証でHTTPSの公開先を限定するには `KUCHITORU_HTTPS_BIND=127.0.0.1` を指定します。HTTPSモードはこのオリジンから `SITE_URL`、`SUPABASE_PUBLIC_URL`、`API_EXTERNAL_URL` を設定します。認証コールバックと開発者APIクライアントにも同じオリジンを指定してください。この構成ではStudioとプーラーは内部用です。状態確認、ログ、停止には同じ環境変数とモードを使い、モードを切り替える前に現在のスタックを停止してください。
+
+初回起動時は空DBにMigrationを適用します。初期アカウントと店舗は画面から作成してください。Functionsのdispatcherは次のFunctionへルーティングします。
 
 - `owner-api`
+- `developer-api`
 - `public-interview`
 - `meo-api`
 - `meo-jobs`
@@ -104,8 +114,8 @@ Compose overrideはdispatcher共通の `VERIFY_JWT` を `false` に固定しま�
 ## 停止とログ
 
 ```bash
-./scripts/self-host.sh logs
-./scripts/self-host.sh down
+./scripts/self-host.sh --https logs
+./scripts/self-host.sh --https down
 ```
 
 `down` は永続volumeを削除しません。データを消す `docker compose down -v` は、このスクリプトでは提供していません。

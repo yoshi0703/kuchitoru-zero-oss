@@ -164,11 +164,22 @@ export function MeoHubPage() {
   const title = text({ ja: 'Google集客', en: 'Google growth' })
   const storeId = useActiveStoreId()
   const capabilitiesQuery = useQuery(meoFeatureCapabilitiesQueryOptions(storeId))
-  if (capabilitiesQuery.isLoading) {
-    return <div className="owner-page owner-hub-page"><PageTitle title={title} /><LoadingState label={text({ ja: 'Google集客を読み込んでいます', en: 'Loading Google growth tools' })} /></div>
+  const menuLabel = text({ ja: 'Google集客メニュー', en: 'Google growth menu' })
+  const auditItem: HubItem = {
+    id: 'local-audit',
+    to: ownerStorePath(storeId, '/meo/local-audit'),
+    icon: ClipboardList,
+    title: text({ ja: 'ローカル SEO・AIO 監査', en: 'Local SEO and AIO audit' }),
+    status: text({ ja: '利用可能', en: 'Available' }),
   }
-  if (capabilitiesQuery.isError) {
-    return <div className="owner-page owner-hub-page"><PageTitle title={title} /><Notice tone="error">{text({ ja: 'Google集客を読み込めませんでした。', en: 'We couldn’t load Google growth tools.' })}</Notice></div>
+  if (capabilitiesQuery.isLoading || capabilitiesQuery.isError) {
+    return <div className="owner-page owner-hub-page">
+      <PageTitle title={title} />
+      {capabilitiesQuery.isLoading
+        ? <LoadingState label={text({ ja: 'Google集客を読み込んでいます', en: 'Loading Google growth tools' })} />
+        : <Notice tone="error">{text({ ja: '一部の集客ツールを読み込めませんでした。', en: 'Some growth tools couldn’t load.' })}</Notice>}
+      <OwnerHubList items={[auditItem]} label={menuLabel} />
+    </div>
   }
   const capabilityItems = MEO_FEATURES.flatMap((definition) => {
     const capability = capabilitiesQuery.data?.features.find((feature) => feature.key === definition.key)
@@ -196,10 +207,10 @@ export function MeoHubPage() {
     id: 'meo_workspace',
     to: ownerStorePath(storeId, '/meo/workspace/profile'),
     icon: MapPinned,
-    title: text({ ja: 'MEO管理', en: 'MEO management' }),
+    title: text({ ja: 'MEO管理', en: 'Local SEO workspace' }),
     status: text({ ja: '利用可能', en: 'Available' }),
   }] : []
-  const items: HubItem[] = [...workspaceItems, ...capabilityItems.map((item) => ({
+  const items: HubItem[] = [auditItem, ...workspaceItems, ...capabilityItems.map((item) => ({
     id: item.id,
     to: item.to,
     icon: item.icon,
@@ -208,7 +219,7 @@ export function MeoHubPage() {
     disabled: item.disabled,
   }))]
 
-  return <GroupedHubPage title={title} items={items} label={text({ ja: 'Google集客メニュー', en: 'Google growth menu' })} />
+  return <GroupedHubPage title={title} items={items} label={menuLabel} />
 }
 
 export function CollectHubPage() {
@@ -319,6 +330,16 @@ export function SettingsHubPage() {
       status: user?.email ?? text({ ja: 'ログイン中', en: 'Signed in' }),
     },
   ]
+
+  if (storeQuery.data) {
+    items.push({
+      id: 'developer-evidence',
+      to: ownerStorePath(storeId, '/developer-evidence'),
+      icon: ClipboardList,
+      title: text({ ja: '開発者APIの根拠データ', en: 'Developer API evidence' }),
+      status: '',
+    })
+  }
 
   return <GroupedHubPage title={text({ ja: '設定', en: 'Settings' })} items={items} label={text({ ja: '設定メニュー', en: 'Settings menu' })} />
 }

@@ -1,6 +1,6 @@
+import { feedbackComplaintsTitle } from '../feedback-complaints/copy'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { useQuery } from '@tanstack/react-query'
-import { AnimatePresence, motion } from 'motion/react'
 import {
   BarChart3,
   ChevronDown,
@@ -33,6 +33,7 @@ import { isMeoWorkspaceEnabled } from '../meo-workspace/meo-workspace-availabili
 import { OwnerAnimatedIcon, OwnerIconMotion } from './OwnerAnimatedIcon'
 import { getOwnerStores } from './owner-api'
 import { isScopedRouteActive, ownerStorePath, ownerStoreSwitchPath, useActiveStoreId } from './store-scope'
+import './OwnerNavigation.css'
 
 type OwnerNavItem = {
   to: string
@@ -107,7 +108,7 @@ export function OwnerLayout() {
   const { locale, text } = useI18n()
   const c = {
     home: text({ ja: 'ホーム', en: 'Home' }), collect: text({ ja: '集める', en: 'Collect' }), analyze: text({ ja: '分析', en: 'Analyze' }), settings: text({ ja: '設定', en: 'Settings' }), growth: text({ ja: 'Google集客', en: 'Google growth' }), growthMobile: text({ ja: '集客', en: 'Growth' }),
-    qr: text({ ja: 'QR・共有リンク', en: 'QR & share link' }), survey: text({ ja: 'アンケート編集', en: 'Edit survey' }), interviews: text({ ja: '回答履歴', en: 'Response history' }), summary: text({ ja: '月次サマリー', en: 'Monthly summary' }), store: text({ ja: '店舗情報', en: 'Store information' }), connections: text({ ja: '外部サービス接続', en: 'External services' }), ai: text({ ja: 'AI接続', en: 'AI connection' }), account: text({ ja: 'アカウント', en: 'Account' }), meo: text({ ja: 'MEO管理', en: 'MEO management' }),
+    qr: text({ ja: 'QR・共有リンク', en: 'QR & share link' }), survey: text({ ja: 'アンケート編集', en: 'Edit survey' }), interviews: text({ ja: '回答履歴', en: 'Response history' }), summary: text({ ja: '月次サマリー', en: 'Monthly summary' }), store: text({ ja: '店舗情報', en: 'Store information' }), connections: text({ ja: '外部サービス接続', en: 'External services' }), ai: text({ ja: 'AI接続', en: 'AI connection' }), account: text({ ja: 'アカウント', en: 'Account' }), meo: text({ ja: 'MEO管理', en: 'Local SEO workspace' }),
     paused: text({ ja: '一時停止中', en: 'Paused' }), comingSoon: text({ ja: '準備中', en: 'Coming soon' }),
     responseDetail: text({ ja: '回答詳細', en: 'Response details' }), skip: text({ ja: '本文へ移動', en: 'Skip to content' }), nav: text({ ja: '店舗管理ナビゲーション', en: 'Store management navigation' }), close: text({ ja: 'メニューを閉じる', en: 'Close menu' }), open: text({ ja: 'メニューを開く', en: 'Open menu' }), stores: text({ ja: '店舗一覧', en: 'Store list' }), storeLabel: text({ ja: '店舗', en: 'Store' }), manageStore: text({ ja: '管理する店舗', en: 'Store to manage' }), logout: text({ ja: 'ログアウト', en: 'Log out' }), primaryNav: text({ ja: '管理画面の主要メニュー', en: 'Primary management menu' }),
   }
@@ -210,7 +211,9 @@ export function OwnerLayout() {
   const detailBackTarget = isInterviewDetail
     ? { to: `${storeBasePath}/interviews`, label: c.interviews }
     : { to: currentGroup.to, label: currentGroup.label }
-  const topbarTitle = isInterviewDetail ? c.responseDetail : (currentItem?.label ?? currentGroup.label)
+  const interviewTitle = location.pathname === `${storeBasePath}/interviews/complaints`
+    ? text(feedbackComplaintsTitle) : c.responseDetail
+  const topbarTitle = isInterviewDetail ? interviewTitle : (currentItem?.label ?? currentGroup.label)
 
   return (
     <div className="owner-shell">
@@ -221,7 +224,7 @@ export function OwnerLayout() {
           <button className="icon-button owner-sidebar__close" onClick={() => setOpen(false)} aria-label={c.close}><X /></button>
         </div>
         <Link className="owner-store-list-link" to="/dashboard" onClick={() => setOpen(false)}>
-          {c.stores}
+          <Store aria-hidden="true" />{c.stores}
         </Link>
         <Highlight
           as="nav"
@@ -323,6 +326,10 @@ export function OwnerLayout() {
           ) : null}
           <strong className="owner-topbar__title">{topbarTitle}</strong>
           <div className="owner-topbar__actions">
+            <Link className="owner-topbar__stores" to="/dashboard">
+              <Store aria-hidden="true" />
+              <span>{c.stores}</span>
+            </Link>
             {activeStoreId && location.pathname !== '/account' ? (
               <label className="owner-store-switcher">
                 <span className="owner-store-switcher__label">{c.storeLabel}</span>
@@ -360,19 +367,11 @@ export function OwnerLayout() {
             </DropdownMenu.Root>
           </div>
         </header>
-        <AnimatePresence initial={false} mode="wait">
-          <motion.main
-            key={location.pathname}
-            id="owner-content"
-            className="owner-content"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16, ease: 'easeOut' }}
-          >
+        <main id="owner-content" tabIndex={-1} className="owner-content">
+          <div key={location.pathname} className="owner-content__route">
             <Outlet />
-          </motion.main>
-        </AnimatePresence>
+          </div>
+        </main>
         <nav
           className={cx('owner-tabbar', mobileNavGroups.length === 5 && 'owner-tabbar--five')}
           aria-label={c.primaryNav}

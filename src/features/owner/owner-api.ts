@@ -5,6 +5,8 @@ import type { AiProviderName } from '../../shared/ai-providers'
 import { parseSurveyRevisionSnapshots, type SurveyRevisionSnapshot } from './interview-answer-export'
 import { getMeoWorkspaceAccessibleStores } from '../meo-workspace/meo-workspace-api'
 
+const isE2ETestMode = import.meta.env.DEV && runtimeConfig.isE2ETestMode
+
 export type StoreRecord = {
   id: string
   owner_store_slot: number
@@ -58,7 +60,7 @@ type InterviewSurveySnapshotRow = {
 }
 
 async function getInterviewSurveySnapshots(storeId: string, sessionIds: string[]): Promise<Map<string, unknown>> {
-  if (runtimeConfig.isE2ETestMode || sessionIds.length === 0) return new Map()
+  if (isE2ETestMode || sessionIds.length === 0) return new Map()
   const rows = await apiRequest<InterviewSurveySnapshotRow[]>(
     `/owner-api/v2/stores/${storeId}/interview-survey-snapshots`,
     { method: 'POST', body: { sessionIds }, ownerAuth: true },
@@ -130,7 +132,7 @@ const E2E_ROWS: InterviewRow[] = [
 ]
 
 export async function getOwnerStores(): Promise<OwnerStoreListRecord[]> {
-  if (runtimeConfig.isE2ETestMode) {
+  if (isE2ETestMode) {
     return [E2E_STORE, E2E_SECOND_STORE].map((store) => ({
       ...store,
       is_publicly_available: store.status === 'published',
@@ -140,7 +142,7 @@ export async function getOwnerStores(): Promise<OwnerStoreListRecord[]> {
 }
 
 export async function getOwnerStore(storeId: string): Promise<StoreRecord | null> {
-  if (runtimeConfig.isE2ETestMode) {
+  if (isE2ETestMode) {
     return storeId === E2E_SECOND_STORE.id ? E2E_SECOND_STORE : E2E_STORE
   }
   return apiRequest<StoreRecord>(`/owner-api/v2/stores/${storeId}`, { ownerAuth: true })
@@ -150,7 +152,7 @@ export async function createOwnerStore(
   input: Record<string, unknown>,
   idempotencyKey: string,
 ): Promise<StoreRecord> {
-  if (runtimeConfig.isE2ETestMode) return { ...E2E_STORE, ...(input as Partial<StoreRecord>) }
+  if (isE2ETestMode) return { ...E2E_STORE, ...(input as Partial<StoreRecord>) }
   return apiRequest<StoreRecord>('/owner-api/v2/stores', {
     method: 'POST',
     body: input,
@@ -160,12 +162,12 @@ export async function createOwnerStore(
 }
 
 export async function saveOwnerStore(storeId: string, input: Record<string, unknown>): Promise<StoreRecord> {
-  if (runtimeConfig.isE2ETestMode) return { ...E2E_STORE, ...(input as Partial<StoreRecord>) }
+  if (isE2ETestMode) return { ...E2E_STORE, ...(input as Partial<StoreRecord>) }
   return apiRequest<StoreRecord>(`/owner-api/v2/stores/${storeId}`, { method: 'PATCH', body: input, ownerAuth: true })
 }
 
 export async function setStorePublished(storeId: string, published: boolean): Promise<void> {
-  if (runtimeConfig.isE2ETestMode) return
+  if (isE2ETestMode) return
   await apiRequest(`/owner-api/v2/stores/${storeId}/${published ? 'publish' : 'pause'}`, {
     method: 'POST',
     ownerAuth: true,
@@ -173,14 +175,14 @@ export async function setStorePublished(storeId: string, published: boolean): Pr
 }
 
 export async function getAiConnection(storeId: string): Promise<AiConnection | null> {
-  if (runtimeConfig.isE2ETestMode) {
+  if (isE2ETestMode) {
     return { provider: 'openai', model: 'gpt-5-mini', status: 'active', keyLast4: '4821' }
   }
   return apiRequest<AiConnection | null>(`/owner-api/v2/stores/${storeId}/ai-connection`, { ownerAuth: true })
 }
 
 export async function getAiConnections(storeId: string): Promise<AiConnection[]> {
-  if (runtimeConfig.isE2ETestMode) {
+  if (isE2ETestMode) {
     const active = await getAiConnection(storeId)
     return active ? [active] : []
   }
@@ -193,7 +195,7 @@ export async function validateAndSaveAiConnection(storeId: string, input: {
   apiKey: string
   activate?: boolean
 }): Promise<AiConnection> {
-  if (runtimeConfig.isE2ETestMode) {
+  if (isE2ETestMode) {
     return { provider: input.provider, model: input.model, status: 'active', keyLast4: '4821' }
   }
   return apiRequest<AiConnection>(`/owner-api/v2/stores/${storeId}/ai-connection/validate-and-save`, {
@@ -204,27 +206,27 @@ export async function validateAndSaveAiConnection(storeId: string, input: {
 }
 
 export async function revalidateAiConnection(storeId: string, provider: AiProviderName): Promise<AiConnection> {
-  if (runtimeConfig.isE2ETestMode) return { provider, model: 'gpt-5-mini', status: 'active', keyLast4: '4821' }
+  if (isE2ETestMode) return { provider, model: 'gpt-5-mini', status: 'active', keyLast4: '4821' }
   return apiRequest<AiConnection>(`/owner-api/v2/stores/${storeId}/ai-connection/revalidate`, { method: 'POST', body: { provider }, ownerAuth: true })
 }
 
 export async function selectAiProvider(storeId: string, provider: AiProviderName): Promise<AiConnection> {
-  if (runtimeConfig.isE2ETestMode) return { provider, model: 'gpt-5-mini', status: 'active', keyLast4: '4821' }
+  if (isE2ETestMode) return { provider, model: 'gpt-5-mini', status: 'active', keyLast4: '4821' }
   return apiRequest<AiConnection>(`/owner-api/v2/stores/${storeId}/ai-connection/select-provider`, { method: 'POST', body: { provider }, ownerAuth: true })
 }
 
 export async function selectAiModel(storeId: string, provider: AiProviderName, model: string): Promise<AiConnection> {
-  if (runtimeConfig.isE2ETestMode) return { provider, model, status: 'active', keyLast4: '4821' }
+  if (isE2ETestMode) return { provider, model, status: 'active', keyLast4: '4821' }
   return apiRequest<AiConnection>(`/owner-api/v2/stores/${storeId}/ai-connection/select-model`, { method: 'POST', body: { provider, model }, ownerAuth: true })
 }
 
 export async function deleteAiConnection(storeId: string, provider: AiProviderName): Promise<void> {
-  if (runtimeConfig.isE2ETestMode) return
+  if (isE2ETestMode) return
   await apiRequest(`/owner-api/v2/stores/${storeId}/ai-connection?provider=${provider}`, { method: 'DELETE', ownerAuth: true })
 }
 
 export async function getMonthlySummary(storeId: string, periodStart?: string): Promise<MonthlySummary | null> {
-  if (runtimeConfig.isE2ETestMode) {
+  if (isE2ETestMode) {
     return {
       period_start: '2026-07-01', period_end: '2026-08-01', started: 40, completed: 32,
       completion_rate: 80, generation_succeeded: 30, google_handoffs: 18,
@@ -245,7 +247,7 @@ export async function getInterviewHistory(storeId: string, cursor?: { createdAt:
   rows: InterviewRow[]
   nextCursor: { createdAt: string; id: string } | null
 }> {
-  if (runtimeConfig.isE2ETestMode) return { rows: E2E_ROWS, nextCursor: null }
+  if (isE2ETestMode) return { rows: E2E_ROWS, nextCursor: null }
   if (supabase === null) return { rows: [], nextCursor: null }
   let query = supabase
     .from('interview_sessions')
@@ -280,7 +282,7 @@ export async function getInterviewDetail(storeId: string, id: string): Promise<{
   messages: Array<{ id: string; sequence: number; role: 'assistant' | 'user'; content: string; created_at: string }>
   surveyRevisions: SurveyRevisionSnapshot[]
 }> {
-  if (runtimeConfig.isE2ETestMode) return { session: E2E_ROWS[0] ?? null, messages: [], surveyRevisions: E2E_SURVEY_REVISIONS }
+  if (isE2ETestMode) return { session: E2E_ROWS[0] ?? null, messages: [], surveyRevisions: E2E_SURVEY_REVISIONS }
   if (supabase === null) return { session: null, messages: [], surveyRevisions: [] }
   const [sessionResult, messagesResult, snapshotBySession] = await Promise.all([
     supabase.from('interview_sessions').select('*').eq('id', id).eq('store_id', storeId).maybeSingle(),
@@ -303,7 +305,7 @@ export async function getInterviewDetail(storeId: string, id: string): Promise<{
   }
 }
 
-const E2E_SURVEY_REVISIONS = parseSurveyRevisionSnapshots([{
+const E2E_SURVEY_REVISIONS = import.meta.env.DEV ? parseSurveyRevisionSnapshots([{
   revision: 1,
   config: {
     version: 3,
@@ -319,17 +321,17 @@ const E2E_SURVEY_REVISIONS = parseSurveyRevisionSnapshots([{
       { id: 'q_000000000005', type: 'long_text', label: '改善してほしいこと', required: false, maxLength: 400 },
     ],
   },
-}])
+}]) : []
 
 export async function getSurveyRevisions(storeId: string): Promise<SurveyRevisionSnapshot[]> {
-  if (runtimeConfig.isE2ETestMode) return E2E_SURVEY_REVISIONS
+  if (isE2ETestMode) return E2E_SURVEY_REVISIONS
   return parseSurveyRevisionSnapshots(
     await apiRequest<unknown>(`/owner-api/v2/stores/${storeId}/survey-revisions`, { ownerAuth: true }),
   )
 }
 
 export async function getAllInterviewRows(storeId: string): Promise<InterviewRow[]> {
-  if (runtimeConfig.isE2ETestMode) return E2E_ROWS
+  if (isE2ETestMode) return E2E_ROWS
   const allRows: InterviewRow[] = []
   let cursor: { createdAt: string; id: string } | undefined
   for (;;) {

@@ -15,8 +15,10 @@ const nonPrivilegedProcessEnvironment = Object.fromEntries(
   ),
 )
 delete nonPrivilegedProcessEnvironment.KUCHITORU_INTEGRATION_SECRET_KEY
+delete nonPrivilegedProcessEnvironment.KUCHITORU_INTEGRATION_AGENT_TURNSTILE_TOKENS
 delete nonPrivilegedProcessEnvironment.KUCHITORU_INTEGRATION_TURNSTILE_SECRET
 delete nonPrivilegedProcessEnvironment.KUCHITORU_INTEGRATION_TURNSTILE_TOKEN
+delete nonPrivilegedProcessEnvironment.KUCHITORU_INTEGRATION_DEVELOPER_TURNSTILE_TOKENS
 const turnstileMockEnvironment = {
   ...nonPrivilegedProcessEnvironment,
   KUCHITORU_INTEGRATION_TURNSTILE_SECRET: requiredEnvironment(
@@ -25,6 +27,9 @@ const turnstileMockEnvironment = {
   KUCHITORU_INTEGRATION_TURNSTILE_TOKEN: requiredEnvironment(
     'KUCHITORU_INTEGRATION_TURNSTILE_TOKEN',
   ),
+  KUCHITORU_INTEGRATION_DEVELOPER_TURNSTILE_TOKENS: requiredEnvironment(
+    'KUCHITORU_INTEGRATION_DEVELOPER_TURNSTILE_TOKENS',
+  ),
 }
 
 function requiredEnvironment(name: string) {
@@ -32,6 +37,13 @@ function requiredEnvironment(name: string) {
   if (!value) throw new Error(`${name} is required by the local integration harness`)
   return value
 }
+
+Object.assign(turnstileMockEnvironment, {
+  KUCHITORU_INTEGRATION_DEVELOPER_TURNSTILE_TOKENS: [
+    process.env.KUCHITORU_INTEGRATION_DEVELOPER_TURNSTILE_TOKENS,
+    requiredEnvironment('KUCHITORU_INTEGRATION_AGENT_TURNSTILE_TOKENS'),
+  ].filter(Boolean).join(','),
+})
 
 export default defineConfig({
   expect: { timeout: 10_000 },

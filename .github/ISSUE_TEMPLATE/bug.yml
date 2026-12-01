@@ -1,0 +1,34 @@
+name: Bug report / 不具合報告
+description: Report unexpected behavior in Community. Community 版の不具合を報告します。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue will be public. Use a fictional store and remove customer details, keys and tokens.
+        公開される内容には架空の店舗を使い、顧客情報や認証情報は除いてください。
+        [Report a security problem privately / セキュリティ問題の連絡先](https://github.com/yoshi0703/kuchitoru-zero-oss/security/policy)
+  - type: input
+    id: version
+    attributes:
+      label: Community version or commit / バージョンまたはコミット
+      placeholder: v1.0.0
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Setup and browser / 導入方法・ブラウザ
+      description: Which installation and browser did you use? 導入方法と、画面の問題ならブラウザ名を記入してください。
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 再現手順
+      description: List the actions that lead to the problem using sample data. サンプルデータで同じ現象が起きる操作を順番に記入してください。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and observed behavior / 期待した結果と実際の結果
+    validations:
+      required: true

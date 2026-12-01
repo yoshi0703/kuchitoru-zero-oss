@@ -250,7 +250,7 @@ test.describe('owner journey contract', () => {
 
     const settingsMenu = page.getByRole('navigation', { name: '設定メニュー' })
     await expect(page.locator('.owner-topbar__title')).toHaveText('設定')
-    for (const item of ['store', 'connections', 'ai', 'account']) {
+    for (const item of ['store', 'connections', 'ai', 'account', 'developer-evidence']) {
       const row = settingsMenu.getByTestId(`owner-hub-${item}`)
       await expect(row).toBeVisible()
       const box = await row.boundingBox()
@@ -264,7 +264,7 @@ test.describe('owner journey contract', () => {
       expect(settingsCardBox.x).toBe(16)
       expect(settingsCardBox.y).toBe(80)
       expect(settingsCardBox.width).toBe(358)
-      expect(settingsCardBox.height).toBe(203)
+      expect(settingsCardBox.height).toBe(254)
     }
     await expect(settingsCard).toHaveCSS('border-radius', '24px')
     await expect(settingsCard).toHaveCSS('border-top-width', '0px')
@@ -305,6 +305,35 @@ test.describe('owner journey contract', () => {
     await expect(page).toHaveURL(`${dashboard}/settings`)
     await expect(settingsMenu).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+
+    const evidencePath = `${dashboard}/developer-evidence`
+    const evidenceLink = settingsMenu.getByRole('link', { name: '開発者APIの根拠データ', exact: true })
+    await expect(evidenceLink).toHaveAttribute('href', evidencePath)
+    await page.route(`**/functions/v1/owner-api/v2/stores/${STORE_ID}/developer-evidence`, (route) =>
+      route.fulfill({ json: { success: true, data: [] } }),
+    )
+    await evidenceLink.click()
+    await expect(page).toHaveURL(evidencePath)
+    await expect(page.getByRole('heading', { name: '開発者APIの根拠データ', exact: true })).toBeVisible()
+    await expect(page.getByText('根拠はまだありません。')).toBeVisible()
+
+    let averageRating: number | null = 4.25
+    await page.route(`**/functions/v1/owner-api/v2/stores/${STORE_ID}/developer-evidence/diagnosis`, (route) =>
+      route.fulfill({ json: { success: true, data: {
+        audit: { checks: [{ metric: 'hours', state: 'unknown', observedAt: null }] },
+        feedbackAnalysis: { feedbackCount: averageRating === null ? 0 : 2, ratedCount: averageRating === null ? 0 : 2, averageRating },
+      } } }),
+    )
+    const diagnosis = page.locator('.panel').filter({ has: page.getByRole('heading', { name: '開発者APIの診断' }) })
+    await expect(diagnosis.getByText('平均評価', { exact: true })).toHaveCount(0)
+    await diagnosis.getByRole('button', { name: '診断を表示' }).click()
+    await expect(diagnosis.getByText('営業時間', { exact: true })).toBeVisible()
+    await expect(diagnosis.getByText('4.25', { exact: true })).toBeVisible()
+
+    averageRating = null
+    await diagnosis.getByRole('button', { name: '診断を更新' }).click()
+    await expect(diagnosis.getByText('不明', { exact: true })).toHaveCount(2)
+    await expect(diagnosis.getByText('4.25', { exact: true })).toHaveCount(0)
   })
 
   test('mobile collect and analyze hubs use the measured grouped layout', async ({ page }) => {

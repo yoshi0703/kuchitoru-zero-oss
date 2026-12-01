@@ -83,12 +83,14 @@ export type MeoWorkspaceInvitationAcceptance = {
   role: Exclude<MeoWorkspaceRole, 'owner'>
 }
 
+const isE2ETestMode = import.meta.env.DEV && runtimeConfig.isE2ETestMode
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const WORKSPACE_ROLES = new Set<MeoWorkspaceRole>(['owner', 'admin', 'editor', 'analyst'])
 
 const E2E_STORE_ID = '22222222-2222-4222-8222-222222222222'
 const E2E_ORGANIZATION_ID = '33333333-3333-4333-8333-333333333333'
-const e2eResources = new Map<MeoWorkspaceResource, Record<string, unknown>[]>([
+const e2eResources = import.meta.env.DEV ? new Map<MeoWorkspaceResource, Record<string, unknown>[]>([
   ['reviews', [{ id: '55555555-5555-4555-8555-555555555555', provider: 'manual', reviewer_display_name: '田中様', rating: 4, review_text: '落ち着いて過ごせました。', language: 'ja', status: 'needs_reply', reply_history: [], reviewed_at: '2026-08-12T03:00:00.000Z', created_at: '2026-08-12T03:00:00.000Z' }]],
   ['review_templates', [{ id: '66666666-6666-4666-8666-666666666666', name: 'お礼', body: 'ご来店とご投稿をありがとうございます。', language: 'ja', status: 'active', created_at: '2026-08-11T03:00:00.000Z' }]],
   ['posts', [{ id: '77777777-7777-4777-8777-777777777777', post_type: 'update', title: '今週のお知らせ', summary: '今週も通常どおり営業しています。', status: 'ready', details: { language: 'ja' }, media_asset_ids: [], latest_revision: { revision: 1, fingerprint: 'a'.repeat(64) }, created_at: '2026-08-12T02:00:00.000Z' }]],
@@ -103,7 +105,7 @@ const e2eResources = new Map<MeoWorkspaceResource, Record<string, unknown>[]>([
   ['media', []],
   ['aio_observations', []],
   ['jsonld', []],
-])
+]) : undefined
 
 function e2eSnapshot(storeId: string): MeoWorkspaceSnapshot {
   return {
@@ -259,7 +261,7 @@ function basePath(storeId: string): string {
 export async function getMeoWorkspaceAccessibleStores(
   signal?: AbortSignal,
 ): Promise<MeoWorkspaceAccessibleStore[]> {
-  if (runtimeConfig.isE2ETestMode) {
+  if (isE2ETestMode) {
     return [e2eSnapshot(E2E_STORE_ID), e2eSnapshot('88888888-8888-4888-8888-888888888888')].map(({ store }, index) => ({
       id: String(store?.id), owner_store_slot: index + 1, public_slug: index ? 'aoba-cafe-e2e' : 'midori-cafe-e2e',
       name: String(store?.name), industry: 'カフェ', address: null, description: null, website_url: null,
@@ -279,7 +281,7 @@ export async function getMeoWorkspaceAccessibleStores(
 export async function acceptMeoWorkspaceInvitation(
   token: string,
 ): Promise<MeoWorkspaceInvitationAcceptance> {
-  if (runtimeConfig.isE2ETestMode) {
+  if (isE2ETestMode) {
     return { organizationId: E2E_ORGANIZATION_ID, storeId: E2E_STORE_ID, role: 'editor' }
   }
   const value = await apiRequest<unknown>('/meo-workspace/v1/invitations/accept', {
@@ -303,7 +305,7 @@ export async function getMeoWorkspaceSnapshot(
   storeId: string,
   signal?: AbortSignal,
 ): Promise<MeoWorkspaceSnapshot> {
-  if (runtimeConfig.isE2ETestMode) return e2eSnapshot(storeId)
+  if (isE2ETestMode) return e2eSnapshot(storeId)
   const value = await apiRequest<unknown>(`${basePath(storeId)}/snapshot`, {
     ownerAuth: true,
     ...(signal ? { signal } : {}),
@@ -316,7 +318,7 @@ export async function listMeoWorkspaceResource<T>(
   resource: MeoWorkspaceResource,
   options: ListOptions = {},
 ): Promise<MeoWorkspacePageResult<T>> {
-  if (runtimeConfig.isE2ETestMode) {
+  if (isE2ETestMode && e2eResources) {
     const values = resource === 'insights' && storeId !== E2E_STORE_ID
       ? [{ ...e2eResources.get('insights')?.[0], id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', metrics: { searches: 60, views: 40, calls: 4, websiteClicks: 10, directionRequests: 7 } }]
       : (e2eResources.get(resource) ?? [])
@@ -336,7 +338,7 @@ export async function mutateMeoWorkspaceResource<T>(
   payload: Record<string, unknown>,
   recordId?: string | null,
 ): Promise<MeoWorkspaceMutationResult<T>> {
-  if (runtimeConfig.isE2ETestMode) {
+  if (isE2ETestMode && e2eResources) {
     const id = recordId ?? crypto.randomUUID()
     const data = { id, ...payload }
     const rows = e2eResources.get(resource)

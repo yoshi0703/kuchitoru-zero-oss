@@ -42,6 +42,8 @@ type AuthContextValue = {
   signOut: () => Promise<void>
 }
 
+const isE2ETestMode = import.meta.env.DEV && runtimeConfig.isE2ETestMode
+
 const AuthContext = createContext<AuthContextValue | null>(null)
 
 const authCallbackUrl = (returnTo: string) => (
@@ -52,18 +54,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const { locale, setLocale } = useI18n()
   const authError = useCallback((ja: string, en: string) => new Error(locale === 'ja' ? ja : en), [locale])
   const [status, setStatus] = useState<AuthStatus>(
-    runtimeConfig.isE2ETestMode ? 'authenticated' : supabase === null ? 'unconfigured' : 'loading',
+    isE2ETestMode ? 'authenticated' : supabase === null ? 'unconfigured' : 'loading',
   )
   const [user, setUser] = useState<AuthUser | null>(
-    runtimeConfig.isE2ETestMode ? { id: 'e2e-owner', email: 'owner@example.test', language: null } : null,
+    isE2ETestMode ? { id: 'e2e-owner', email: 'owner@example.test', language: null } : null,
   )
   const [passwordRecoveryReady, setPasswordRecoveryReady] = useState(
-    () => e2ePasswordRecoveryIsExplicitlyEnabled(runtimeConfig.isE2ETestMode)
+    () => (import.meta.env.DEV && e2ePasswordRecoveryIsExplicitlyEnabled(runtimeConfig.isE2ETestMode))
       || passwordRecoveryMarkerIsFresh(),
   )
 
   useEffect(() => {
-    if (runtimeConfig.isE2ETestMode || supabase === null) return
+    if (isE2ETestMode || supabase === null) return
 
     void supabase.auth.getSession().then(({ data }) => {
       const nextUser = data.session?.user
@@ -139,7 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [authError])
 
   const resendSignupConfirmation = useCallback(async (email: string, captchaToken: string) => {
-    if (runtimeConfig.isE2ETestMode) return
+    if (isE2ETestMode) return
     if (supabase === null) throw authError('認証サービスが設定されていません。', 'Authentication service is not configured.')
     const { error } = await supabase.auth.resend({
       type: 'signup',
@@ -153,7 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [authError])
 
   const requestPasswordReset = useCallback(async (email: string, captchaToken: string) => {
-    if (runtimeConfig.isE2ETestMode) return
+    if (isE2ETestMode) return
     if (supabase === null) throw authError('認証サービスが設定されていません。', 'Authentication service is not configured.')
     clearPasswordRecoveryMarker()
     setPasswordRecoveryReady(false)
@@ -168,7 +170,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!passwordRecoveryReady) {
       throw authError('再設定リンクの有効期限が切れているか、確認できません。再設定メールを送り直してください。', 'The reset link has expired or could not be verified. Please request another reset email.')
     }
-    if (runtimeConfig.isE2ETestMode) {
+    if (isE2ETestMode) {
       clearPasswordRecoveryMarker()
       setPasswordRecoveryReady(false)
       return
@@ -181,7 +183,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [passwordRecoveryReady, authError])
 
   const updateAccountEmail = useCallback(async (email: string) => {
-    if (runtimeConfig.isE2ETestMode) return
+    if (isE2ETestMode) return
     if (supabase === null) throw authError('認証サービスが設定されていません。', 'Authentication service is not configured.')
     const { error } = await supabase.auth.updateUser(
       { email },
@@ -195,7 +197,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     newPassword: string,
     captchaToken: string,
   ) => {
-    if (runtimeConfig.isE2ETestMode) return
+    if (isE2ETestMode) return
     if (supabase === null) throw authError('認証サービスが設定されていません。', 'Authentication service is not configured.')
     if (!user?.email) throw authError('パスワードを変更できないアカウントです。', 'This account cannot change its password.')
 
@@ -212,7 +214,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const updateAccountLanguage = useCallback(async (nextLocale: Locale) => {
     if (nextLocale === locale) return
-    if (!runtimeConfig.isE2ETestMode) {
+    if (!isE2ETestMode) {
       if (supabase === null) throw new Error(locale === 'ja' ? '認証サービスが設定されていません。' : 'Authentication service is not configured.')
       const { error } = await supabase.auth.updateUser({ data: { language: nextLocale } })
       if (error) throw new Error(locale === 'ja' ? '言語設定を更新できませんでした。' : 'Could not update the language setting.')
@@ -224,7 +226,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     clearPasswordRecoveryMarker()
     setPasswordRecoveryReady(false)
-    if (runtimeConfig.isE2ETestMode) return
+    if (isE2ETestMode) return
     const { error } = (await supabase?.auth.signOut()) ?? { error: null }
     if (error) throw authError('ログアウトできませんでした。', 'Could not sign out.')
   }, [authError])

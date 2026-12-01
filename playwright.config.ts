@@ -8,6 +8,7 @@ const baseURL = `http://${host}:${port}`
 const artifactRoot =
   process.env.PLAYWRIGHT_OUTPUT_DIR ??
   path.join(os.tmpdir(), 'kuchitoru-playwright')
+const compatSpec = '**/browser-compat.spec.ts'
 
 export default defineConfig({
   expect: { timeout: 10_000 },
@@ -27,6 +28,11 @@ export default defineConfig({
       name: 'webkit',
       use: { ...devices['Desktop Safari'] },
     },
+    {
+      name: 'mobile-chromium',
+      testMatch: compatSpec,
+      use: { ...devices['Pixel 7'] },
+    },
   ],
   reporter: process.env.CI
     ? [['list']]
@@ -42,11 +48,12 @@ export default defineConfig({
     video: 'retain-on-failure',
   },
   webServer: {
-    command: `corepack pnpm dev --host ${host} --port ${port}`,
+    command: `corepack pnpm dev --host ${host} --port ${port} --strictPort`,
     env: {
       ...process.env,
       VITE_APP_ORIGIN: baseURL,
       VITE_E2E_TEST_MODE: '1',
+      VITE_GOOGLE_AUTH_ENABLED: 'false',
       VITE_SUPABASE_PUBLISHABLE_KEY:
         process.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? 'sb_publishable_e2e_fixture',
       VITE_SUPABASE_URL:

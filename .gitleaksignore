@@ -1,0 +1,3 @@
+# This historical CLI example contains a request replay UUID, not an authentication credential.
+# The complete commit, path, detector and line keep every other occurrence in scope.
+03d82f12c5d9288747d812982d57a5cd00552dfa:docs/agent-client.md:generic-api-key:39

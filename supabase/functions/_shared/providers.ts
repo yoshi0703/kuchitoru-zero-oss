@@ -618,7 +618,12 @@ export class OpenAiProvider implements AiProvider {
   ) {
     assertProviderRequestLimits(limits);
     this.#client = client ??
-      new OpenAI({ apiKey, timeout: 10_000, maxRetries: 0 });
+      new OpenAI({
+        apiKey,
+        timeout: 10_000,
+        maxRetries: 0,
+        fetchOptions: { redirect: "error" },
+      });
     this.#validationModel = validationModel;
     this.#limits = limits;
     this.#reasoningEffort = reasoningEffort;
@@ -716,6 +721,7 @@ export class OpenAiProvider implements AiProvider {
       instruction: "Reply with OK only.",
       prompt: "Credential validation.",
       requestId,
+      retryTransient: false,
     });
   }
 
@@ -760,7 +766,7 @@ export class OpenAiProvider implements AiProvider {
         this.#maximumPromptBytes(instruction),
       ),
       requestId: input.requestId,
-      retryTransient: this.#limits ? false : undefined,
+      retryTransient: false,
     });
   }
 
@@ -802,7 +808,7 @@ export class OpenAiProvider implements AiProvider {
         this.#maximumPromptBytes(instruction),
       ),
       requestId: input.requestId,
-      retryTransient: this.#limits ? false : undefined,
+      retryTransient: false,
     });
   }
 }
@@ -868,6 +874,7 @@ export class DeepSeekProvider implements AiProvider {
           "https://api.deepseek.com/chat/completions",
           {
             method: "POST",
+            redirect: "error",
             headers: {
               Accept: "application/json",
               Authorization: `Bearer ${this.#apiKey}`,
@@ -957,6 +964,7 @@ export class DeepSeekProvider implements AiProvider {
       instruction: "Reply with OK only.",
       prompt: "Credential validation.",
       requestId,
+      retryTransient: false,
     });
   }
 
@@ -1004,7 +1012,7 @@ export class DeepSeekProvider implements AiProvider {
         this.#maximumPromptBytes(instruction),
       ),
       requestId: input.requestId,
-      retryTransient: this.#limits ? false : undefined,
+      retryTransient: false,
     });
   }
 
@@ -1046,7 +1054,7 @@ export class DeepSeekProvider implements AiProvider {
         this.#maximumPromptBytes(instruction),
       ),
       requestId: input.requestId,
-      retryTransient: this.#limits ? false : undefined,
+      retryTransient: false,
     });
   }
 }
@@ -1100,6 +1108,7 @@ export class AnthropicProvider implements AiProvider {
           "https://api.anthropic.com/v1/messages",
           {
             method: "POST",
+            redirect: "error",
             headers: {
               "anthropic-version": "2023-06-01",
               "content-type": "application/json",
@@ -1181,6 +1190,7 @@ export class AnthropicProvider implements AiProvider {
       instruction: "Reply with OK only.",
       prompt: "Credential validation.",
       requestId,
+      retryTransient: false,
     });
   }
 
@@ -1220,6 +1230,7 @@ export class AnthropicProvider implements AiProvider {
       instruction,
       prompt: boundedContext(input.context),
       requestId: input.requestId,
+      retryTransient: false,
     });
   }
 
@@ -1254,6 +1265,7 @@ export class AnthropicProvider implements AiProvider {
       instruction,
       prompt: boundedRewriteContext(input.context, input.currentReview),
       requestId: input.requestId,
+      retryTransient: false,
     });
   }
 }
@@ -1323,7 +1335,7 @@ export class GeminiProvider implements AiProvider {
               }
               : undefined,
             generation_config: { max_output_tokens: input.json ? 300 : 1200 },
-          }),
+          }, { maxRetries: 0, timeout: 10_000, redirect: "error" }),
         input.retryTransient,
       );
       const text = requireText(geminiText(response), input.json ? 4000 : 800);
@@ -1353,6 +1365,7 @@ export class GeminiProvider implements AiProvider {
       instruction: "Reply with OK only.",
       prompt: "Credential validation.",
       requestId,
+      retryTransient: false,
     });
   }
 
@@ -1390,6 +1403,7 @@ export class GeminiProvider implements AiProvider {
       instruction,
       prompt: boundedContext(input.context),
       requestId: input.requestId,
+      retryTransient: false,
     });
   }
 
@@ -1424,6 +1438,7 @@ export class GeminiProvider implements AiProvider {
       instruction,
       prompt: boundedRewriteContext(input.context, input.currentReview),
       requestId: input.requestId,
+      retryTransient: false,
     });
   }
 }
@@ -1439,6 +1454,7 @@ export class XaiProvider implements AiProvider {
         baseURL: "https://api.x.ai/v1",
         timeout: 10_000,
         maxRetries: 0,
+        fetchOptions: { redirect: "error" },
       });
     this.#validationModel = validationModel;
   }
@@ -1512,6 +1528,7 @@ export class XaiProvider implements AiProvider {
       instruction: "Reply with OK only.",
       prompt: "Credential validation.",
       requestId,
+      retryTransient: false,
     });
   }
 
@@ -1549,6 +1566,7 @@ export class XaiProvider implements AiProvider {
       instruction,
       prompt: boundedContext(input.context),
       requestId: input.requestId,
+      retryTransient: false,
     });
   }
 
@@ -1583,6 +1601,7 @@ export class XaiProvider implements AiProvider {
       instruction,
       prompt: boundedRewriteContext(input.context, input.currentReview),
       requestId: input.requestId,
+      retryTransient: false,
     });
   }
 }
@@ -1671,40 +1690,49 @@ export class AiRuntime {
     return this.#models[provider].interview;
   }
 
-  async invoke(input: {
-    provider: ProviderName;
-    apiKey: string;
-    storeId: string;
-    sessionId: string;
-    operation: Exclude<AiOperation, "connection_test" | "review_reply_draft">;
-    requestId: string;
-    model?: string;
-    currentReview?: string;
-  }): Promise<AiProviderResult & { interviewComplete?: boolean }> {
+  async invoke(
+    input: {
+      provider: ProviderName;
+      apiKey: string;
+      storeId: string;
+      sessionId: string;
+      operation: Exclude<AiOperation, "connection_test" | "review_reply_draft">;
+      requestId: string;
+      model?: string;
+      currentReview?: string;
+    },
+    run: (
+      dispatch: () => Promise<
+        AiProviderResult & { interviewComplete?: boolean }
+      >,
+    ) => Promise<AiProviderResult & { interviewComplete?: boolean }>,
+  ): Promise<AiProviderResult & { interviewComplete?: boolean }> {
     const model = this.model(input.provider, input.operation, input.model);
     const provider = this.provider(input.provider, input.apiKey, model);
     const context = await this.#repository.getInterviewContext(
       input.storeId,
       input.sessionId,
     );
-    return input.operation === "interview_turn"
-      ? await provider.generateInterviewTurn({
-        context,
-        model,
-        requestId: input.requestId,
-      })
-      : input.operation === "review_generation"
-      ? await provider.generateReview({
-        context,
-        model,
-        requestId: input.requestId,
-      })
-      : await provider.rewriteReview({
-        context,
-        model,
-        requestId: input.requestId,
-        currentReview: input.currentReview ?? context.currentReview ?? "",
-      });
+    return await run(async () =>
+      input.operation === "interview_turn"
+        ? await provider.generateInterviewTurn({
+          context,
+          model,
+          requestId: input.requestId,
+        })
+        : input.operation === "review_generation"
+        ? await provider.generateReview({
+          context,
+          model,
+          requestId: input.requestId,
+        })
+        : await provider.rewriteReview({
+          context,
+          model,
+          requestId: input.requestId,
+          currentReview: input.currentReview ?? context.currentReview ?? "",
+        })
+    );
   }
 
   /** Executes an owner-authorized BYOK reply draft. */
