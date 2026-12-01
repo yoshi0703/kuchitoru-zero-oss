@@ -19,7 +19,7 @@ require_command() {
   }
 }
 
-bootstrap() {
+bootstrap() (
   require_command git
   require_command openssl
   require_command docker
@@ -42,6 +42,8 @@ bootstrap() {
 
   temp_dir=$(mktemp -d)
   trap 'rm -rf "$temp_dir"' EXIT HUP INT TERM
+  # Service users need to read the public bundle files mounted into containers.
+  umask 022
   git clone --depth 1 --branch "$UPSTREAM_TAG" --filter=blob:none --sparse \
     https://github.com/supabase/supabase.git "$temp_dir/supabase"
   git -C "$temp_dir/supabase" sparse-checkout set docker
@@ -94,7 +96,7 @@ bootstrap() {
   } > "$BUNDLE_DIR/.supabase-version"
 
   printf 'Prepared %s. See the self-hosting guide before using HTTPS mode.\n' "$BUNDLE_DIR"
-}
+)
 
 configure_https() {
   host=${KUCHITORU_HTTPS_HOST:?Set KUCHITORU_HTTPS_HOST to the public hostname}

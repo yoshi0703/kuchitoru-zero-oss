@@ -58,7 +58,10 @@ jobs:
         working-directory: ${{ env.CLEAN_INSTALL_SOURCE }}
         run: |
           test ! -e deploy/self-hosted/supabase
+          umask 077
           ./scripts/self-host.sh bootstrap
+          test "$(stat -c '%a' deploy/self-hosted/supabase/.env)" = 600
+          test "$(stat -c '%a' deploy/self-hosted/supabase/volumes/db/webhooks.sql)" = 644
           ./scripts/self-host.sh config
       - name: Start the distribution on the disposable runner
         working-directory: ${{ env.CLEAN_INSTALL_SOURCE }}
