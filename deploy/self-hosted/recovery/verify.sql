@@ -4,18 +4,22 @@ do $$
 begin
   if (
     select array_agg(
-      array[users.email, stores.name, sessions.locale, messages.content, limits.retention_days::text]
+      array[users.email, stores.name, sessions.locale, messages.content, limits.retention_days::text,
+        sessions.status, sessions.interview_complete::text, sessions.rating::text, sessions.survey_revision::text,
+        sessions.structured_answers_json #>> '{answers,q_000000000005,value}']
       order by users.email
     )
     from auth.users
     join api.stores on stores.owner_id = users.id
     join api.interview_sessions sessions on sessions.store_id = stores.id
+    join private.store_survey_revisions revision on revision.store_id = stores.id
+      and revision.revision = sessions.survey_revision
     join api.interview_messages messages on messages.session_id = sessions.id
       and messages.store_id = stores.id
     join private.store_runtime_limits limits on limits.store_id = stores.id
   ) is distinct from array[
-    ['rehearsal-a@example.test', 'Rehearsal Cafe A', 'ja', 'おいしいコーヒー', '45'],
-    ['rehearsal-b@example.test', 'Rehearsal Cafe B', 'en', 'Good tea', '90']
+    ['rehearsal-a@example.test', 'Rehearsal Cafe A', 'ja', 'おいしいコーヒー', '45', 'completed', 'true', '4', '1', 'おいしいコーヒー'],
+    ['rehearsal-b@example.test', 'Rehearsal Cafe B', 'en', 'Good tea', '90', 'completed', 'true', '3', '1', 'Good tea']
   ] then
     raise exception 'Recovery fixture rows or relationships differ';
   end if;
@@ -36,7 +40,9 @@ set local request.jwt.claims = '{"sub":"d0000000-0000-4000-8000-000000000001"}';
 do $$
 begin
   if (select array_agg(name) from api.stores) is distinct from array['Rehearsal Cafe A']
-     or (select array_agg(locale) from api.interview_sessions) is distinct from array['ja']
+     or not exists (select from api.interview_sessions
+       where id = 'd0000000-0000-4000-8000-000000000021' and locale = 'ja')
+     or exists (select from api.interview_sessions where store_id <> 'd0000000-0000-4000-8000-000000000011')
      or (select array_agg(content) from api.interview_messages) is distinct from array['おいしいコーヒー'] then
     raise exception 'Owner A cannot see exactly their own rows';
   end if;

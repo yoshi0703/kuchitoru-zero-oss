@@ -39,7 +39,8 @@ work_dir=$(mktemp -d /tmp/kz-dr.XXXXXXXX)
 work_dir=$(cd "$work_dir" && pwd -P)
 data_dir="$work_dir/data"
 socket_dir="$work_dir/socket"
-archive="$work_dir/community.dump"
+v1_archive="$work_dir/community-v1.dump"
+v2_archive="$work_dir/community-v2.dump"
 : > "$work_dir/pgpass"
 
 local_command() {
@@ -103,12 +104,12 @@ history_snapshot() {
 restore_and_verify() {
   check_database "$1"
   db_command "$1" "$pg_bin/pg_restore" --exit-on-error --single-transaction \
-    --dbname="$1" "$archive"
+    --dbname="$1" "$3"
   sql "$1" --file="$fixtures/verify.sql"
   schema_snapshot "$1"
-  diff -u "$work_dir/recovery_source.schema" "$work_dir/$1.schema"
+  diff -u "$work_dir/$2.schema" "$work_dir/$1.schema"
   history_snapshot "$1"
-  diff -u "$work_dir/recovery_source.history" "$work_dir/$1.history"
+  diff -u "$work_dir/$2.history" "$work_dir/$1.history"
 }
 
 mkdir -m 700 "$socket_dir"
@@ -125,22 +126,29 @@ local_command "$pg_bin/pg_ctl" -D "$data_dir" -l "$work_dir/postgres.log" -w -t 
 
 check_database postgres
 sql postgres <<'SQL'
+create database recovery_v1 template template0;
 create database recovery_source template template0;
 create database recovery_restored template template0;
 create database recovery_rollback template template0;
+create database recovery_v1_rollback template template0;
 SQL
 
-check_database recovery_source
-sql recovery_source --file="$fixtures/bootstrap.sql"
+check_database recovery_v1
+sql recovery_v1 --file="$fixtures/bootstrap.sql"
 # v1.0.0 shipped only this immutable migration and the same migrator.
 mkdir "$work_dir/v1-migrations"
 cp "$root/supabase/migrations/20260829000000_community_v1.sql" "$work_dir/v1-migrations/"
-migrate recovery_source "$work_dir/v1-migrations"
-sql recovery_source --file="$fixtures/seed.sql"
-sql recovery_source --file="$fixtures/verify.sql"
-[ "$(sql recovery_source --no-align --tuples-only --command '
+migrate recovery_v1 "$work_dir/v1-migrations"
+sql recovery_v1 --file="$fixtures/seed.sql"
+sql recovery_v1 --file="$fixtures/verify.sql"
+[ "$(sql recovery_v1 --no-align --tuples-only --command '
   select version from supabase_migrations.schema_migrations order by version
 ')" = '20260829000000' ] || fail 'The v1.0.0 fixture must start with only its released migration history.'
+schema_snapshot recovery_v1
+history_snapshot recovery_v1
+db_command recovery_v1 "$pg_bin/pg_dump" --format=custom --file="$v1_archive"
+restore_and_verify recovery_source recovery_v1 "$v1_archive"
+printf '%s\n' 'The upgrade starts from a verified v1.0.0 backup restored to a separate database.'
 
 # Fail the history insert, after the real BYOK SQL has run.
 sql recovery_source <<'SQL'
@@ -198,6 +206,15 @@ begin
 end
 $$;
 SQL
+for migration in "$root"/supabase/migrations/*.sql; do
+  filename=${migration##*/}
+  printf '%s\n' "${filename%%_*}"
+done > "$work_dir/expected-versions"
+sql recovery_source --no-align --tuples-only --command \
+  'select version from supabase_migrations.schema_migrations order by version' > "$work_dir/applied-versions"
+diff -u "$work_dir/expected-versions" "$work_dir/applied-versions"
+sql recovery_source --file="$fixtures/seed-v2.sql"
+sql recovery_source --file="$fixtures/verify-v2.sql"
 schema_snapshot recovery_source
 history_snapshot recovery_source
 cp "$work_dir/recovery_source.schema" "$work_dir/before-rerun.schema"
@@ -207,11 +224,14 @@ schema_snapshot recovery_source
 history_snapshot recovery_source
 diff -u "$work_dir/before-rerun.schema" "$work_dir/recovery_source.schema"
 diff -u "$work_dir/before-rerun.history" "$work_dir/recovery_source.history"
+sql recovery_source --file="$fixtures/verify.sql"
+sql recovery_source --file="$fixtures/verify-v2.sql"
 printf '%s\n' 'v1.0.0 upgrade verified: failed BYOK history insert rolled back DDL, upgrade retried, and re-run was a no-op.'
-db_command recovery_source "$pg_bin/pg_dump" --format=custom --file="$archive"
+db_command recovery_source "$pg_bin/pg_dump" --format=custom --file="$v2_archive"
 
-restore_and_verify recovery_restored
-printf '%s\n' 'Backup restore verified: fixture data, schema, grants, RLS, and migration history.'
+restore_and_verify recovery_restored recovery_source "$v2_archive"
+sql recovery_restored --file="$fixtures/verify-v2.sql"
+printf '%s\n' 'Upgraded backup restore verified: legacy data, consent, role boundaries, schema, and migration history.'
 
 if migrate recovery_restored "$fixtures/upgrade" > "$work_dir/upgrade.log" 2>&1; then
   fail 'The intentionally failing upgrade unexpectedly succeeded.'
@@ -224,5 +244,9 @@ sql recovery_restored --file="$fixtures/verify-failure.sql"
 sql recovery_restored --file="$fixtures/verify.sql"
 printf '%s\n' 'Failed migration rolled back and the prior committed migration remained.'
 
-restore_and_verify recovery_rollback
-printf '%s\n' 'Pre-upgrade backup restored and verified in a fresh disposable database.'
+restore_and_verify recovery_rollback recovery_source "$v2_archive"
+sql recovery_rollback --file="$fixtures/verify-v2.sql"
+printf '%s\n' 'The v2 backup before the simulated future migration restored in a fresh disposable database.'
+
+restore_and_verify recovery_v1_rollback recovery_v1 "$v1_archive"
+printf '%s\n' 'The original v1.0.0 backup restored with its original data, RLS, schema, and single-entry migration ledger.'
