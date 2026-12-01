@@ -1,10 +1,10 @@
 # Changelog / 変更履歴
 
-## Unreleased / 未リリース
+## v2.0.0 · 2026-12-01
 
-The next Community release is under review.
+This major release changes two v1.0.0 behaviors. Community suspends Google Business Profile OAuth, sync and publishing, including for existing connections. Docker now binds development ports to loopback. Use the HTTPS configuration for public service. Back up the database, keys and configuration, stop old workers and rehearse the upgrade before opening the new version to users. [Upgrade guide](docs/operations.en.md#updates) · [Google Business Profile policy](docs/gbp-policy.md)
 
-次回リリースに向けて検証中です。テストの結果は統合 PR で確認できます。[PR #60](https://github.com/yoshi0703/kuchitoru-zero-oss/pull/60)
+v2.0.0 では、既存の接続を含めて Google ビジネス プロフィールの認証・同期・投稿が停止します。Docker の開発用ポートは同じホストからのみ接続できます。外部に公開する場合は HTTPS を使います。更新前にデータベース・鍵・設定をバックアップし、旧ワーカーを停止して、別の環境で更新手順を確認してください。[更新手順](docs/operations.md#更新)・[実装と検証の記録](https://github.com/yoshi0703/kuchitoru-zero-oss/pull/60)
 
 - Added a versioned developer API, scoped credentials, a local MCP server, a CLI and six Agent Skills for first-party store data.
 - Added a bilingual, offline demo, geographic rank grids with a cost preview, and dated Local SEO findings.

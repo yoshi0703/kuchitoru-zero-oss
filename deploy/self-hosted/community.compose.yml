@@ -137,7 +137,7 @@ services:
     entrypoint: ["psql", "--set=ON_ERROR_STOP=1", "--file=/community/seed.sql"]
 
   web:
-    image: ${COMMUNITY_WEB_IMAGE:-ghcr.io/yoshi0703/kuchitoru-zero-oss:v1.0.0}
+    image: ${COMMUNITY_WEB_IMAGE:-ghcr.io/yoshi0703/kuchitoru-zero-oss:v2.0.0}
     build:
       context: ../../..
       dockerfile: Dockerfile

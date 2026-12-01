@@ -78,17 +78,24 @@ esac
 })
 
 test('the distribution migrate command only runs the migration service for an existing installation', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'outbox-distribution-test-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  const parent = await mkdtemp(join(tmpdir(), 'outbox-distribution-test-'))
+  t.after(() => rm(parent, { recursive: true, force: true }))
+  assert.equal(spawnSync('git', ['init', '--quiet', parent]).status, 0)
+  assert.equal(spawnSync('git', [
+    '-C', parent, '-c', 'user.name=Archive Test', '-c', 'user.email=archive@example.invalid',
+    '-c', 'commit.gpgSign=false', '-c', 'core.hooksPath=/dev/null',
+    'commit', '--quiet', '--allow-empty', '-m', 'Unrelated enclosing commit',
+  ]).status, 0)
+  const root = join(parent, 'release')
   const bin = join(root, 'scripts')
   const bundle = join(root, 'deploy/self-hosted/supabase')
-  await mkdir(bin)
+  await mkdir(bin, { recursive: true })
   const script = join(bin, 'self-host.sh')
   await copyFile(new URL('../self-host.sh', import.meta.url), script)
-  await writeFile(join(bin, 'git'), "#!/bin/sh\nprintf 'synthetic-sha\\n'\n", { mode: 0o700 })
   await writeFile(join(bin, 'docker'), [
     '#!/bin/sh',
     'if [ "$1" = version ]; then echo "$TEST_ENGINE"; exit 0; fi',
+    'printf \'build-sha=%s\\n\' "$COMMUNITY_BUILD_SHA"',
     'printf \'%s\\n\' "$@"',
     'exit "$TEST_COMPOSE_EXIT"',
   ].join('\n'), { mode: 0o700 })
@@ -115,6 +122,19 @@ test('the distribution migrate command only runs the migration service for an ex
     '',
   ].join('\n'))
   await copyFile(new URL('../../deploy/self-hosted/envoy-ingress.awk', import.meta.url), join(root, 'deploy/self-hosted/envoy-ingress.awk'))
+  const enclosingCommit = spawnSync('git', ['-C', root, 'rev-parse', '--verify', 'HEAD'], { encoding: 'utf8' })
+  assert.equal(enclosingCommit.status, 0, 'Git can find the enclosing repository')
+  assert.match(enclosingCommit.stdout.trim(), /^[0-9a-f]{40}$/)
+  const releaseMarker = join(root, 'RELEASE_COMMIT')
+  await writeFile(releaseMarker, '$Format:%H$\n')
+  const unidentified = migrate()
+  assert.equal(unidentified.status, 1)
+  assert.equal(unidentified.stdout, '')
+  assert.match(unidentified.stderr, /Cannot determine the Community source commit/)
+
+  const releaseCommit = 'a'.repeat(40)
+  assert.notEqual(releaseCommit, enclosingCommit.stdout.trim())
+  await writeFile(releaseMarker, `${releaseCommit}\n`)
   const oldEngine = migrate('0', '27.0.0')
   assert.equal(oldEngine.status, 1)
   assert.match(oldEngine.stderr, /Docker Engine 28/)
@@ -122,6 +142,7 @@ test('the distribution migrate command only runs the migration service for an ex
   const ready = migrate()
   assert.equal(ready.status, 0)
   assert.deepEqual(ready.stdout.trim().split('\n'), [
+    `build-sha=${releaseCommit}`,
     'compose', '--env-file', '.env', '-f', 'docker-compose.yml',
     '-f', join(root, 'deploy/self-hosted/community.compose.yml'),
     '-f', join(root, 'deploy/self-hosted/community.dev.compose.yml'),

@@ -17,8 +17,16 @@ Version 1.0.0 does not use Supabase Storage for application data. If a later dep
 2. Back up the database and configuration.
 3. Deploy the new tag to staging.
 4. Verify account creation, multiple stores, QR intake, BYOK save and generation, local search screens, permission isolation, and key deletion.
-5. Confirm that external writes are disabled by default, run only after owner/admin enablement plus per-action `confirmed: true` from an owner, admin, or editor, and reject analysts.
-6. Update production and read back the Community version, Git SHA, and database schema version from authenticated `owner-api/version`.
+5. Confirm that the store reports Google Business Profile as unavailable and cannot start GBP OAuth, sync or publishing. Keep other provider writes disabled during the rehearsal.
+6. After the staging checks pass, repeat the update on the intended Community installation. Compare the release tag and commit with the authenticated `owner-api/version` response and verify the migration ledger in the database.
+
+### Upgrading the v1.0.0 Docker installation
+
+1. Rehearse with a restored copy of the v1.0.0 database. Keep the same Compose project name, PostgreSQL volume, Supabase bundle and encryption keys. Preserve the protected bundle directory at `deploy/self-hosted/supabase/`. A newly bootstrapped bundle generates different secrets.
+2. Close public ingress. Stop and drain old Functions, scheduled jobs and any outbox workers. Keep PostgreSQL and Auth available to the migration service. For a public installation, prepare the certificate and origin settings in the [HTTPS guide](self-hosting.en.md#same-origin-https). Docker Engine 28 or later is required.
+3. Use the v2.0.0 source at the existing installation path. Change the existing bundle's `COMMUNITY_WEB_IMAGE` to `ghcr.io/yoshi0703/kuchitoru-zero-oss:v2.0.0`. Bootstrap preserves the existing `.env`. The normal `up` command builds the web image from this source.
+4. Run `./scripts/self-host.sh --https migrate` against the running database, or use `--dev` for a loopback rehearsal. Check `select version from supabase_migrations.schema_migrations order by version;` against the SQL filenames in `supabase/migrations/`. v2.0.0 includes 33 migrations through `20261201133000`. An original v1.0.0 installation already has the first migration. Resolve any failure before reopening traffic.
+5. Start the new services with the same mode and project. Verify the store sign-in, a QR response, an authenticated API call and the disabled GBP connection. Retain the pre-upgrade backup until the new installation has been verified.
 
 The Docker installation does not automatically update the Supabase bundle. Use only the bundle tag specified by the Community release and review the official [update guide](https://supabase.com/docs/guides/self-hosting/updating).
 

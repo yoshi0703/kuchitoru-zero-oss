@@ -17,8 +17,16 @@ v1.0.0はSupabase Storageをアプリデータに使いません。将来有効�
 2. DBと設定をバックアップする。
 3. stagingへ新しいtagを配備する。
 4. アカウント作成、複数店舗、QR回答、BYOK保存・生成、MEO画面、権限分離、キー削除を確認する。
-5. 外部書き込みが初期無効であり、owner／adminの有効化とowner／admin／editorによる操作ごとの `confirmed: true` がある場合だけ動き、analystは拒否されることを確認する。
-6. 本番を更新し、認証後の `owner-api/version` からCommunity version、Git SHA、DB schema versionを読み戻す。
+5. 店舗の接続状態で Google ビジネス プロフィールが無効になっており、認証・同期・投稿を開始できないことを確認する。他の外部サービスへの書き込みも更新試験中は停止する。
+6. 検証後に対象の Community 環境を更新する。認証後の `owner-api/version` が返すバージョンと Git SHA を照合し、DB に適用したマイグレーションを履歴表で確認する。
+
+### v1.0.0 の Docker 環境から更新する
+
+1. 旧版のバックアップを別の DB に復元して更新を試します。本番の更新では同じ Compose プロジェクト名、PostgreSQL ボリューム、Supabase バンドル、暗号化鍵を引き継ぎます。`deploy/self-hosted/supabase/` を保管してください。新規に初期化すると鍵が変わります。
+2. 外部からの受付を止めます。旧 Functions、定期ジョブ、outbox ワーカーの処理が終了したことを確認し、DB と Auth は起動したままにします。外部公開する場合は[HTTPS の設定](self-hosting.md)を準備してください。Docker Engine 28 以上が必要です。
+3. 既存の設置先で v2.0.0 のソースに切り替えます。バンドルの既存 `.env` にある `COMMUNITY_WEB_IMAGE` を `ghcr.io/yoshi0703/kuchitoru-zero-oss:v2.0.0` に更新します。`bootstrap` は既存の設定を引き継ぎます。通常の `up` では設置したソースから Web イメージをビルドします。
+4. 起動中の DB に `./scripts/self-host.sh --https migrate` を実行します。ループバックで検証する場合は `--dev` を使います。`select version from supabase_migrations.schema_migrations order by version;` の結果を `supabase/migrations/` のファイル名と照合します。v2.0.0 は `20261201133000` までの33件です。v1.0.0 の初版を導入済みなら最初の1件は適用済みです。失敗した場合は外部からの受付を停止したまま原因を確認してください。
+5. 同じモード、同じプロジェクト名で新版を起動します。店舗へのログイン、QR回答、認証が必要な API の利用、Google ビジネス プロフィールの停止を確かめてから受付を再開します。確認が終わるまで更新前のバックアップを保管してください。
 
 Docker版のSupabase bundleは自動更新しません。Community Releaseが指定するbundle tagだけを使い、Supabaseの[更新手順](https://supabase.com/docs/guides/self-hosting/updating)を確認してから更新します。
 

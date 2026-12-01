@@ -109,7 +109,7 @@ Compose overrideはdispatcher共通の `VERIFY_JWT` を `false` に固定しま�
 4. 検証用AIキーを1店舗へ保存し、末尾4文字だけが表示されることを確認する。
 5. 文案生成、MEO画面、キー削除を確認する。
 6. ブラウザNetwork、サーバーログ、JavaScript bundleに秘密値がないことを確認する。
-7. 外部書き込みが初期無効であり、owner／adminが店舗設定を有効にしたうえで、owner／admin／editorが対象操作に `confirmed: true` を付けた場合だけ実行され、analystは拒否されることを確認する。
+7. `owner-api/system-capabilities` で `integrations.googleBusiness` が `false` であることを確認する。既存の接続や承認があっても、Google ビジネス プロフィールの認証・同期・投稿は停止しています。
 
 ## 停止とログ
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { isIPv4 } from 'node:net'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -21,6 +21,15 @@ if (tls) {
     'The HTTPS check requires the disposable CA and certificate verification')
 }
 const bundle = parseEnv(await readFile('deploy/self-hosted/supabase/.env', 'utf8'))
+const expectedCommit = process.env.GITHUB_SHA ?? ''
+assert.match(expectedCommit, /^[0-9a-f]{40}$/)
+const { version: releaseVersion } = JSON.parse(await readFile('package.json', 'utf8'))
+assert.equal(bundle.COMMUNITY_WEB_IMAGE, `ghcr.io/yoshi0703/kuchitoru-zero-oss:v${releaseVersion}`,
+  'Bootstrap must pin the web image to the source package version')
+const migrations = (await readdir('supabase/migrations')).filter((file) => file.endsWith('.sql'))
+assert.ok(migrations.length > 0 && migrations.every((file) => /^[0-9]{14}_[A-Za-z0-9_-]+\.sql$/.test(file)),
+  'Expected timestamped SQL migrations in the source distribution')
+const latestMigration = migrations.sort().at(-1).slice(0, 14)
 const gateway = tls ? 'https://127.0.0.1:19443' : 'http://127.0.0.1:8000'
 const web = tls ? gateway : 'http://127.0.0.1:3000'
 if (!tls) {
@@ -66,12 +75,13 @@ const pooler = spawnSync('docker', [
   ...bundleCompose,
   'exec', '-T', 'db', 'psql', '-XqAt', '-w', '-v', 'ON_ERROR_STOP=1',
   '-h', 'supavisor', '-p', '5432', '-U', `postgres.${bundle.POOLER_TENANT_ID}`,
-  '-d', bundle.POSTGRES_DB, '-c', 'SELECT 1',
+  '-d', bundle.POSTGRES_DB, '-c', 'SELECT max(version) FROM supabase_migrations.schema_migrations',
 ], composeOptions)
-if (pooler.status !== 0 || pooler.stdout?.trim() !== '1') {
+if (pooler.status !== 0) {
   throw new Error('The bundled Supavisor session endpoint failed the SQL probe')
 }
-console.log('Verified the Supavisor session endpoint with a read-only SQL query.')
+assert.equal(pooler.stdout.trim(), latestMigration, 'The live database must have recorded the newest migration')
+console.log('Verified the latest database migration through the Supavisor session endpoint.')
 
 async function request(path, { key, token, body, method, mutationKey, expectedStatus, checkBrowserOrigin } = {}) {
   const response = await fetch(gateway + path, {
@@ -102,7 +112,7 @@ assert.equal(health.status, 200)
 assert.ok((await health.text()).trim() === 'ok', 'Unexpected web health response')
 const metadata = await fetch(web + '/_deployment.json', { redirect: 'error', signal: AbortSignal.timeout(5000) })
 assert.equal(metadata.status, 200)
-assert.equal((await metadata.json()).buildSha, process.env.GITHUB_SHA)
+assert.equal((await metadata.json()).buildSha, expectedCommit)
 
 const email = `compose-${randomUUID()}@example.invalid`
 const password = randomBytes(32).toString('base64url')
@@ -119,8 +129,9 @@ assert.equal(capabilities.data.edition, 'community')
 assert.equal(capabilities.data.aiMode, 'byok')
 assert.ok(capabilities.data.providers.every((provider) => provider.available === false))
 const version = await request('/functions/v1/owner-api/version', auth)
-assert.equal(version.data.gitSha, process.env.GITHUB_SHA)
-assert.ok(version.data.dbSchemaVersion)
+assert.equal(version.data.gitSha, expectedCommit)
+assert.equal(version.data.version, releaseVersion, 'The running API must report the source package version')
+assert.equal(version.data.dbSchemaVersion, latestMigration, 'The running API must report the latest migration')
 const stores = await request('/functions/v1/owner-api/v2/stores', auth)
 assert.ok(Array.isArray(stores.data) && stores.data.length === 0, 'A clean installation must start with no stores')
 console.log('Verified the authenticated Community API using the clean-install browser origin.')

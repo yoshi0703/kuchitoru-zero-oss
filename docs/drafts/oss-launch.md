@@ -4,13 +4,13 @@ Internal review copy. Do not publish until the selected release includes the dem
 
 ## Release status for reviewers
 
-The published v1.0.0 tag includes per-store QR surveys, response history and CSV or JSON export. The source change under review adds developer tokens, REST, local MCP, the CLI, six Agent Skills, signed notifications, geographic rank grids, and the offline demo. Use the release tag when describing a deployed installation. [Published source][community-release] · [Review and test results](https://github.com/yoshi0703/kuchitoru-zero-oss/pull/60)
+Community v2.0.0 adds scoped developer tokens, REST, local MCP, the CLI, six Agent Skills, signed notifications, geographic rank grids and the offline demo to the existing QR surveys and exports. [Versioned release][community-release] · [Review and test results](https://github.com/yoshi0703/kuchitoru-zero-oss/pull/60)
 
 QR feedback is eligible for the Developer API only with current consent. The API reads manual, first-party rank observations. The geographic grid shows unknown cells whenever a measurement is unavailable, while the demo uses labeled sample data. Community disables Google Business Profile OAuth, synchronization and publishing. [OpenAPI](../developer-api.openapi.yaml) · [Community policy][gbp-policy] · [Google’s policies](https://developers.google.com/my-business/content/policies)
 
 ### 公開前の確認事項
 
-v1.0.0 で利用できる店舗別 QR アンケート、回答履歴、CSV・JSON の書き出しと、今回追加する開発者ツールは配布時期が異なります。公開文には、実際に提供するバージョンで検証できた機能だけを記載します。外部 API に提供できるのは、共有に同意した回答と、出所を確認できる許可済みの記録です。デモの順位は架空の例です。[v1.0.0][community-release]・[今回の変更](https://github.com/yoshi0703/kuchitoru-zero-oss/pull/60)
+v2.0.0 の公開用文案は、配布物と検証記録に合わせて使用してください。開発者 API で取得できるのは、来店者が共有に同意した回答や、出所と共有範囲を確認できる記録です。デモの順位は架空の例です。[v2.0.0 の配布物][community-release]・[検証記録](https://github.com/yoshi0703/kuchitoru-zero-oss/pull/60)
 
 ## Launch announcement — English draft
 
@@ -37,14 +37,14 @@ Community 版のトップページからサンプルデモをお試しくださ�
 | Status | Work |
 | --- | --- |
 | Available in v1.0.0 | Store surveys, response history and exports, role-based store access and self-host installation. |
-| In review for the next release | Scoped developer API, CLI, local MCP, signed first-party events, measured-rank workflow, evidence-based audits and a bilingual offline demo. |
+| Added in v2.0.0 | Scoped developer API, CLI, local MCP, signed first-party events, measured-rank workflow, evidence-based audits and a bilingual offline demo. |
 | Planned validation | Check each approved external provider with a dedicated test account, measure additional production-like workloads and document a store case study with the store’s consent. |
 
 The dates and results of provider verification depend on the operator’s accounts and the applicable terms. AI search visibility requires an actual observation. The software cannot guarantee a recommendation.
 
 ### 公開ロードマップ案
 
-v1.0.0 では店舗別アンケート、回答の確認・書き出し、店舗ごとの権限管理を提供しています。開発者 API、CLI、MCP、Webhook、地点別順位、根拠付き診断、日英のデモは次のリリースに向けてレビュー中です。今後の検証項目は、専用アカウントでの外部接続、負荷条件を変えた計測、掲載の同意を得た店舗の事例です。
+v2.0.0 では、店舗別アンケートに加えて開発者 API、CLI、MCP、Webhook、地点別順位、根拠付きの診断、日英のデモを利用できます。今後は専用アカウントで外部接続を検証し、負荷条件を変えて計測します。店舗の利用事例は掲載の同意を得てから紹介します。
 
 ## GitHub description and topic candidates
 
@@ -101,7 +101,7 @@ Review changes for a Community release once a month. An urgent security fix can 
 - Review source for receiver: [signed outbox guide][outbox-guide] and [inactive n8n example JSON][outbox-n8n]. The opt-in worker sends event metadata and IDs. The receiver verifies the raw-body signature and deduplicates by event ID.
 - Review source for ranking and audit evidence: [geo-grid display states][grid-source] and [audit provenance and unknown states][audit-source].
 
-[community-release]: https://github.com/yoshi0703/kuchitoru-zero-oss/tree/v1.0.0
+[community-release]: https://github.com/yoshi0703/kuchitoru-zero-oss/releases/tag/v2.0.0
 [agent-bin]: ../../packages/agent-client/bin
 [agent-guide]: ../../docs/agent-client.md
 [skill-diagnose]: ../../.agents/skills/diagnose-store-performance/SKILL.md
