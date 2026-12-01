@@ -4,8 +4,9 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { setTimeout } from 'node:timers/promises'
 
-const image = process.argv[2]
-assert.ok(image, 'Usage: node scripts/test-container-security-headers.mjs IMAGE')
+const [image, expectedSha] = process.argv.slice(2)
+assert.ok(image && (expectedSha === undefined || /^[0-9a-f]{40}$/.test(expectedSha)),
+  'Usage: node scripts/test-container-security-headers.mjs IMAGE [BUILD_SHA]')
 
 const template = await readFile(new URL('../config/_headers.template', import.meta.url), 'utf8')
 const [globalBlock] = template.trim().split(/\r?\n\r?\n/)
@@ -23,7 +24,8 @@ function containerLogs(id) {
 
 async function withContainer(environment, verify) {
   const args = Object.entries(environment).flatMap(([name, value]) => ['--env', `${name}=${value}`])
-  const id = docker('run', '--detach', '--publish', '127.0.0.1::8080', ...args, image)
+  const id = docker('run', '--detach', expectedSha === undefined ? '--pull=missing' : '--pull=never',
+    '--publish', '127.0.0.1::8080', ...args, image)
   try {
     await verify(id)
   } catch (error) {
@@ -35,7 +37,7 @@ async function withContainer(environment, verify) {
 }
 
 function request(base, route) {
-  return fetch(new URL(route, base), { signal: AbortSignal.timeout(2000) })
+  return fetch(new URL(route, base), { redirect: 'error', signal: AbortSignal.timeout(2000) })
 }
 
 async function waitForHttp(id) {
@@ -47,6 +49,20 @@ async function waitForHttp(id) {
     await setTimeout(250)
   }
   throw new Error('Container did not answer /healthz')
+}
+
+async function verifyReleaseFiles(base) {
+  const metadata = await request(base, '/_deployment.json')
+  assert.equal(metadata.status, 200, '/_deployment.json')
+  const { buildSha, releaseChannel } = await metadata.json()
+  assert.equal(buildSha, expectedSha, 'The container must serve the expected build SHA')
+  assert.equal(releaseChannel, 'production', 'The container must report the production release channel')
+
+  const demo = await request(base, '/demo/index.html')
+  assert.equal(demo.status, 200, '/demo/index.html')
+  const expectedDemo = await readFile(new URL('../public/demo/index.html', import.meta.url))
+  const servedDemo = Buffer.from(await demo.arrayBuffer())
+  assert.ok(servedDemo.equals(expectedDemo), 'The served demo must match public/demo/index.html byte for byte')
 }
 
 function expectedHeaders(html, { appOrigin, supabaseUrl }) {
@@ -103,12 +119,16 @@ async function verifyServing(id, config, policyOrigins = config) {
       assert.deepEqual(JSON.parse(runtime.slice(runtimePrefix.length, -2)), config)
     } else if (route !== '/') await response.body?.cancel()
   }
+  return base
 }
 
-await withContainer({}, (id) => verifyServing(id, {
-  appOrigin: 'https://community.example.invalid',
-  supabaseUrl: 'https://project.example.invalid',
-}))
+await withContainer({}, async (id) => {
+  const base = await verifyServing(id, {
+    appOrigin: 'https://community.example.invalid',
+    supabaseUrl: 'https://project.example.invalid',
+  })
+  if (expectedSha !== undefined) await verifyReleaseFiles(base)
+})
 await withContainer({
   KUCHITORU_APP_ORIGIN: 'http://localhost:3000',
   KUCHITORU_SUPABASE_URL: 'http://localhost:8000',
@@ -173,4 +193,4 @@ for (const [variable, value, diagnostic] of [
   })
 }
 
-console.log('Container CSP, security headers, cache policy, and runtime configuration verified')
+console.log('Container build SHA, production channel, demo bytes, CSP, security headers, cache policy, and runtime configuration verified')

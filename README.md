@@ -32,7 +32,7 @@
 
 ## 開発者向けワークフロー
 
-開発者ツールは Community v2.0.0 から利用できます。初めて導入する方は配布ページからソース一式を取得してください。v1.0.0 を運用中の方は更新手順もご確認ください。[v2.0.0 の配布物][community-release]・[更新手順](docs/operations.md#更新)
+開発者ツールは Community v2.0.1 から利用できます。初めて導入する方は配布ページからソース一式を取得してください。v1.0.0 を運用中の方は更新手順もご確認ください。[v2.0.1 の配布物][community-release]・[更新手順](docs/operations.md#更新)
 
 ### トークンと根拠データの設定
 
@@ -145,7 +145,7 @@ pnpm audit --audit-level high
 
 自己ホスト環境の構築・更新・監視については、GitHub上のコミュニティーで対応します。問い合わせ範囲は [`SUPPORT.md`](SUPPORT.md)、脆弱性の連絡方法は [`SECURITY.md`](SECURITY.md) を確認してください。
 
-[community-release]: https://github.com/yoshi0703/kuchitoru-zero-oss/releases/tag/v2.0.0
+[community-release]: https://github.com/yoshi0703/kuchitoru-zero-oss/releases/tag/v2.0.1
 [agent-guide]: docs/agent-client.md
 [outbox-guide]: docs/first-party-outbox.md
 [outbox-n8n]: docs/examples/n8n-first-party-outbox.json

@@ -77,31 +77,22 @@ jobs:
           exit-code: "1"
           ignore-unfixed: true
           severity: HIGH,CRITICAL
-      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: v3.1.2
+          cosign-release: v3.1.5
       - name: Sign image
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes --bundle cosign.bundle.json "$IMAGE@$DIGEST"
-      - name: Verify the signed release image and serve its bundled demo
+      - name: Verify the signed release image and check its HTTP responses
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           cosign verify --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             "$IMAGE@$DIGEST" > "$RUNNER_TEMP/verified-release-signature.json"
-          origin=http://127.0.0.1:18088
-          docker run --detach --rm --pull=always --name community-release-smoke \
-            --publish 127.0.0.1:18088:8080 \
-            --env "KUCHITORU_APP_ORIGIN=$origin" --env "KUCHITORU_SUPABASE_URL=$origin" \
-            "$IMAGE@$DIGEST"
-          trap 'docker stop community-release-smoke >/dev/null' EXIT
-          curl --fail --silent --show-error --retry 12 --retry-connrefused --retry-delay 1 \
-            --max-time 5 "$origin/_deployment.json" > "$RUNNER_TEMP/release-deployment.json"
-          jq -e --arg sha "$COMMUNITY_RELEASE_SHA" '.buildSha == $sha and .releaseChannel == "production"' \
-            "$RUNNER_TEMP/release-deployment.json"
-          curl --fail --silent --show-error --max-time 5 "$origin/demo/index.html" | cmp - public/demo/index.html
+          docker pull "$IMAGE@$DIGEST"
+          node scripts/test-container-security-headers.mjs "$IMAGE@$DIGEST" "$COMMUNITY_RELEASE_SHA"
       - uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
           image: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
