@@ -138,8 +138,10 @@ legacy_volume=$(volume)
 probe v1-create
 backup() (
   umask 077
-  compose exec -T db pg_dump -w -U supabase_admin -d postgres --format=custom >"$base/v1.dump" &&
-    [[ -s "$base/v1.dump" ]]
+  compose exec -T db sh -c 'umask 077; exec pg_dump -w -U supabase_admin -d postgres --format=custom --file=/tmp/community-v1.dump' &&
+    docker cp "$(compose ps -q db):/tmp/community-v1.dump" "$base/v1.dump" &&
+    [[ "$(head -c 5 "$base/v1.dump")" == PGDMP ]] &&
+    compose exec -T db rm -f /tmp/community-v1.dump
 )
 stage 'v1 custom-format backup captured' backup
 stage 'stop the v1 application during update' compose stop web functions
@@ -168,14 +170,21 @@ stage 'replace the empty restore database' compose exec -T db psql -Xw --set=ON_
   -c 'drop database postgres with (force)' -c 'create database postgres owner supabase_admin template template0'
 restore_archive() {
   local restore_log="$base/pg-restore.log"
+  docker cp "$base/v1.dump" "$(compose ps -q db):/tmp/community-v1.dump" || return
+  compose exec -T db pg_restore --list /tmp/community-v1.dump >/dev/null || return
   if compose exec -T db pg_restore -w --verbose --exit-on-error --single-transaction \
-    -U supabase_admin -d postgres <"$base/v1.dump" >"$restore_log" 2>&1; then
+    -U supabase_admin -d postgres /tmp/community-v1.dump >"$restore_log" 2>&1; then
+    compose exec -T db rm -f /tmp/community-v1.dump
     return
   fi
   # Extract object names and common error classifications without SQL or connection strings.
   grep -Eo 'pg_restore: creating [A-Z ]{3,30} "[a-zA-Z0-9_.-]{1,90}"' "$restore_log" | tail -8 >&2 || true
   grep -Eio 'could not read from input file|could not execute query|connection to server.*failed|permission denied (for (schema|table|database) [A-Za-z0-9_.-]+)?|must be (superuser|owner) to [a-z ]+|already exists|does not exist|is not available|extension "[A-Za-z0-9_.-]+"|schema "[A-Za-z0-9_.-]+"|unsupported version|unrecognized configuration parameter "[A-Za-z0-9_.-]+"|violates [a-z ]+ constraint|cannot create extension|can only create extension in database [A-Za-z0-9_.-]+|input file appears to be a text format dump|out of memory' "$restore_log" |
     tail -12 >&2 || true
+  # The primary pg_restore error omits SQL statements and row-level DETAIL.
+  grep -E '^pg_restore: error:' "$restore_log" |
+    sed -E 's/(postgres(ql)?:\/\/)[^ ]+/\1[redacted]/g; s/[A-Za-z0-9_+=\/-]{24,}/[redacted]/g' |
+    cut -c1-240 | head -4 >&2 || true
   return 1
 }
 stage 'restore v1 archive in the separate volume' restore_archive

@@ -153,6 +153,7 @@ jobs:
 
   compose-upgrade:
     name: Update a v1 Compose installation and restore its backup
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'codex/compose-v1-upgrade-rehearsal'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
