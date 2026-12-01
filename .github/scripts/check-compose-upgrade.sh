@@ -189,7 +189,7 @@ restore_archive() {
   local restore_log="$base/pg-restore.log"
   docker cp "$base/v1.dump" "$(compose ps -q db):/tmp/community-v1.dump" || return
   compose exec -T db pg_restore --list /tmp/community-v1.dump |
-    grep -Eq '^;[[:space:]]*dbname: postgres$' || return
+    grep -E '^;[[:space:]]*dbname: postgres$' >/dev/null || return
   # Restore the original database owner, settings and grants as well as its objects.
   if compose exec -T db pg_restore -w --verbose --exit-on-error --create \
     -U supabase_admin -d template1 /tmp/community-v1.dump >"$restore_log" 2>&1; then
