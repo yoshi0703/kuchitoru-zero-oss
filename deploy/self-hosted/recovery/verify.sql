@@ -5,19 +5,21 @@ begin
   if (
     select array_agg(
       array[users.email, stores.name, sessions.locale, messages.content, limits.retention_days::text,
-        sessions.status, sessions.interview_complete::text, sessions.rating::text,
+        sessions.status, sessions.interview_complete::text, sessions.rating::text, sessions.survey_revision::text,
         sessions.structured_answers_json #>> '{answers,q_000000000005,value}']
       order by users.email
     )
     from auth.users
     join api.stores on stores.owner_id = users.id
     join api.interview_sessions sessions on sessions.store_id = stores.id
+    join private.store_survey_revisions revision on revision.store_id = stores.id
+      and revision.revision = sessions.survey_revision
     join api.interview_messages messages on messages.session_id = sessions.id
       and messages.store_id = stores.id
     join private.store_runtime_limits limits on limits.store_id = stores.id
   ) is distinct from array[
-    ['rehearsal-a@example.test', 'Rehearsal Cafe A', 'ja', 'おいしいコーヒー', '45', 'completed', 'true', '4', 'おいしいコーヒー'],
-    ['rehearsal-b@example.test', 'Rehearsal Cafe B', 'en', 'Good tea', '90', 'completed', 'true', '3', 'Good tea']
+    ['rehearsal-a@example.test', 'Rehearsal Cafe A', 'ja', 'おいしいコーヒー', '45', 'completed', 'true', '4', '1', 'おいしいコーヒー'],
+    ['rehearsal-b@example.test', 'Rehearsal Cafe B', 'en', 'Good tea', '90', 'completed', 'true', '3', '1', 'Good tea']
   ] then
     raise exception 'Recovery fixture rows or relationships differ';
   end if;
