@@ -9,14 +9,17 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { api, fixture, ids, locationRecord, page, token } from '../../packages/agent-client/test/fixture.mjs'
 
-test('official Codex discovers the stdio tools and calls the scoped locations API', { timeout: 65_000 }, async (t) => {
+test('official Codex discovers the stdio tools and calls the scoped locations and comparison APIs', { timeout: 65_000 }, async (t) => {
   const binary = process.env.KUCHITORU_TEST_CODEX_BIN
   assert.ok(binary, 'Set the pinned test binary on a disposable runner')
   assert.ok(Object.values(networkInterfaces()).flat().every((address) => address.internal), 'Use a loopback-only network namespace')
   for (const file of ['config.toml', 'auth.json']) {
     assert.ok(!existsSync(join(homedir(), '.codex', file)), 'Use a fresh user profile')
   }
-  const { env, requests } = await fixture(t, () => page([locationRecord(ids.location)]))
+  const comparison = { id: ids.location, feedbackCount: 1, ratedCount: 1, averageRating: 4 }
+  const { env, requests } = await fixture(t, (request) => page([
+    request.url.startsWith(`${api}/store-comparison?`) ? comparison : locationRecord(ids.location),
+  ]))
   const command = fileURLToPath(new URL('../../packages/agent-client/bin/kuchitoru-mcp.mjs', import.meta.url))
   const config = [
     'analytics.enabled=false',
@@ -70,15 +73,24 @@ test('official Codex discovers the stdio tools and calls the scoped locations AP
   assert.deepEqual(Object.keys(server.tools).sort(), [
     'create_draft', 'create_proposal', 'create_report', 'get_feedback_analysis', 'get_location', 'get_location_audit',
     'get_proposal', 'list_feedback', 'list_improvements', 'list_location_history', 'list_locations', 'list_rankings',
+    'list_store_comparison',
   ])
   const result = await send('mcpServer/tool/call', {
     threadId: thread.id, server: 'kuchitoru', tool: 'list_locations', arguments: { limit: 1 },
   })
   assert.ok(!result.isError)
   assert.deepEqual(JSON.parse(result.content[0].text), { data: [locationRecord(ids.location)], nextCursor: null })
-  assert.equal(requests.length, 1)
+  const compared = await send('mcpServer/tool/call', {
+    threadId: thread.id, server: 'kuchitoru', tool: 'list_store_comparison', arguments: { limit: 2 },
+  })
+  assert.ok(!compared.isError)
+  assert.deepEqual(JSON.parse(compared.content[0].text), { data: [comparison], nextCursor: null })
+  assert.equal(requests.length, 2)
   assert.equal(requests[0].method, 'GET')
   assert.equal(requests[0].url, `${api}/locations?limit=1`)
   assert.equal(requests[0].token, `Bearer ${token}`)
-  t.diagnostic('Codex discovered 12 tools and read one scoped synthetic location. No model turn was started.')
+  assert.equal(requests[1].method, 'GET')
+  assert.equal(requests[1].url, `${api}/store-comparison?limit=2`)
+  assert.equal(requests[1].token, `Bearer ${token}`)
+  t.diagnostic('Codex discovered 13 tools and read scoped location and comparison fixtures. No model turn was started.')
 })

@@ -128,6 +128,72 @@ Deno.test("locations use keyset pagination and validate cursor syntax", async ()
   }
 });
 
+Deno.test("comparison caps pages, binds cursors to the selected group, and accepts only GET", async () => {
+  const calls: Parameters<DeveloperRpc>[0][] = [];
+  const row = {
+    id: locationId,
+    feedbackCount: 0,
+    ratedCount: 0,
+    averageRating: null,
+  };
+  const handler = createDeveloperHandler((params) => {
+    calls.push(params);
+    return Promise.resolve(
+      params.p_input.after
+        ? { data: [], nextCursor: null }
+        : { data: [row], nextCursor: locationId },
+    );
+  });
+  const endpoint = `${base}/store-comparison`;
+  const groupQuery = `groupId=${secondId}`;
+  const first = await handler(
+    new Request(`${endpoint}?${groupQuery}`, {
+      headers,
+    }),
+  );
+  const page = await first.json();
+  assertEquals(first.status, 200);
+  assertEquals(first.headers.get("cache-control"), "no-store");
+  assertEquals(page.data, [row]);
+  assertEquals(calls[0]?.p_operation, "store_comparison");
+  assertEquals(calls[0]?.p_input, { limit: 10, groupId: secondId });
+
+  const cursor = `cursor=${encodeURIComponent(page.nextCursor)}`;
+  const second = await handler(
+    new Request(`${endpoint}?${groupQuery}&limit=1&${cursor}`, { headers }),
+  );
+  assertEquals(await second.json(), { data: [], nextCursor: null });
+  assertEquals(calls.at(-1)?.p_input, {
+    limit: 1,
+    groupId: secondId,
+    after: locationId,
+  });
+  for (
+    const [query, code] of [
+      [cursor, "INVALID_CURSOR"],
+      [`groupId=${locationId}&${cursor}`, "INVALID_CURSOR"],
+      [`cursor=${encodeURIComponent(btoa(locationId))}`, "INVALID_CURSOR"],
+      [`${groupQuery}&${groupQuery}`, "INVALID_INPUT"],
+      ["groupId=invalid", "INVALID_INPUT"],
+      ["limit=11", "INVALID_INPUT"],
+      [`locationId=${locationId}`, "INVALID_INPUT"],
+    ]
+  ) {
+    const bad = await handler(new Request(`${endpoint}?${query}`, { headers }));
+    assertEquals(bad.status, 422);
+    assertEquals((await bad.json()).error.code, code);
+    assertEquals(calls.at(-1)?.p_operation, "authenticate");
+  }
+  assertEquals(
+    (await handler(new Request(endpoint, { method: "POST", headers }))).status,
+    404,
+  );
+  assertEquals(
+    (await handler(new Request(endpoint))).status,
+    401,
+  );
+});
+
 Deno.test("canonical drafts validate provenance, require a key, and verify exact visitor words in the repository", async () => {
   const calls: Parameters<DeveloperRpc>[0][] = [];
   const handler = createDeveloperHandler((params) => {

@@ -38,7 +38,7 @@ test('MCP negotiates and gates the handshake, lists schemas, and executes only v
   mcp.send({ id: 1, method: 'tools/list' })
   const tools = (await mcp.receive()).result.tools
   assert.deepEqual(tools.map((tool) => tool.name), [
-    'list_locations', 'get_location', 'list_feedback', 'get_feedback_analysis', 'list_rankings', 'get_location_audit',
+    'list_locations', 'get_location', 'list_feedback', 'get_feedback_analysis', 'list_store_comparison', 'list_rankings', 'get_location_audit',
     'list_improvements', 'list_location_history', 'create_draft', 'create_proposal', 'create_report', 'get_proposal',
   ])
   assert.ok(tools.every(({ inputSchema }) => inputSchema.oneOf

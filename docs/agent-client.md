@@ -28,7 +28,7 @@ For automation, pipe a token directly from your secret manager into `auth login 
 ./packages/agent-client/bin/kuchitoru.mjs proposal --location-id "$kuchitoru_location_id" --proposal-id "$kuchitoru_proposal_id"
 ```
 
-List operations accept a `limit` from 1 to 100 and an opaque `cursor`. Set `kuchitoru_next_cursor` to the last response’s `nextCursor` for the same location and collection. A null cursor ends pagination. The CLI writes successful JSON to stdout and an error envelope to stderr. Exit code `2` indicates invalid usage or operation arguments. Exit code `1` indicates a runtime failure.
+Most list operations accept a `limit` from 1 to 100 and an opaque `cursor`. Set `kuchitoru_next_cursor` to the last response’s `nextCursor` for the same location and collection. A null cursor ends pagination. The CLI writes successful JSON to stdout and an error envelope to stderr. Exit code `2` indicates invalid usage or operation arguments. Exit code `1` indicates a runtime failure.
 
 Mutation input comes from `--input path.json` or `--input -` for stdin. The following synthetic example records a proposal for operator review.
 
@@ -47,6 +47,32 @@ JSON
 
 Generate a fresh key, preferably a UUID, for each new mutation. The client sends it as `Idempotency-Key`. On a timeout, rate limit, or invalid success response, the server may already have recorded the operation. Retain the same key and payload if retrying. A `409` calls for inspecting the conflict before sending a new mutation.
 
+## Read store comparison aggregates
+
+Apply migration `20261201140000` and use matching server and agent-client builds. In **Account → Developer API tokens**, issue a token with `feedback:read` for the stores you want to compare, then [save the token](#save-a-scoped-token). This existing scope also grants access to the authorized per-store feedback routes. The comparison returns store IDs, consented QR response counts, counts with a rating, and averages. A store with no eligible responses has two zero counts and a null average.
+
+```sh
+./packages/agent-client/bin/kuchitoru.mjs store-comparison --limit 2
+./packages/agent-client/bin/kuchitoru.mjs store-comparison --limit 2 --cursor "$kuchitoru_next_cursor"
+```
+
+Use the returned `nextCursor` as `kuchitoru_next_cursor` if it is a string. Each page has at most ten stores, ordered by store UUID. If you have a group UUID from your dashboard configuration, add `--group-id "$kuchitoru_group_id"` to both commands. The server intersects the group with the token’s stores and the issuer’s current owner or admin access on every page.
+
+From a connected stdio client, call `list_store_comparison` with `{"limit":2}`. For the next page, add the returned cursor as `cursor`. Keep the same `groupId` when using a group. The REST equivalent is `GET /functions/v1/developer-api/v1/store-comparison?limit=2` with the scoped bearer. [REST contract](developer-api.openapi.yaml)
+
+### 店舗比較の集計を取得する
+
+マイグレーション `20261201140000` を適用し、対応するサーバーとクライアントを使います。**アカウント → 開発者APIトークン** で、比較対象の店舗を選び、`feedback:read` を付けたトークンを発行します。この既存スコープでは、権限のある店舗ごとのフィードバック取得も許可されます。[トークンの保存手順](#save-a-scoped-token)で接続してから、次を実行してください。
+
+```sh
+./packages/agent-client/bin/kuchitoru.mjs store-comparison --limit 2
+./packages/agent-client/bin/kuchitoru.mjs store-comparison --limit 2 --cursor "$kuchitoru_next_cursor"
+```
+
+2行目は最初の応答の `nextCursor` が文字列の場合に使います。1ページ最大10店舗で、店舗IDの昇順です。グループの UUID が分かる場合は両方のコマンドに同じ `--group-id` を付けます。発行者が現在もオーナーまたは管理者で、かつトークンに含まれる店舗だけが対象です。各行には店舗ID、有効な共有同意があるQR回答数、評価付き回答数、平均評価を返します。評価がなければ平均は `null` です。
+
+stdio MCP クライアントでは `list_store_comparison` に `{"limit":2}` を渡します。次ページでは応答の値を `cursor` に指定し、グループを使う場合は同じ `groupId` を渡します。回答本文や個人情報は集計結果に含まれません。
+
 ## Local MCP
 
 Run the server as a local stdio child process on the same machine and under the same account as the credential file. Replace the absolute checkout path in these examples.
@@ -59,7 +85,7 @@ Register the local process with the Codex CLI. [Codex MCP documentation](https:/
 codex mcp add kuchitoru -- node /absolute/path/to/kuchitoru-zero-oss/packages/agent-client/bin/kuchitoru-mcp.mjs
 ```
 
-The [Codex client rehearsal](../.github/workflows/codex-mcp-client.yml) runs the official Codex 0.171.0 app server against this configuration. It discovers 12 tools and calls `list_locations` with one scoped credential and a loopback API fixture. It starts no model turn.
+The [Codex client rehearsal](../.github/workflows/codex-mcp-client.yml) runs the official Codex 0.171.0 app server against this configuration. It discovers the tools and calls `list_locations` and `list_store_comparison` with one scoped credential and a loopback API fixture. It starts no model turn.
 
 ### Claude Code
 
@@ -108,6 +134,7 @@ Paths are relative to `/functions/v1/developer-api/v1`. Each store operation tak
 | CLI | MCP | Method and path | Success |
 | --- | --- | --- | --- |
 | `locations` | `list_locations` | `GET /locations` | List |
+| `store-comparison` | `list_store_comparison` | `GET /store-comparison` | List |
 | `location` | `get_location` | `GET /locations/{locationId}` | Single |
 | `feedback` | `list_feedback` | `GET /locations/{locationId}/feedback` | List |
 | `feedback-analysis` | `get_feedback_analysis` | `GET /locations/{locationId}/feedback/analysis` | Single |

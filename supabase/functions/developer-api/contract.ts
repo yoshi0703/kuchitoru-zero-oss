@@ -106,7 +106,10 @@ export const errors = {
     422,
     "Check the parameters and JSON payload against the API contract.",
   ],
-  INVALID_CURSOR: [422, "Use a cursor from a previous locations response."],
+  INVALID_CURSOR: [
+    422,
+    "Use a cursor from a previous response to the same query.",
+  ],
   IDEMPOTENCY_KEY_REQUIRED: [
     422,
     "Supply a valid Idempotency-Key header.",

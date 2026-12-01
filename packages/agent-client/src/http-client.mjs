@@ -87,7 +87,7 @@ export async function callDeveloperApi(loadCredentials, name, input) {
     headers['idempotency-key'] = idempotencyKey
     options.body = JSON.stringify(body)
   } else {
-    for (const key of ['cursor', 'limit']) {
+    for (const key of ['cursor', 'limit', 'groupId']) {
       if (Object.hasOwn(args, key)) url.searchParams.set(key, String(args[key]))
     }
   }

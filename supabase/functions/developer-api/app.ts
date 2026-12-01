@@ -22,6 +22,7 @@ type Operation =
   | "authenticate"
   | "locations"
   | "location"
+  | "store_comparison"
   | "proposal"
   | "create_proposal"
   | "create_report"
@@ -39,6 +40,7 @@ type Location = { id: string };
 
 export type DeveloperResult = {
   data?: unknown;
+  nextCursor?: string | null;
   error?: ErrorCode;
   retryAfter?: number;
 };
@@ -83,23 +85,39 @@ function errorResponse(code: ErrorCode, retryAfter?: number): Response {
 }
 
 function pageParameters(url: URL, operation: Operation, locationId?: string) {
+  const isComparison = operation === "store_comparison";
   const keys = [...url.searchParams.keys()];
   if (
     new Set(keys).size !== keys.length ||
     keys.some((key) =>
       key !== "limit" && key !== "cursor" &&
-      !(locationId && key === "locationId")
+      !(locationId && key === "locationId") &&
+      !(isComparison && key === "groupId")
     )
   ) {
     return { error: "INVALID_INPUT" } as const;
   }
-  const rawLimit = url.searchParams.get("limit") ?? "20";
-  if (!/^(?:[1-9][0-9]?|100)$/.test(rawLimit)) {
+  const rawLimit = url.searchParams.get("limit") ??
+    (isComparison ? "10" : "20");
+  const limitPattern = isComparison
+    ? /^(?:[1-9]|10)$/
+    : /^(?:[1-9][0-9]?|100)$/;
+  if (!limitPattern.test(rawLimit)) {
     return { error: "INVALID_INPUT" } as const;
   }
   const limit = Number(rawLimit);
+  const groupId = isComparison
+    ? uuid.safeParse(url.searchParams.get("groupId")).data
+    : undefined;
+  if (isComparison && url.searchParams.has("groupId") && !groupId) {
+    return { error: "INVALID_INPUT" } as const;
+  }
   const cursor = url.searchParams.get("cursor");
-  const scope = locationId ? `${operation}:${locationId}:` : "";
+  const scope = isComparison
+    ? `${operation}:${groupId ?? "all"}:`
+    : locationId
+    ? `${operation}:${locationId}:`
+    : "";
   let after: string | undefined;
   if (cursor !== null) {
     let decoded: string;
@@ -117,6 +135,7 @@ function pageParameters(url: URL, operation: Operation, locationId?: string) {
     input: {
       limit,
       ...(locationId && { locationId }),
+      ...(groupId && { groupId }),
       ...(after && { after }),
     },
     limit,
@@ -153,6 +172,9 @@ async function parseRequest(
 
   if (request.method === "GET") {
     if (path === "/locations") return pageParameters(url, "locations");
+    if (path === "/store-comparison") {
+      return pageParameters(url, "store_comparison");
+    }
     if (scoped && section === "") {
       return keys.length
         ? { error: "INVALID_INPUT" }
@@ -275,6 +297,12 @@ export function createDeveloperHandler(
       if (!result.data) return errorResponse("INTERNAL_ERROR");
 
       const headers = { "Cache-Control": "no-store" };
+      if (parsed.operation === "store_comparison") {
+        const nextCursor = result.nextCursor
+          ? btoa((parsed.scope ?? "") + result.nextCursor)
+          : null;
+        return Response.json({ data: result.data, nextCursor }, { headers });
+      }
       if (parsed.limit !== undefined) {
         const rows = result.data as Location[];
         const data = rows.slice(0, parsed.limit);

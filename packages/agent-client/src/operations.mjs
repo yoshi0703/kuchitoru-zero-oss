@@ -7,6 +7,7 @@ const id = string({
 })
 const cursor = string({ minLength: 1, maxLength: 224 })
 const pagination = { cursor, limit: integer({ minimum: 1, maximum: 100 }) }
+const comparisonPagination = { groupId: id, cursor, limit: integer({ minimum: 1, maximum: 10 }) }
 const location = { locationId: id }
 const provenance = string({ enum: ['first_party'] })
 const draftType = string({ enum: ['review', 'review_reply', 'post'] })
@@ -60,6 +61,12 @@ const analysisRecord = firstPartyRecord(['qr_survey'], {
   lowRatingCount: integer({ minimum: 0 }),
   highRatingCount: integer({ minimum: 0 }),
 }, ['summary', 'themes', 'feedbackCount', 'ratedCount', 'averageRating', 'lowRatingCount', 'highRatingCount'], true)
+const comparisonRecord = object({
+  id,
+  feedbackCount: integer({ minimum: 0 }),
+  ratedCount: integer({ minimum: 0 }),
+  averageRating: { type: ['number', 'null'], minimum: 1, maximum: 5 },
+}, ['id', 'feedbackCount', 'ratedCount', 'averageRating'])
 const rankingRecord = firstPartyRecord(['manual_first_party'], {
   id,
   keyword: string(),
@@ -134,6 +141,8 @@ export const operations = Object.freeze({
     locationPage, feedbackRecord, true),
   feedback_analysis: read('get_feedback_analysis', 'Get the first-party feedback analysis for a location.', section('feedback/analysis'),
     locationInput, analysisRecord),
+  store_comparison: read('list_store_comparison', 'List consented QR survey aggregates for the token’s currently authorized stores.',
+    () => '/store-comparison', object(comparisonPagination), comparisonRecord, true),
   rankings: read('list_rankings', 'List stored keyword rank observations for a location.', section('rankings'),
     locationPage, rankingRecord, true),
   audit: read('get_location_audit', 'Get the stored location audit.', section('audit'), locationInput, auditRecord),
