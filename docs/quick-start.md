@@ -29,3 +29,34 @@ python3 -m http.server 4174 --bind 127.0.0.1 --directory public/demo
 ## Community アプリ全体をローカルで動かす
 
 ローカルの Supabase を使う場合は [開発環境の手順](../README.md#開発環境) を、本番に導入する場合は [Docker](self-hosting.md) または [Supabase Cloud](supabase-cloud.md) の手順を参照してください。QR アンケートの受付、回答履歴、書き出しは AI を接続せずに利用できます。実際に AI で口コミ文案を生成するには、店舗ごとに対応プロバイダーのキーを設定してください。外部連携の設定は導入ガイドを参照してください。
+
+## Codex Cloud で依存キャッシュを再利用する
+
+リポジトリのルートで [`.node-version`](../.node-version) の Node を選び、Corepack 経由で [`package.json`](../package.json) に指定された pnpm を使います。以下をタスク専用のターミナルで実行してください。同じ Cloud マシン上で新しい作業コピーに切り替えても使えるように、書き込み可能なキャッシュ先をチェックアウトの外に用意します。
+
+```sh
+export KUCHITORU_DEPENDENCY_CACHE="/workspace/kuchitoru-dependency-cache"
+export COREPACK_HOME="$KUCHITORU_DEPENDENCY_CACHE/corepack"
+export npm_config_store_dir="$KUCHITORU_DEPENDENCY_CACHE/pnpm-store"
+mkdir -p "$COREPACK_HOME" "$npm_config_store_dir"
+
+# プロキシ管理下の Cloud Linux で、既存のプロキシと信頼済みCAを使う。
+export NODE_USE_ENV_PROXY=1
+export NODE_EXTRA_CA_CERTS="${NODE_EXTRA_CA_CERTS:-/etc/ssl/certs/ca-certificates.crt}"
+corepack pnpm install --frozen-lockfile
+```
+
+初回のチェックアウトと空のキャッシュへのインストールには、Git とパッケージ取得用の通信が必要です。同じ lockfile・ツールチェーン・プラットフォームの新しい作業コピーでは、同じキャッシュ先を設定してから復元します。
+
+```sh
+COREPACK_ENABLE_NETWORK=0 corepack pnpm install --offline --frozen-lockfile
+corepack pnpm typecheck
+corepack pnpm exec vitest run --maxWorkers=2 \
+  src/app/RequireAuth.test.tsx \
+  src/features/agency-comparison/AgencyComparisonPage.test.tsx \
+  src/shared/lib/csv.test.ts
+```
+
+オフライン復元で不足パッケージが報告された場合は、上のオンライン手順でキャッシュを補います。新しい Cloud マシンではキャッシュが空の場合があります。プロジェクトの認証情報とローカルサービスの設定は、パッケージキャッシュから分けて保管してください。環境変数の変更は実行したターミナルに限られます。
+
+型検査と上の対象テストには合成データを使います。Playwright のブラウザ取得、Deno の Edge 依存取得、Docker イメージの取得には、それぞれ別のセットアップと通信条件があります。アプリ全体の試験は [開発環境の手順](../README.md#開発環境) を参照してください。

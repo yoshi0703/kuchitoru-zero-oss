@@ -29,3 +29,34 @@ A browser with a service worker from an older Community build may briefly show t
 ## Run the full Community application locally
 
 Use the [development instructions](../README.en.md#development) for the full application with local Supabase, or follow the [Docker](self-hosting.en.md) or [Supabase Cloud](supabase-cloud.en.md) guides for a self-hosted installation. QR survey intake, response history, and exports can run without an AI provider. Actual AI-generated review text uses the store’s configured provider key. Set up integrations separately according to the installation guide.
+
+## Reuse dependencies in Codex Cloud
+
+From the repository root, select the Node version in [`.node-version`](../.node-version) and use Corepack to run the pnpm version in [`package.json`](../package.json). Set the following in a task-local terminal. Choose a writable cache directory outside the checkout so that a new worktree on the same Cloud machine can reuse it.
+
+```sh
+export KUCHITORU_DEPENDENCY_CACHE="/workspace/kuchitoru-dependency-cache"
+export COREPACK_HOME="$KUCHITORU_DEPENDENCY_CACHE/corepack"
+export npm_config_store_dir="$KUCHITORU_DEPENDENCY_CACHE/pnpm-store"
+mkdir -p "$COREPACK_HOME" "$npm_config_store_dir"
+
+# Use the inherited proxy and trusted CA bundle on proxy-managed Cloud Linux.
+export NODE_USE_ENV_PROXY=1
+export NODE_EXTRA_CA_CERTS="${NODE_EXTRA_CA_CERTS:-/etc/ssl/certs/ca-certificates.crt}"
+corepack pnpm install --frozen-lockfile
+```
+
+The first checkout and an empty cache need network access for Git and the package downloads. In a new worktree with the same lockfile, toolchain, and platform, set the same cache paths and restore dependencies from the populated cache:
+
+```sh
+COREPACK_ENABLE_NETWORK=0 corepack pnpm install --offline --frozen-lockfile
+corepack pnpm typecheck
+corepack pnpm exec vitest run --maxWorkers=2 \
+  src/app/RequireAuth.test.tsx \
+  src/features/agency-comparison/AgencyComparisonPage.test.tsx \
+  src/shared/lib/csv.test.ts
+```
+
+If offline installation reports a missing package, populate the cache again with the online frozen install. A new Cloud machine may start with an empty cache. Keep project credentials and local service configuration separate from the package cache. The exports are scoped to the terminal that runs them.
+
+The type check and example tests use synthetic fixtures. Playwright browser downloads, Deno Edge dependencies, and Docker image pulls have separate setup and network requirements. Use the [development instructions](../README.en.md#development) for full application tests.
