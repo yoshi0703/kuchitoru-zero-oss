@@ -1,5 +1,3 @@
-begin;
-
 alter table private.store_runtime_limits
   add column byok_daily_calls integer check (byok_daily_calls between 0 and 100000);
 
@@ -201,5 +199,3 @@ revoke all on function api.internal_owner_byok_daily_calls_v1(uuid, uuid, uuid, 
 grant execute on function api.internal_reserve_byok_call_v1(uuid, uuid, text, uuid, text, uuid, uuid, text, text) to service_role;
 grant execute on function api.internal_settle_byok_call_v1(uuid, uuid, text, bigint, bigint) to service_role;
 grant execute on function api.internal_owner_byok_daily_calls_v1(uuid, uuid, uuid, boolean, integer, integer) to service_role;
-
-commit;
