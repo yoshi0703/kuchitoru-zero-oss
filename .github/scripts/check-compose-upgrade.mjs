@@ -52,7 +52,7 @@ const browser = await chromium.launch()
 async function pageFor(locale = 'en-US') {
   const page = await browser.newPage({ baseURL: web, locale })
   await page.addInitScript(() => {
-    window.turnstile = {
+    globalThis.turnstile = {
       render(_container, options) {
         queueMicrotask(() => options.callback('compose-local-auth-challenge'))
         return 'compose-local-widget'
