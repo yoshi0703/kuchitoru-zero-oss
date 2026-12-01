@@ -51,6 +51,15 @@ async function user() {
 const browser = await chromium.launch()
 async function pageFor(locale = 'en-US') {
   const page = await browser.newPage({ baseURL: web, locale })
+  await page.addInitScript(() => {
+    window.turnstile = {
+      render(_container, options) {
+        queueMicrotask(() => options.callback('compose-local-auth-challenge'))
+        return 'compose-local-widget'
+      },
+      remove() {},
+    }
+  })
   await page.route('**/*', (route) => {
     const { origin } = new URL(route.request().url())
     if (origin === 'https://challenges.cloudflare.com') {
