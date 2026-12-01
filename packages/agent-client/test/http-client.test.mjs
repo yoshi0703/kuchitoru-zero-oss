@@ -20,6 +20,9 @@ test('the HTTP registry routes every read and write to the Developer API', async
       feedbackCount: 2, ratedCount: 2, averageRating: 4.5, lowRatingCount: 0, highRatingCount: 2,
       summary: 'Two shared responses', themes: [],
     }))],
+    ['store_comparison', { groupId: ids.otherLocation, cursor: 'next=', limit: 2 },
+      `/store-comparison?cursor=next%3D&limit=2&groupId=${ids.otherLocation}`,
+      page([{ id: ids.location, feedbackCount: 0, ratedCount: 0, averageRating: null }])],
     ['rankings', location, `${path}/rankings`, page([firstParty('manual_first_party', {
       id: ids.feedback, keyword: 'café', rank: null, unknown: true, observedAt: timestamp,
       sourceUrl: 'https://owned.example/observation',

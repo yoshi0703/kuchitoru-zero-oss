@@ -24,8 +24,22 @@ export function buildDeveloperHandler(env: Record<string, string | undefined>) {
       },
     });
     if (!data) throw new Error("DEVELOPER_API_CONFIGURATION");
-    return await new SupabaseRepository(data.supabaseAdmin)
-      .rpc<DeveloperResult>("internal_developer_api_request_v1", params);
+    const repository = new SupabaseRepository(data.supabaseAdmin);
+    if (params.p_operation === "store_comparison") {
+      return await repository.rpc<DeveloperResult>(
+        "internal_developer_api_comparison_v1",
+        {
+          p_token_hash: params.p_token_hash,
+          p_group: params.p_input.groupId ?? null,
+          p_after: params.p_input.after ?? null,
+          p_limit: params.p_input.limit,
+        },
+      );
+    }
+    return await repository.rpc<DeveloperResult>(
+      "internal_developer_api_request_v1",
+      params,
+    );
   }, developerApiTransport(env));
 }
 

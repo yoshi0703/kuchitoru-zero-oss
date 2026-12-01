@@ -98,6 +98,58 @@ select throws_ok('select api.agency_comparison()', '42501', 'AGENCY_COMPARISON_F
   'sessions cannot be used for a different actor');
 
 reset role;
+insert into private.developer_api_tokens (member_id, token_hash, label, location_ids, scopes)
+values
+  ('ac000000-0000-4000-8000-000000000001', repeat('d',64), 'All fixture stores',
+    array(select id from api.stores where owner_id = 'ac000000-0000-4000-8000-000000000001'), array['feedback:read']),
+  ('ac000000-0000-4000-8000-000000000001', repeat('e',64), 'One fixture store',
+    array['ac000000-0000-4000-8000-000000000011']::uuid[], array['feedback:read']),
+  ('ac000000-0000-4000-8000-000000000001', repeat('f',64), 'Registry only',
+    array['ac000000-0000-4000-8000-000000000011']::uuid[], array['locations:read']),
+  ('ac000000-0000-4000-8000-000000000003', repeat('1',64), 'Current roles',
+    array['ac000000-0000-4000-8000-000000000011','ac000000-0000-4000-8000-000000000012']::uuid[],
+    array['feedback:read']);
+
+select ok(not has_function_privilege('authenticated',
+  'api.internal_developer_api_comparison_v1(text,uuid,uuid,integer)', 'execute'),
+  'HTTP users cannot bypass the Edge token entry point');
+select ok(not has_function_privilege('anon',
+  'api.internal_developer_api_comparison_v1(text,uuid,uuid,integer)', 'execute'),
+  'anonymous users cannot call the service-only RPC');
+select ok(not has_function_privilege('service_role',
+  'private.agency_comparison_page(uuid,uuid[],uuid,uuid,integer)', 'execute'),
+  'the service cannot invoke the shared read without token validation');
+set local role service_role;
+select is(api.internal_developer_api_comparison_v1(repeat('0',64),null,null,10)->>'error',
+  'UNAUTHORIZED', 'an unknown bearer is denied');
+select is(api.internal_developer_api_comparison_v1(repeat('f',64),null,null,10)->>'error',
+  'FORBIDDEN', 'the location registry scope is insufficient');
+select is(api.internal_developer_api_comparison_v1(repeat('e',64),null,null,10),
+  '{"data":[{"id":"ac000000-0000-4000-8000-000000000011","feedbackCount":2,"ratedCount":1,"averageRating":4}],"nextCursor":null}'::jsonb,
+  'one-location token returns only that location and four aggregate fields');
+select is(jsonb_array_length(api.internal_developer_api_comparison_v1(repeat('d',64),null,null,100)->'data'),
+  10, 'multi-location token page is capped by SQL');
+select is(api.internal_developer_api_comparison_v1(repeat('d',64),null,null,10)->>'nextCursor',
+  'ac000000-0000-4000-8000-000000000020', 'page order and cursor match the dashboard');
+select is(jsonb_array_length(api.internal_developer_api_comparison_v1(repeat('d',64),null,
+  'ac000000-0000-4000-8000-000000000020',10)->'data'), 2, 'partial page contains the final two stores');
+select is(api.internal_developer_api_comparison_v1(repeat('d',64),null,
+  'ac000000-0000-4000-8000-000000000022',10), '{"data":[],"nextCursor":null}'::jsonb,
+  'an authorized cursor past the last row gives an empty result');
+select is(api.internal_developer_api_comparison_v1(repeat('e',64),null,
+  'ac000000-0000-4000-8000-000000000012',10)->>'error', 'INVALID_CURSOR',
+  'cursor cannot step outside the token location set');
+select is(jsonb_array_length(api.internal_developer_api_comparison_v1(repeat('d',64),
+  'ac000000-0000-4000-8000-000000000091',null,10)->'data'), 2,
+  'group narrows the multi-location token');
+select is(jsonb_array_length(api.internal_developer_api_comparison_v1(repeat('1',64),
+  'ac000000-0000-4000-8000-000000000091',null,10)->'data'), 1,
+  'live analyst role is excluded even if explicitly named by the token');
+select is(api.internal_developer_api_comparison_v1(repeat('d',64),
+  'ac000000-0000-4000-8000-000000000092',null,10)->>'error', 'FORBIDDEN',
+  'a foreign tenant group is denied');
+reset role;
+
 select ok(api.internal_withdraw_developer_survey_v1(repeat('a',64)), 'existing receipt withdrawal succeeds');
 update private.developer_api_evidence set retired_at = now() where id = 'ac000000-0000-4000-8300-000000000001';
 update api.stores set archived_at = now() where id = 'ac000000-0000-4000-8000-000000000012';
@@ -115,6 +167,24 @@ set local request.jwt.claims = '{"sub":"ac000000-0000-4000-8000-000000000003","s
 select is(api.agency_comparison()->'items', '[]'::jsonb, 'removed access leaves no store data');
 select throws_ok($$select api.agency_comparison('ac000000-0000-4000-8000-000000000091')$$,
   '42501', 'AGENCY_COMPARISON_FORBIDDEN', 'removed access also hides the group');
+reset role;
+
+set local role service_role;
+select is(api.internal_developer_api_comparison_v1(repeat('e',64),null,null,10)->'data'->0,
+  '{"id":"ac000000-0000-4000-8000-000000000011","feedbackCount":1,"ratedCount":0,"averageRating":null}'::jsonb,
+  'withdrawal removes the rating from the next token read');
+select is(api.internal_developer_api_comparison_v1(repeat('1',64),null,null,10)->>'error',
+  'FORBIDDEN', 'removing the last owner/admin grant denies an otherwise valid token');
+reset role;
+update private.developer_api_tokens set revoked_at = now() where token_hash = repeat('e',64);
+update private.developer_api_tokens set rate_count = 120,
+  rate_window = date_bin(interval '1 minute', clock_timestamp(), '2000-01-01 UTC'::timestamptz)
+where token_hash = repeat('d',64);
+set local role service_role;
+select is(api.internal_developer_api_comparison_v1(repeat('e',64),null,null,10)->>'error',
+  'UNAUTHORIZED', 'revoked tokens cannot read the comparison');
+select is(api.internal_developer_api_comparison_v1(repeat('d',64),null,null,10)->>'error',
+  'RATE_LIMITED', 'comparison shares the existing Developer API rate limit');
 reset role;
 
 select * from finish();

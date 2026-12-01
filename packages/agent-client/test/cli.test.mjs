@@ -11,7 +11,7 @@ test('CLI discovers operations, saves a private origin-bound token, paginates, a
   const discovery = await cli(env, ['operations'])
   assert.equal(discovery.code, 0)
   const definitions = JSON.parse(discovery.out).data
-  assert.equal(definitions.length, 12)
+  assert.equal(definitions.length, 13)
   assert.ok(definitions.every((tool) => tool.outputSchema?.type === 'object'))
   const help = await cli(env, ['feedback-analysis', '--help'])
   assert.equal(JSON.parse(help.out).data.name, 'get_feedback_analysis')

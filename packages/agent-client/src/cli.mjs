@@ -114,6 +114,7 @@ async function operationInput(operation, args) {
   }
   const readFlags = {
     'location-id': 'locationId',
+    'group-id': 'groupId',
     'proposal-id': 'proposalId',
     limit: 'limit',
     cursor: 'cursor',

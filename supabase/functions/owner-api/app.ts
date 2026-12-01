@@ -79,7 +79,7 @@ type OwnerRepository = Pick<
 >;
 
 const COMMUNITY_VERSION = "2.0.1";
-const COMMUNITY_DB_SCHEMA_VERSION = "20261201133000";
+const COMMUNITY_DB_SCHEMA_VERSION = "20261201140000";
 const COMMUNITY_PROVIDERS: ProviderName[] = [
   "openai",
   "gemini",

@@ -26,7 +26,7 @@ info:
     Result text uses verified facts. Drafts, proposals and reports stay internal. Publishing, proposal approval
     and outbox dispatch are outside the API.
 
-    The CLI and MCP tools use the location-scoped routes below. Eligible report and proposal
+    The CLI and MCP tools use the routes below with store-scoped credentials. Eligible report and proposal
     notifications use the same location and resource IDs as the API. Ranking records exposed
     by v1 must identify a permitted first-party source and an observation time. Provider
     geo-grid results stay in the store workspace and are excluded from this API.
@@ -57,6 +57,52 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /store-comparison:
+    get:
+      operationId: listStoreComparison
+      description: |
+        Read completed first-party QR survey aggregates with current Developer API sharing consent.
+        Results are ordered by store UUID and limited to the token's location IDs, the issuer's current
+        owner/admin grants and active workspaces. An optional group filters that intersection.
+        Each row contains only a store ID, response and rating counts, and a nullable average rating.
+      x-token-scope: feedback:read
+      parameters:
+      - in: query
+        name: groupId
+        description: Optional active group UUID with at least one currently eligible store.
+        schema:
+          $ref: '#/components/schemas/Id'
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 10
+      - in: query
+        name: cursor
+        description: Pass nextCursor unchanged with the same group selection. Null nextCursor ends the list.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 224
+      responses:
+        '200':
+          description: Authorized aggregate page. Stores with no eligible responses show zero counts and a null average.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoreComparisonPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '422':
           $ref: '#/components/responses/Invalid'
         '429':
@@ -895,6 +941,35 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    StoreComparisonPage:
+      type: object
+      additionalProperties: false
+      required: [data, nextCursor]
+      properties:
+        data:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, feedbackCount, ratedCount, averageRating]
+            properties:
+              id:
+                $ref: '#/components/schemas/Id'
+              feedbackCount:
+                type: integer
+                minimum: 0
+              ratedCount:
+                type: integer
+                minimum: 0
+              averageRating:
+                type: [number, 'null']
+                minimum: 1
+                maximum: 5
+        nextCursor:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 224
     Id:
       type: string
       format: uuid
