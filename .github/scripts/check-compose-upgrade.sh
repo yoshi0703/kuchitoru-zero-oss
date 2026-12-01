@@ -29,6 +29,8 @@ compose() (
 cleanup() {
   if [[ "$started" == yes ]]; then compose down -v --remove-orphans >>"$base/compose.log" 2>&1 || true; fi
   if [[ -n "$mock_pid" ]]; then kill "$mock_pid" 2>/dev/null || true; fi
+  # The upstream storage service can create root-owned files in its bind mount.
+  sudo -n chown -R "$(id -u):$(id -g)" -- "$base" >/dev/null 2>&1 || true
   git -C "$repo" worktree remove --force "$active" >/dev/null 2>&1 || true
   git -C "$repo" worktree remove --force "$restore" >/dev/null 2>&1 || true
   rm -rf "$base"
@@ -59,6 +61,10 @@ services:
     ports: !override ["127.0.0.1:8000:8000"]
   supavisor:
     ports: !override ["127.0.0.1:5432:5432", "127.0.0.1:6543:6543"]
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
   web:
     ports: !override ["127.0.0.1:3000:8080"]
 YAML
@@ -72,7 +78,13 @@ stage() {
   if ! "$@" >>"$base/compose.log" 2>&1; then
     printf '%s failed\n' "$label" >&2
     compose ps --all 2>/dev/null || true
-    rg -io 'no space left on device|no matching manifest|permission denied|failed to compute cache key|dependency failed to start|context deadline exceeded|connection refused|address already in use|unhealthy|exited \([0-9]+\)|ERROR: (syntax error|invalid input syntax|could not|relation|function|role|duplicate|must be owner)' "$base/compose.log" | sort -u >&2 || true
+    grep -Eio 'no space left on device|no matching manifest|permission denied|failed to compute cache key|dependency failed to start|context deadline exceeded|connection refused|address already in use|unhealthy|exited \([0-9]+\)|ERROR: (syntax error|invalid input syntax|could not|relation|function|role|duplicate|must be owner)' "$base/compose.log" | sort -u >&2 || true
+    for service in functions supavisor; do
+      printf '%s known log signatures:\n' "$service" >&2
+      compose logs --no-color --tail 100 "$service" 2>/dev/null |
+        grep -Eio 'bus error|SIGBUS|SIGSEGV|segmentation fault|panicked at|BOOT_ERROR|worker boot error|failed to (create worker|load module|start application)|no such file or directory|operation not permitted|permission denied|cannot modify limit|no space left on device|allocation failed|out of memory|certificate verify failed|UnknownIssuer|network is unreachable|connection refused|Module not found|401 Unauthorized|403 Forbidden|404 Not Found' |
+        sort -u >&2 || true
+    done
     return 1
   fi
   printf 'PASS %s\n' "$label"
@@ -126,8 +138,8 @@ legacy_volume=$(volume)
 probe v1-create
 backup() (
   umask 077
-  compose exec -T db pg_dump -w -U supabase_admin -d postgres --format=custom >"$base/v1.dump"
-  [[ -s "$base/v1.dump" ]]
+  compose exec -T db pg_dump -w -U supabase_admin -d postgres --format=custom >"$base/v1.dump" &&
+    [[ -s "$base/v1.dump" ]]
 )
 stage 'v1 custom-format backup captured' backup
 stage 'stop the v1 application during update' compose stop web functions
