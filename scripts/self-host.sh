@@ -72,7 +72,7 @@ bootstrap() {
     printf '\n# Kuchitoru Zero Community\n'
     printf 'PGRST_DB_SCHEMAS=api\n'
     printf 'WEB_PORT=3000\n'
-    printf 'COMMUNITY_WEB_IMAGE=ghcr.io/yoshi0703/kuchitoru-zero-oss:v1.0.0\n'
+    printf 'COMMUNITY_WEB_IMAGE=ghcr.io/yoshi0703/kuchitoru-zero-oss:v2.0.0\n'
     printf 'AI_CREDENTIALS_MASTER_KEY_V1=%s\n' "$ai_master_key"
     printf 'AI_CREDENTIALS_ACTIVE_KEY_VERSION=1\n'
     printf 'SESSION_TOKEN_DERIVATION_KEY=%s\n' "$session_derivation_key"
@@ -144,9 +144,36 @@ configure_gateway() {
   fi
 }
 
+community_build_sha() {
+  revision=
+  if [ -f "$ROOT/RELEASE_COMMIT" ]; then
+    revision=$(cat "$ROOT/RELEASE_COMMIT")
+  fi
+  # The checkout contains the unexpanded placeholder. Only consult Git when
+  # the source itself has repository metadata, including linked worktrees.
+  if [ -z "$revision" ] || [ "$revision" = '$Format:%H$' ]; then
+    if [ -e "$ROOT/.git" ] &&
+       top=$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null) &&
+       [ "$top" = "$(cd "$ROOT" && pwd -P)" ]; then
+      revision=$(git -C "$ROOT" rev-parse --verify HEAD)
+    fi
+  fi
+  case "$revision" in
+    *[!0-9a-f]*|'') ;;
+    *)
+      if [ "${#revision}" -eq 40 ]; then
+        printf '%s\n' "$revision"
+        return
+      fi
+      ;;
+  esac
+  printf 'Cannot determine the Community source commit. Use the official release archive or a Git checkout.\n' >&2
+  return 1
+}
+
 compose() {
+  COMMUNITY_BUILD_SHA=$(community_build_sha)
   [ -f "$BUNDLE_DIR/.env" ] || bootstrap
-  COMMUNITY_BUILD_SHA=$(git -C "$ROOT" rev-parse HEAD)
   export COMMUNITY_BUILD_SHA
   (
     cd "$BUNDLE_DIR"

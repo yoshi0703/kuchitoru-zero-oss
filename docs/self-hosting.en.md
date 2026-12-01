@@ -111,7 +111,7 @@ The Compose override pins the dispatcher's global `VERIFY_JWT` setting to `false
 4. Save a dedicated AI key for one store and confirm that only its final four characters appear.
 5. Verify drafting, the local search workspace, and key deletion.
 6. Confirm no secret appears in browser Network data, server logs, or the JavaScript bundle.
-7. Confirm external writes are disabled by default, run only after an owner/admin enables the store setting and an owner, admin, or editor sends `confirmed: true`, and reject analysts.
+7. Verify that `owner-api/system-capabilities` reports `integrations.googleBusiness` as `false`. GBP OAuth, synchronization and publishing remain suspended for existing connections and approvals.
 
 ## Stop and logs
 

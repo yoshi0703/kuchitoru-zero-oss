@@ -1,7 +1,7 @@
 {
   "name": "kuchitoru-zero-community",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "クチトルZERO Community — 店舗向けMEOと口コミ収集のセルフホスト対応OSS",
   "license": "AGPL-3.0-or-later",
   "type": "module",

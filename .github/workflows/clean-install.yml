@@ -2,6 +2,9 @@ name: Clean self-host installation
 on:
   pull_request:
     paths:
+      - '.gitattributes'
+      - 'RELEASE_COMMIT'
+      - 'package.json'
       - '.github/workflows/clean-install.yml'
       - '.github/scripts/*clean-install.mjs'
       - 'scripts/self-host.sh'
@@ -23,7 +26,7 @@ permissions:
 
 jobs:
   compose:
-    name: Install the official Compose bundle from an empty checkout
+    name: Install the source archive over loopback HTTP
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -35,21 +38,50 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version: 24.19.0
+      - name: Export and extract the release archive outside the checkout
+        shell: bash
+        run: |
+          archive_dir="$RUNNER_TEMP/kuchitoru-release"
+          archive="$archive_dir/source.tar.gz"
+          source="$archive_dir/source"
+          mkdir -p "$archive_dir"
+          git archive --format=tar.gz --prefix=source/ --output "$archive" "$GITHUB_SHA"
+          tar -xzf "$archive" -C "$archive_dir"
+          test "$(cat "$source/RELEASE_COMMIT")" = "$GITHUB_SHA"
+          test ! -e "$source/.git"
+          if git -C "$source" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+            echo 'The archive must be tested outside a Git work tree.'
+            exit 1
+          fi
+          printf 'CLEAN_INSTALL_SOURCE=%s\n' "$source" >> "$GITHUB_ENV"
       - name: Bootstrap and validate the pinned bundle
+        working-directory: ${{ env.CLEAN_INSTALL_SOURCE }}
         run: |
           test ! -e deploy/self-hosted/supabase
           ./scripts/self-host.sh bootstrap
           ./scripts/self-host.sh config
       - name: Start the distribution on the disposable runner
+        working-directory: ${{ env.CLEAN_INSTALL_SOURCE }}
         run: ./scripts/self-host.sh up
-      - name: Check the pooler, web app, authentication, functions and empty store list
+      - name: Check the pooler, release versions, authentication, functions and empty store list
+        working-directory: ${{ env.CLEAN_INSTALL_SOURCE }}
         run: node .github/scripts/check-clean-install.mjs
       - name: Classify startup or endpoint failures
-        if: ${{ failure() && hashFiles('deploy/self-hosted/supabase/.supabase-version') != '' }}
-        run: node .github/scripts/diagnose-clean-install.mjs
+        if: ${{ failure() }}
+        run: |
+          if [ -n "${CLEAN_INSTALL_SOURCE:-}" ] &&
+             [ -f "$CLEAN_INSTALL_SOURCE/deploy/self-hosted/supabase/.supabase-version" ]; then
+            cd "$CLEAN_INSTALL_SOURCE"
+            node .github/scripts/diagnose-clean-install.mjs
+          fi
       - name: Stop the disposable installation
-        if: ${{ always() && hashFiles('deploy/self-hosted/supabase/.supabase-version') != '' }}
-        run: ./scripts/self-host.sh down
+        if: ${{ always() }}
+        run: |
+          if [ -n "${CLEAN_INSTALL_SOURCE:-}" ] &&
+             [ -f "$CLEAN_INSTALL_SOURCE/deploy/self-hosted/supabase/.supabase-version" ]; then
+            cd "$CLEAN_INSTALL_SOURCE"
+            ./scripts/self-host.sh down
+          fi
 
   compose-https:
     name: Install and verify the official Compose bundle over HTTPS

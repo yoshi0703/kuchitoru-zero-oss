@@ -9,7 +9,7 @@ flowchart LR
   web --> auth[Supabase Auth]
   web --> edge[Data API / Edge Functions]
   edge --> db[(PostgreSQL 17)]
-  edge -->|Connect only when needed with store credentials| providers[AI / Google Business Profile / Instagram / DataForSEO]
+  edge -->|Connect only when needed with store credentials| providers[AI / Instagram / DataForSEO]
   providers -->|Minimal response| edge
 ```
 
@@ -21,23 +21,24 @@ flowchart LR
 - Credential read APIs return only `provider`, `model`, `status`, and `keyLast4`; they never return a secret value.
 - Both RLS and function-level membership checks enforce store isolation.
 - AI destinations, timeouts, input size, and response size are bounded.
-- External writes are disabled by default. They run only after an owner/admin enables them for the store and an owner, admin, or editor sends `confirmed: true` for the specific action. Analysts remain read-only. Setting changes and execution results are retained in the audit log.
-- Version 1.0.0 includes no automatic posting. `meo-jobs` handles only explicitly enabled rank observations and Google Business Profile insight syncs.
+- Community suspends Google Business Profile OAuth, synchronization and API writes, including for existing credentials. Other supported external writes require the relevant store setting, an authorized role and confirmation for the specific action.
+- Rank workers require store authorization and enforce provider limits. Google Business Profile insight sync jobs are disabled.
 
 Community supports multiple stores. It has no plan, active-store cap, monthly AI allowance, remaining credits, or Kuchitoru-operated AI usage/cost records. Short-window rate limits and provider-protection limits are operational safeguards, not billing decisions.
 
-## Five Functions
+## Edge Functions
 
 - `owner-api`: stores, surveys, responses, and BYOK connections
 - `public-interview`: QR responses through short-lived session tokens and drafting through configured BYOK
-- `meo-api`: Google Business Profile, Instagram, and DataForSEO connections, external-write settings, and manual actions
-- `meo-jobs`: explicitly enabled rank observations and Google Business Profile insight syncs
-- `meo-workspace`: local search work history and approval logs
+- `meo-api` handles Instagram and DataForSEO connections, manual work and first-party audits.
+- `meo-jobs` runs authorized rank observations and geographic grid measurements.
+- `meo-workspace` records work history and approvals.
+- `developer-api` serves scoped first-party data, drafts, reports and proposals to REST, CLI and MCP clients.
 
-`owner-api/system-capabilities` returns `edition: community`, `aiMode: byok`, supported providers, and available integrations. A provider is available only when its interview, review, and rewrite model IDs are all configured. Non-AI APIs work when all providers are unset. `owner-api/version` returns the Community version, Git SHA, and database schema version. Neither endpoint returns secrets or deployment-specific settings.
+`owner-api/system-capabilities` returns `edition: community`, `aiMode: byok`, supported providers, and available integrations. A provider is available only when its interview, review, and rewrite model IDs are all configured. Non-AI APIs work when all providers are unset. `owner-api/version` returns the Community version, Git SHA and the schema revision required by that build. Neither endpoint returns secrets or deployment-specific settings.
 
 Without an AI key, only AI generation is unavailable. QR answers remain stored for manual editing or retry after a key is configured.
 
 ## Distribution
 
-The Docker installation runs the official Supabase self-hosted bundle as a separate component and adds the web app, baseline migration, and five Functions through a thin Compose override. Its `main` entry is an in-container dispatcher for those five Functions and is not deployed to Supabase Cloud. Cloud deploys the same migration and five Functions through the CLI. Both use the same browser application and API contract. The optional fictional seed runs only by explicit command, never as part of normal startup or migration.
+Docker runs the official Supabase bundle, the Community web app, migrations and six Functions. Its in-container `main` dispatcher routes requests to those six entry points. On Supabase Cloud, deploy the migrations and the six entry points individually. Both installations serve the same browser app and API contract. Load the fictional evaluation seed only when explicitly requested.

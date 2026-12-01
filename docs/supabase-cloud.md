@@ -30,7 +30,7 @@ pnpm exec supabase db push --linked
 pnpm exec supabase migration list --linked
 ```
 
-`db push` の直前に、接続先が空のCommunity専用Projectであることを確認してください。v1.0.0は1本のCommunity baseline Migrationを適用します。通常のMigrationは架空データを投入しません。
+新規構築では、`db push` の直前に接続先が空の Community 専用プロジェクトであることを確認してください。CLI は初期スキーマと、その後のマイグレーションを適用します。既存環境では先に[更新手順](operations.md#更新)を読み、DB の適用履歴を確認してください。
 
 評価専用Projectで架空アカウントと店舗が必要な場合だけ、Dashboardに表示されるDB接続情報を使ってseedを明示的に実行します。本番Projectでは実行しないでください。passwordは対話入力し、shell履歴やリポジトリへ残さないでください。
 
@@ -88,13 +88,15 @@ Instagramを使う場合は、`INSTAGRAM_APP_ID`、`INSTAGRAM_APP_SECRET`、`INS
 
 バックグラウンドジョブを使う場合だけ、`MEO_JOBS_ENABLED=true` と32文字以上の `MEO_JOBS_TOKEN` を追加します。
 
-## 5. 5 Functionsを配備する
+## 5. 6つの Functions を配備する
 
-Functionsを列挙して配備します。`meo-api` はOAuth callback、`meo-jobs` は専用Bearer token、`public-interview` は短命session tokenをFunction内で検証するため、該当3つだけgatewayのJWT検証を無効にします。
+以下の6つを配備します。`owner-api` と `meo-workspace` ではゲートウェイの JWT 検証を有効にします。他の4つは各 Function が資格情報やコールバックを検証します。`developer-api` は店舗と操作を指定した専用トークンを検証します。
 
 ```bash
 pnpm exec supabase functions deploy owner-api \
   --project-ref YOUR_PROJECT_REF
+pnpm exec supabase functions deploy developer-api \
+  --no-verify-jwt --project-ref YOUR_PROJECT_REF
 pnpm exec supabase functions deploy meo-workspace \
   --project-ref YOUR_PROJECT_REF
 pnpm exec supabase functions deploy meo-api \

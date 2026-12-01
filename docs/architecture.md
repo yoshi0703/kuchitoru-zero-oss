@@ -9,7 +9,7 @@ flowchart LR
   web --> auth[Supabase Auth]
   web --> edge[Data API / Edge Functions]
   edge --> db[(PostgreSQL 17)]
-  edge -->|店舗資格情報で必要時だけ接続| providers[AI / Google Business Profile / Instagram / DataForSEO]
+  edge -->|店舗資格情報で必要時だけ接続| providers[AI / Instagram / DataForSEO]
   providers -->|必要最小限の応答| edge
 ```
 
@@ -21,23 +21,24 @@ flowchart LR
 - 資格情報の取得APIは `provider`、`model`、`status`、`keyLast4` だけを返し、秘密値は返しません。
 - RLSとFunctionの店舗所属確認を両方通し、店舗間の参照を防ぎます。
 - AI送信先、タイムアウト、入力・応答サイズを制限します。
-- 外部書き込みは初期状態で無効です。owner／adminが店舗設定で有効にし、書き込み可能なowner／admin／editorが対象操作へ `confirmed: true` を付けた場合だけ実行します。analystは閲覧専用です。設定変更と実行結果は監査ログへ残します。
-- v1.0.0に自動投稿は含みません。`meo-jobs` は明示的に有効化した順位観測とGoogle Business Profileインサイト同期だけを扱います。
+- Community では、既存の認証情報を含めて Google ビジネス プロフィールの認証・同期・API への書き込みを停止します。他のサービスへの書き込みには、店舗での有効化、対象の操作を実行できる権限、その操作に対する確認が必要です。
+- 順位計測のワーカーは店舗の許可とプロバイダーの利用上限を確認します。Google ビジネス プロフィールのインサイト同期ジョブは停止しています。
 
 Communityは複数店舗を扱えます。plan、active-store上限、月次AI枠、残クレジット、クチトル側のAI利用量・原価記録は持ちません。短時間のrate limitとprovider保護用の運用上限は、課金判定ではなく安全策として扱います。
 
-## 5 Functions
+## Edge Functions
 
 - `owner-api`: 店舗、アンケート、回答、BYOK接続を管理
 - `public-interview`: 短命session tokenでQR回答を受け付け、設定済みBYOKで文案を生成
-- `meo-api`: Google Business Profile、Instagram、DataForSEOの接続、外部書き込み設定、手動実行
-- `meo-jobs`: 明示的に有効化した順位観測とGoogle Business Profileインサイト同期
-- `meo-workspace`: MEO作業履歴と承認ログ
+- `meo-api` は Instagram・DataForSEO の接続、手動の操作、自社データの診断を扱います。
+- `meo-jobs` は店舗が許可した順位観測と地点別順位計測を実行します。
+- `meo-workspace` は作業履歴と承認を記録します。
+- `developer-api` は REST・CLI・MCP からの要求を検証し、許可された自社データ、下書き、レポート、提案を返します。
 
-`owner-api/system-capabilities` は `edition: community`、`aiMode: byok`、対応providerと利用可能な外部接続を返します。providerはinterview、review、rewriteの3モデルIDがそろった場合だけ利用可能になります。全providerが未設定でも非AI APIは動作します。`owner-api/version` はCommunity version、Git SHA、DB schema versionを返します。どちらも秘密値や導入者固有の設定値を返しません。
+`owner-api/system-capabilities` は `edition: community`、`aiMode: byok`、対応providerと利用可能な外部接続を返します。providerはinterview、review、rewriteの3モデルIDがそろった場合だけ利用可能になります。全providerが未設定でも非AI APIは動作します。`owner-api/version` はCommunity のバージョン、Git SHA、このビルドが必要とする DB のスキーマ版を返します。どちらも秘密値や導入者固有の設定値を返しません。
 
 AIキーがない場合はAI生成だけが利用不可です。QR回答は保存され、手動編集またはキー設定後の再生成ができます。
 
 ## 配布
 
-Docker版はSupabase公式self-hosted bundleを独立コンポーネントとして使い、薄いCompose overrideでWeb、baseline Migration、5 Functionsを追加します。自己ホスト版の `main` は、この5 Functionsへ振り分けるコンテナ内dispatcherです。Supabase Cloudへ `main` は配備しません。Cloud版は同じMigrationと5 FunctionsをCLIで配備します。どちらも同じブラウザアプリとAPI契約を使います。任意の架空seedは明示コマンドでだけ実行し、通常起動やMigrationには組み込みません。
+Docker 版は Supabase の公式バンドルに Web アプリ、マイグレーション、6つの Functions を追加します。コンテナ内の `main` はリクエストを6つの Functions に振り分けます。Supabase Cloud ではマイグレーションと6つの Functions を個別に配備します。どちらも同じ Web アプリと API を使用します。架空のサンプルデータは評価環境で明示的に投入します。

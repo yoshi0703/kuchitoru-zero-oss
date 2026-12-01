@@ -30,7 +30,7 @@ pnpm exec supabase db push --linked
 pnpm exec supabase migration list --linked
 ```
 
-Immediately before `db push`, confirm that the target is an empty, Community-only project. Version 1.0.0 applies one Community baseline migration. Normal migrations never insert fictional data.
+Immediately before provisioning a new database, verify that the target is an empty, Community-only project. The CLI applies the baseline and all later migrations in this release. For an existing installation, first follow the [upgrade procedure](operations.en.md#updates) and verify its migration history.
 
 Only for an evaluation project, explicitly load the fictional account and store with the database connection details shown in the Dashboard. Never run this on a production project. Enter the password interactively so it stays out of shell history and the repository.
 
@@ -88,13 +88,15 @@ Set `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, and `INSTAGRAM_REDIRECT_URI` tog
 
 Only when background jobs are used, add `MEO_JOBS_ENABLED=true` and a `MEO_JOBS_TOKEN` of at least 32 characters.
 
-## 5. Deploy the five Functions
+## 5. Deploy the six Functions
 
-Deploy an explicit list. `meo-api` validates OAuth callbacks, `meo-jobs` validates its dedicated bearer token, and `public-interview` validates short-lived session tokens in application code, so only those three disable gateway JWT verification.
+Deploy the six entry points below. Keep gateway JWT verification for `owner-api` and `meo-workspace`. The other four handlers validate their own credentials or callback state. The Developer API verifies its own store-scoped access tokens.
 
 ```bash
 pnpm exec supabase functions deploy owner-api \
   --project-ref YOUR_PROJECT_REF
+pnpm exec supabase functions deploy developer-api \
+  --no-verify-jwt --project-ref YOUR_PROJECT_REF
 pnpm exec supabase functions deploy meo-workspace \
   --project-ref YOUR_PROJECT_REF
 pnpm exec supabase functions deploy meo-api \

@@ -32,7 +32,7 @@ Store management, surveys and manual editing work without an AI connection. Comm
 
 ## Developer workflows
 
-The instructions below apply to this source checkout. The published v1.0.0 image predates these developer tools. [Versioned source][community-release]
+Developer tools are included in Community v2.0.0. Download the source bundle to install a new instance. If you already run v1.0.0, follow the upgrade procedure for your existing database and configuration. [v2.0.0 release assets][community-release] · [Upgrade guide](docs/operations.en.md#updates)
 
 ### Token and evidence settings
 
@@ -145,7 +145,7 @@ Contributions use DCO 1.1 with Signed-off-by lines. See [`CONTRIBUTING.md`](CONT
 
 Self-hosted installation, updates, and monitoring receive community support. See [`SUPPORT.md`](SUPPORT.md) for scope and [`SECURITY.md`](SECURITY.md) for vulnerability reporting.
 
-[community-release]: https://github.com/yoshi0703/kuchitoru-zero-oss/tree/v1.0.0
+[community-release]: https://github.com/yoshi0703/kuchitoru-zero-oss/releases/tag/v2.0.0
 [agent-guide]: docs/agent-client.md
 [outbox-guide]: docs/first-party-outbox.md
 [outbox-n8n]: docs/examples/n8n-first-party-outbox.json
