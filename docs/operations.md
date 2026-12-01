@@ -34,6 +34,58 @@ v1.0.0はSupabase Storageをアプリデータに使いません。将来有効�
 
 PostgreSQL 17 の使い捨て試験では、合成データと専用のUnixソケットを使用します。更新前に v1.0.0 のバックアップを実際に取得し、復元先で更新・再試行・再実行を確認してから、旧版と新版のアーカイブをそれぞれ別のDBへ復元します。PostgreSQL 17 の実行ファイルを `PATH` に置き、非rootで `scripts/test-disaster-recovery.sh --disposable` を実行するか、[復元ワークフロー](../.github/workflows/recovery.yml)のネットワークなしコンテナを使います。
 
+#### 稼働系を維持したまま旧版Composeを復元する
+
+稼働系と別で、他のSupabaseコンテナが動いていないDocker daemonを使います。v1.0.0のBundleは固定コンテナ名を使うため、プロジェクト名だけを変えても同じdaemonでは競合します。復元ホスト上にv1.0.0のGitチェックアウトと同版指定の公式Supabase bundleを用意します。[v1.0.0のセルフホスト手順](https://github.com/yoshi0703/kuchitoru-zero-oss/blob/6616b0ac29a92a39b552cc59d64b5daa344839d4/docs/self-hosting.md)保存したv1の設定と暗号化鍵を復元用のコピーへ引き継ぎ、`COMMUNITY_WEB_IMAGE` には旧Webイメージを指定します。`SITE_URL`、`SUPABASE_PUBLIC_URL`、`API_EXTERNAL_URL` と認証リダイレクトを復元先の非公開URLに合わせます。初回起動前に公開経路と外部連携先から隔離し、スケジューラーやワーカーも接続しないでください。
+
+更新前の信頼できる `postgres` のカスタム形式アーカイブは、読み取り専用の元本として安全に保管し、復元にはコピーを使います。復元ホスト上でv1.0.0チェックアウトのルートからBashで実行します。`archive` はコピーの絶対パス、`restore_context` は復元daemonのDockerコンテキスト、`active_daemon_id` は稼働系の `docker info --format '{{.ID}}'` が返すIDです。
+
+Authを先に起動し、旧版サービスを一度立ち上げて `supabase_realtime_admin` などを初期化します。独自ロールがある場合は、アーカイブを読み込む前に保管した定義から復元先に用意します。新規ボリュームの初期化用DBを改名して残し、`--create` で元のDB名・所有者・設定・権限を復元します。この手順では `--create` と併用できない `--single-transaction` を指定しません。
+
+```bash
+set -euo pipefail
+: "${archive:?}" "${restore_context:?}" "${active_daemon_id:?}"
+test -r "$archive"
+test "$(docker --context "$restore_context" info --format '{{.ID}}')" != "$active_daemon_id"
+project=community-v1-restore
+volume="${project}_community-db-data"
+cd deploy/self-hosted/supabase
+export COMMUNITY_BUILD_SHA=$(git rev-parse HEAD)
+test "$COMMUNITY_BUILD_SHA" = 6616b0ac29a92a39b552cc59d64b5daa344839d4
+compose() {
+  docker --context "$restore_context" compose --project-name "$project" \
+    --env-file .env -f docker-compose.yml -f ../community.compose.yml "$@"
+}
+test -z "$(compose ps --all --quiet)"
+test -z "$(docker --context "$restore_context" volume ls --quiet --filter "name=^${project}_")"
+compose config --quiet
+compose up -d --wait auth
+test "$(docker --context "$restore_context" inspect --format \
+  '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' \
+  "$(compose ps --quiet db)")" = "$volume"
+compose up -d --wait --build
+test "$(compose exec -T db psql -XwAt -v ON_ERROR_STOP=1 -U supabase_admin -d template1 \
+  -c "SELECT count(*) FROM pg_roles WHERE rolname = 'supabase_realtime_admin'")" = 1
+compose exec -T db pg_restore --list < "$archive" | grep -xE ';[[:space:]]*dbname: postgres'
+running=$(compose ps --services --status running)
+mapfile -t readers < <(printf '%s\n' "$running" | grep -vx db)
+test "${#readers[@]}" -gt 0
+compose stop "${readers[@]}"
+compose exec -T db psql -Xw -v ON_ERROR_STOP=1 -U supabase_admin -d template1 \
+  -c 'ALTER DATABASE postgres WITH ALLOW_CONNECTIONS false' \
+  -c 'ALTER DATABASE postgres RENAME TO community_bootstrap_v1'
+compose exec -T db pg_restore -w --exit-on-error --create \
+  -U supabase_admin -d template1 < "$archive"
+test "$(compose exec -T db psql -XwAt -v ON_ERROR_STOP=1 -U postgres -d postgres \
+  -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version')" = 20260829000000
+compose exec -T db psql -Xw -v ON_ERROR_STOP=1 -U supabase_admin -d template1 \
+  -c "SELECT datdba::regrole AS owner, has_database_privilege('postgres', datname, 'CREATE') AS migration_can_create FROM pg_database WHERE datname = 'postgres'"
+```
+
+表示されたDB所有者と `postgres` の `CREATE` 権限を更新前の記録と照合します。失敗した場合は復元先アプリを再起動せず、原因を解消して新しい空の復元先で最初から試します。照合後に `compose up -d --wait --build` でWeb・ゲートウェイ・Functionsを含む旧版サービスを起動し、旧版のビルドとマイグレーション履歴を再確認します。店舗・回答件数と履歴CSVを照合し、既存の管理者でログインして許可された店舗にアクセスできることと、権限のないアカウントからはアクセスできないことを確認します。最後に `compose down` で復元系を停止できます。
+
+#138では別ボリュームで旧版サービスを初期化し、DB所有者と権限を照合してから、Webとログイン、回答履歴、店舗間の分離を確認しました。[成功ジョブ](https://github.com/yoshi0703/kuchitoru-zero-oss/actions/runs/46661003965/job/142690200357)
+
 Docker版のSupabase bundleは自動更新しません。Community Releaseが指定するbundle tagだけを使い、Supabaseの[更新手順](https://supabase.com/docs/guides/self-hosting/updating)を確認してから更新します。
 
 outbox ワーカーを運用している場合は、Migration の適用や新しい配布版の起動の前に、[outbox の更新手順](first-party-outbox.ja.md#既存の-outbox-を更新する)に従ってください。

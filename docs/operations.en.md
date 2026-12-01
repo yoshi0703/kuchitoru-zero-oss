@@ -34,6 +34,58 @@ In an isolated PostgreSQL environment with the required cluster roles, restore t
 
 The disposable PostgreSQL 17 rehearsal runs with synthetic data and a private Unix socket. It takes a real v1.0.0-format backup before upgrading a restored copy, checks the migration retry and subsequent no-op run, and restores the v1.0.0 and upgraded backups separately. Run `scripts/test-disaster-recovery.sh --disposable` as a non-root user with PostgreSQL 17 binaries on `PATH`, or use the offline container in the [recovery workflow](../.github/workflows/recovery.yml).
 
+#### Restore the old Compose application while the active installation keeps running
+
+Use a separate Docker daemon with no other Supabase containers. The v1.0.0 bundle uses fixed container names, so project names alone cannot isolate it on the same daemon. Prepare a v1.0.0 Git checkout and its pinned official Supabase bundle on the restore host. [v1.0.0 self-hosting guide](https://github.com/yoshi0703/kuchitoru-zero-oss/blob/6616b0ac29a92a39b552cc59d64b5daa344839d4/docs/self-hosting.en.md) Carry the retained v1 configuration and encryption keys into the restore copy and set `COMMUNITY_WEB_IMAGE` to the old web image. Set `SITE_URL`, `SUPABASE_PUBLIC_URL`, `API_EXTERNAL_URL` and the Auth redirect allowlist to the private restore URLs. Before starting services, isolate the host from public ingress and external integrations. Keep schedulers and workers disconnected.
+
+Keep the trusted pre-upgrade custom archive for `postgres` in protected storage as a read-only original. Restore from a copy. Run the following in Bash at the root of the v1.0.0 checkout on the restore host. Set `archive` to the copy's absolute path, `restore_context` to the restore daemon's Docker context, and `active_daemon_id` to the ID returned by `docker info --format '{{.ID}}'` on the active installation.
+
+Start Auth first, then start the old services once to initialize roles such as `supabase_realtime_admin`. If the installation uses custom roles, provision them on the restore target from retained definitions before loading the archive. The commands keep the initialized database under a different name on the new volume. `--create` restores the original database name, owner, settings and grants. `--create` and `--single-transaction` are incompatible. Keep ownership and ACL restoration enabled.
+
+```bash
+set -euo pipefail
+: "${archive:?}" "${restore_context:?}" "${active_daemon_id:?}"
+test -r "$archive"
+test "$(docker --context "$restore_context" info --format '{{.ID}}')" != "$active_daemon_id"
+project=community-v1-restore
+volume="${project}_community-db-data"
+cd deploy/self-hosted/supabase
+export COMMUNITY_BUILD_SHA=$(git rev-parse HEAD)
+test "$COMMUNITY_BUILD_SHA" = 6616b0ac29a92a39b552cc59d64b5daa344839d4
+compose() {
+  docker --context "$restore_context" compose --project-name "$project" \
+    --env-file .env -f docker-compose.yml -f ../community.compose.yml "$@"
+}
+test -z "$(compose ps --all --quiet)"
+test -z "$(docker --context "$restore_context" volume ls --quiet --filter "name=^${project}_")"
+compose config --quiet
+compose up -d --wait auth
+test "$(docker --context "$restore_context" inspect --format \
+  '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' \
+  "$(compose ps --quiet db)")" = "$volume"
+compose up -d --wait --build
+test "$(compose exec -T db psql -XwAt -v ON_ERROR_STOP=1 -U supabase_admin -d template1 \
+  -c "SELECT count(*) FROM pg_roles WHERE rolname = 'supabase_realtime_admin'")" = 1
+compose exec -T db pg_restore --list < "$archive" | grep -xE ';[[:space:]]*dbname: postgres'
+running=$(compose ps --services --status running)
+mapfile -t readers < <(printf '%s\n' "$running" | grep -vx db)
+test "${#readers[@]}" -gt 0
+compose stop "${readers[@]}"
+compose exec -T db psql -Xw -v ON_ERROR_STOP=1 -U supabase_admin -d template1 \
+  -c 'ALTER DATABASE postgres WITH ALLOW_CONNECTIONS false' \
+  -c 'ALTER DATABASE postgres RENAME TO community_bootstrap_v1'
+compose exec -T db pg_restore -w --exit-on-error --create \
+  -U supabase_admin -d template1 < "$archive"
+test "$(compose exec -T db psql -XwAt -v ON_ERROR_STOP=1 -U postgres -d postgres \
+  -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version')" = 20260829000000
+compose exec -T db psql -Xw -v ON_ERROR_STOP=1 -U supabase_admin -d template1 \
+  -c "SELECT datdba::regrole AS owner, has_database_privilege('postgres', datname, 'CREATE') AS migration_can_create FROM pg_database WHERE datname = 'postgres'"
+```
+
+Compare the displayed database owner and `postgres` CREATE grant with the pre-upgrade record. If a step fails, leave the restored application stopped, resolve the error, and start over on a fresh restore target. After the comparison, run `compose up -d --wait --build` to start the old services, including Web, gateway and Functions. Recheck the v1 build and migration ledger. Compare store and response counts and the response-history CSV. Sign in as an existing administrator and check that expected stores are accessible and an account without access is denied. Stop the restore project with `compose down` when finished.
+
+The #138 job initialized the old services on a separate volume, compared database ownership and grants, and verified Web, login, response history and tenant isolation. [Successful job](https://github.com/yoshi0703/kuchitoru-zero-oss/actions/runs/46661003965/job/142690200357)
+
 The Docker installation does not automatically update the Supabase bundle. Use only the bundle tag specified by the Community release and review the official [update guide](https://supabase.com/docs/guides/self-hosting/updating).
 
 If this database has an existing outbox worker, follow the [outbox upgrade procedure](first-party-outbox.md#upgrade-an-existing-outbox-installation) before applying migrations or starting the new distribution.
