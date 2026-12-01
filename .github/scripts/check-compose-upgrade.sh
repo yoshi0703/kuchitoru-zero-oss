@@ -85,6 +85,9 @@ stage() {
         grep -Eio 'bus error|SIGBUS|SIGSEGV|segmentation fault|panicked at|BOOT_ERROR|worker boot error|failed to (create worker|load module|start application)|no such file or directory|operation not permitted|permission denied|cannot modify limit|no space left on device|allocation failed|out of memory|certificate verify failed|UnknownIssuer|network is unreachable|connection refused|Module not found|401 Unauthorized|403 Forbidden|404 Not Found' |
         sort -u >&2 || true
     done
+    compose logs --no-color --tail 30 community-migrate 2>/dev/null |
+      grep -Eio 'permission denied for (database|schema|table) [a-zA-Z0-9_.-]+|role "[a-zA-Z0-9_.-]+" does not exist|function auth\.jwt\(\) does not exist|read-only transaction' |
+      sort -u >&2 || true
     return 1
   fi
   printf 'PASS %s\n' "$label"
@@ -123,6 +126,10 @@ ledger() {
   compose exec -T db psql -XwAt --set=ON_ERROR_STOP=1 -U postgres -d postgres \
     -c 'select version from supabase_migrations.schema_migrations order by version'
 }
+database_access() {
+  compose exec -T db psql -XwAt --set=ON_ERROR_STOP=1 -U supabase_admin -d template1 \
+    -c "select datdba::regrole, has_database_privilege('postgres', datname, 'CREATE') from pg_database where datname = 'postgres'"
+}
 probe() {
   node "$repo/.github/scripts/check-compose-upgrade.mjs" "$1" "$source" "$base/fixture.json" "$release"
 }
@@ -136,6 +143,8 @@ legacy_volume=$(volume)
 [[ "$legacy_volume" == community-ci-compose-upgrade_community-db-data ]]
 [[ "$(ledger)" == 20260829000000 ]]
 probe v1-create
+original_access=$(database_access)
+[[ -n "$original_access" ]]
 backup() (
   umask 077
   compose exec -T db sh -c 'umask 077; exec pg_dump -w -U supabase_admin -d postgres --format=custom --file=/tmp/community-v1.dump' &&
@@ -174,14 +183,16 @@ mapfile -t readers < <(compose ps --services --status running | grep -vx db)
 [[ ${#readers[@]} -gt 0 ]]
 stage 'stop the fresh restore bundle readers before loading the archive' compose stop "${readers[@]}"
 # Replacing the database keeps the roles initialized in the new cluster.
-stage 'replace the empty restore database' compose exec -T db psql -Xw --set=ON_ERROR_STOP=1 -U supabase_admin -d template1 \
-  -c 'drop database postgres with (force)' -c 'create database postgres owner supabase_admin template template0'
+stage 'drop the empty restore database' compose exec -T db psql -Xw --set=ON_ERROR_STOP=1 -U supabase_admin -d template1 \
+  -c 'drop database postgres with (force)'
 restore_archive() {
   local restore_log="$base/pg-restore.log"
   docker cp "$base/v1.dump" "$(compose ps -q db):/tmp/community-v1.dump" || return
-  compose exec -T db pg_restore --list /tmp/community-v1.dump >/dev/null || return
-  if compose exec -T db pg_restore -w --verbose --exit-on-error --single-transaction \
-    -U supabase_admin -d postgres /tmp/community-v1.dump >"$restore_log" 2>&1; then
+  compose exec -T db pg_restore --list /tmp/community-v1.dump |
+    grep -Eq '^;[[:space:]]*dbname: postgres$' || return
+  # Restore the original database owner, settings and grants as well as its objects.
+  if compose exec -T db pg_restore -w --verbose --exit-on-error --create \
+    -U supabase_admin -d template1 /tmp/community-v1.dump >"$restore_log" 2>&1; then
     compose exec -T db rm -f /tmp/community-v1.dump
     return
   fi
@@ -199,6 +210,8 @@ if ! stage 'restore v1 archive in the separate volume' restore_archive; then
     cut -c1-240 | head -4 >&2 || true
   exit 1
 fi
+[[ "$(database_access)" == "$original_access" ]]
+[[ "$(ledger)" == 20260829000000 ]]
 stage 'restored v1 Compose web and services started' compose up -d --wait --build
 [[ "$(ledger)" == 20260829000000 ]]
 images restored-v1
