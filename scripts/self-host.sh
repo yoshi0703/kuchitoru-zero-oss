@@ -72,7 +72,7 @@ bootstrap() {
     printf '\n# Kuchitoru Zero Community\n'
     printf 'PGRST_DB_SCHEMAS=api\n'
     printf 'WEB_PORT=3000\n'
-    printf 'COMMUNITY_WEB_IMAGE=ghcr.io/yoshi0703/kuchitoru-zero-oss:v2.0.0\n'
+    printf 'COMMUNITY_WEB_IMAGE=ghcr.io/yoshi0703/kuchitoru-zero-oss:v2.0.1\n'
     printf 'AI_CREDENTIALS_MASTER_KEY_V1=%s\n' "$ai_master_key"
     printf 'AI_CREDENTIALS_ACTIVE_KEY_VERSION=1\n'
     printf 'SESSION_TOKEN_DERIVATION_KEY=%s\n' "$session_derivation_key"

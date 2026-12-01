@@ -162,7 +162,7 @@ Deno.test("Community capabilities and version expose no installer secrets", asyn
     headers: { Origin: origin },
   });
   assertEquals((await version.json()).data, {
-    version: "2.0.0",
+    version: "2.0.1",
     gitSha: "0123456789abcdef0123456789abcdef01234567",
     dbSchemaVersion: "20261201133000",
   });

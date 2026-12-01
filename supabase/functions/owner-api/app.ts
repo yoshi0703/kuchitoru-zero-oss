@@ -78,7 +78,7 @@ type OwnerRepository = Pick<
   | "getInterviewContext"
 >;
 
-const COMMUNITY_VERSION = "2.0.0";
+const COMMUNITY_VERSION = "2.0.1";
 const COMMUNITY_DB_SCHEMA_VERSION = "20261201133000";
 const COMMUNITY_PROVIDERS: ProviderName[] = [
   "openai",
