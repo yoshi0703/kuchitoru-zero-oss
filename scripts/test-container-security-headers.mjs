@@ -63,6 +63,7 @@ async function verifyReleaseFiles(base) {
   const expectedDemo = await readFile(new URL('../public/demo/index.html', import.meta.url))
   const servedDemo = Buffer.from(await demo.arrayBuffer())
   assert.ok(servedDemo.equals(expectedDemo), 'The served demo must match public/demo/index.html byte for byte')
+  console.log('Container build SHA, production channel, and demo bytes verified')
 }
 
 function expectedHeaders(html, { appOrigin, supabaseUrl }) {
@@ -193,4 +194,4 @@ for (const [variable, value, diagnostic] of [
   })
 }
 
-console.log('Container build SHA, production channel, demo bytes, CSP, security headers, cache policy, and runtime configuration verified')
+console.log('Container CSP, security headers, cache policy, and runtime configuration verified')
