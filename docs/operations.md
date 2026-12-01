@@ -26,7 +26,13 @@ v1.0.0はSupabase Storageをアプリデータに使いません。将来有効�
 2. 外部からの受付を止めます。旧 Functions、定期ジョブ、outbox ワーカーの処理が終了したことを確認し、DB と Auth は起動したままにします。外部公開する場合は[HTTPS の設定](self-hosting.md)を準備してください。Docker Engine 28 以上が必要です。
 3. 既存の設置先で v2.0.1 のソースに切り替えます。バンドルの既存 `.env` にある `COMMUNITY_WEB_IMAGE` を `ghcr.io/yoshi0703/kuchitoru-zero-oss:v2.0.1` に更新します。`bootstrap` は既存の設定を引き継ぎます。通常の `up` では設置したソースから Web イメージをビルドします。
 4. 起動中の DB に `./scripts/self-host.sh --https migrate` を実行します。ループバックで検証する場合は `--dev` を使います。`select version from supabase_migrations.schema_migrations order by version;` の結果を `supabase/migrations/` のファイル名と照合します。v2.0.1 は `20261201133000` までの33件です。v1.0.0 の初版を導入済みなら最初の1件は適用済みです。失敗した場合は外部からの受付を停止したまま原因を確認してください。
-5. 同じモード、同じプロジェクト名で新版を起動します。店舗へのログイン、QR回答、認証が必要な API の利用、Google ビジネス プロフィールの停止を確かめてから受付を再開します。確認が終わるまで更新前のバックアップを保管してください。
+5. 同じモード、同じプロジェクト名で新版を起動します。店舗へのログイン、回答履歴とCSV出力、新規QR回答、認証が必要なAPI、Google ビジネス プロフィールの停止を確かめてから受付を再開します。旧回答が店舗の履歴に残り、開発者APIの分析に入るのは明示的な共有同意のある回答だけであることも確認します。確認が終わるまで更新前のバックアップを保管してください。
+
+### 更新前のバックアップからの復元を試す
+
+必要なクラスターロールを用意した隔離PostgreSQL環境で、更新前のカスタム形式アーカイブを別の空DBへ `pg_restore --exit-on-error --single-transaction` で復元します。v1.0.0 のマイグレーション履歴が `20260829000000` の1件であることと、想定した店舗・回答が揃っていることを確認します。旧アプリの検証には保管した v1.0.0 の配布物と対応する設定を使います。v2.0.1 で受付を再開した後、旧版アーカイブから戻せるのは更新前の時点までです。再開後の書き込みを保持するには、[障害対応](#障害対応)の前方修正マイグレーションに従います。
+
+PostgreSQL 17 の使い捨て試験では、合成データと専用のUnixソケットを使用します。更新前に v1.0.0 のバックアップを実際に取得し、復元先で更新・再試行・再実行を確認してから、旧版と新版のアーカイブをそれぞれ別のDBへ復元します。PostgreSQL 17 の実行ファイルを `PATH` に置き、非rootで `scripts/test-disaster-recovery.sh --disposable` を実行するか、[復元ワークフロー](../.github/workflows/recovery.yml)のネットワークなしコンテナを使います。
 
 Docker版のSupabase bundleは自動更新しません。Community Releaseが指定するbundle tagだけを使い、Supabaseの[更新手順](https://supabase.com/docs/guides/self-hosting/updating)を確認してから更新します。
 
