@@ -1,4 +1,4 @@
-const FORMULA_PREFIX = /^[ \u00a0]*[=+\-@\t\r]/
+const FORMULA_PREFIX = /^[^\S\t\r\n]*[=+\-@＝＋－＠\t\r\n]/u
 const NEEDS_QUOTES = /[",\r\n]/
 
 export function sanitizeCsvCell(value: unknown): string {

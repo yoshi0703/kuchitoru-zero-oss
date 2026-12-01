@@ -6,6 +6,7 @@ import { ownerStorePath } from '../owner/store-scope'
 import { useI18n } from '../../shared/i18n'
 import { Button, EmptyState, LoadingState, Notice, PageTitle, Panel } from '../../shared/ui/ui'
 import { getAgencyComparison } from './agency-comparison-api'
+import { ComparisonCsvDownload } from './ComparisonCsvDownload'
 import { BatchDiagnosisLink } from '../batch-diagnosis/BatchDiagnosisPage'
 import './agency-comparison.css'
 
@@ -142,6 +143,9 @@ export function AgencyComparisonPage() {
               {text({ ja: '更新', en: 'Refresh' })}
             </Button>
           </div>
+          {page.items.length > 0 && (
+            <ComparisonCsvDownload key={JSON.stringify([user?.id, group, after])} group={group} after={after} />
+          )}
         </Panel>
       )}
     </main>

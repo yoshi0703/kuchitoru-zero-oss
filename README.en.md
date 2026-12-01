@@ -24,11 +24,18 @@ Open **Try the synthetic demo** from the landing page of a build that includes i
 - Prepare post and review reply drafts or check search rankings after configuring the required integrations
 - Manage multiple stores with separate member permissions
 - Configure surveys, retain response history, and export CSV or JSON files
+- Download QR survey metrics from Store comparison for internal reporting
 - Use the app from a phone or desktop browser
 
 Review drafts are based on each visitor's own responses. Do not use them to collect reviews in exchange for incentives or to solicit only positive reviews.
 
 Store management, surveys and manual editing work without an AI connection. Community disables Google Business Profile OAuth, synchronization and API publishing. The linked policy explains how the application handles existing Google-derived data. [Community policy](docs/gbp-policy.md)
+
+### Export store comparison metrics
+
+On a build with this feature, sign in as a store owner or administrator and open **Dashboard → Compare stores**. Choose a store group or **All authorized stores**, then select **Download this page’s metrics as CSV**. Each file covers the selected page (up to ten stores). Use **Next page** for more stores.
+
+The download checks your current store access and counts all QR responses with active Developer API sharing consent. The CSV contains a UTC retrieval time, the selected group ID (blank for all authorized stores), store IDs and names, response counts, counts with a rating, and average ratings out of five. A blank average means there were no eligible ratings. You can open the UTF-8 CSV in a spreadsheet without configuring a paid API or a model provider. Keep the file internal. Later withdrawals or access changes affect future downloads.
 
 ## Developer workflows
 

@@ -40,6 +40,7 @@ import { useI18n, type Locale } from '../../shared/i18n'
 import { AiProviderLogo } from '../../shared/ui/AiProviderLogo'
 import { copyText } from '../../shared/lib/clipboard'
 import { createCsv } from '../../shared/lib/csv'
+import { downloadTextFile } from '../../shared/lib/download-text-file'
 import { validateGoogleReviewUrl } from '../../shared/lib/google-review-url'
 import { createReviewAnalysisJson } from '../../shared/lib/review-analysis-export'
 import { Badge, Button, EmptyState, LoadingState, Notice, PageTitle, Panel } from '../../shared/ui/ui'
@@ -84,15 +85,6 @@ const reviewText = (row: InterviewRow, locale: Locale) => row.edited_review ?? r
 const formatMeoRoadmapDate = (value: string | null, locale: Locale) => value ? new Intl.DateTimeFormat(locale === 'ja' ? 'ja-JP' : 'en-US', {
   month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Tokyo',
 }).format(new Date(value)) : locale === 'ja' ? '公開日未定' : 'Release date TBD'
-function downloadTextFile(content: string, filename: string, type: string) {
-  const url = URL.createObjectURL(new Blob([content], { type }))
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = filename
-  anchor.click()
-  URL.revokeObjectURL(url)
-}
-
 async function downloadDataUrl(dataUrl: string, filename: string) {
   const blob = await fetch(dataUrl).then((response) => response.blob())
   const url = URL.createObjectURL(new Blob([blob], { type: 'image/png' }))
