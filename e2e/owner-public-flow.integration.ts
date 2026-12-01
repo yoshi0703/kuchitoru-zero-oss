@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { expect, test } from './fixtures'
+import { installIntegrationTurnstile } from './integration-turnstile'
 
 type ApiEnvelope<T> =
   | { success: true; data: T }
@@ -99,16 +100,7 @@ test.describe('real local Supabase integration', () => {
         status: 200,
       })
     })
-    await page.route(
-      'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit',
-      async (route) => {
-        await route.fulfill({
-          body: `window.turnstile={render:(_container,options)=>{queueMicrotask(()=>options.callback(${JSON.stringify(turnstileToken)}));return'integration-turnstile'},remove:()=>{}}`,
-          contentType: 'application/javascript',
-          status: 200,
-        })
-      },
-    )
+    await installIntegrationTurnstile(page, turnstileToken)
     await page.goto('/login')
     await page.getByLabel('メールアドレス').fill(email)
     await page.getByLabel('パスワード', { exact: true }).fill(password)

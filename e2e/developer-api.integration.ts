@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 
+import { installIntegrationTurnstile } from "./integration-turnstile";
 import { verifyLocalAuditRecord } from "./verify-local-audit-record";
 
 type RecordBody = Record<string, unknown>;
@@ -44,17 +45,7 @@ async function signInToComparison(
   await page.addInitScript((language) => {
     localStorage.setItem("kuchitoru.locale", language);
   }, locale);
-  await page.route(
-    "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
-    (route) =>
-      route.fulfill({
-        body:
-          `window.turnstile={render:(_container,options)=>{queueMicrotask(()=>options.callback(${
-            JSON.stringify(token)
-          }));return'integration-turnstile'},remove:()=>{}}`,
-        contentType: "application/javascript",
-      }),
-  );
+  await installIntegrationTurnstile(page, token);
   await page.goto("/dashboard/compare");
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("button", { name: copy.download })).toHaveCount(
