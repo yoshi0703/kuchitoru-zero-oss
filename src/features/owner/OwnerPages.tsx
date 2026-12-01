@@ -85,14 +85,11 @@ const reviewText = (row: InterviewRow, locale: Locale) => row.edited_review ?? r
 const formatMeoRoadmapDate = (value: string | null, locale: Locale) => value ? new Intl.DateTimeFormat(locale === 'ja' ? 'ja-JP' : 'en-US', {
   month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Tokyo',
 }).format(new Date(value)) : locale === 'ja' ? '公開日未定' : 'Release date TBD'
-async function downloadDataUrl(dataUrl: string, filename: string) {
-  const blob = await fetch(dataUrl).then((response) => response.blob())
-  const url = URL.createObjectURL(new Blob([blob], { type: 'image/png' }))
+function downloadUrl(url: string, filename: string) {
   const anchor = document.createElement('a')
   anchor.href = url
   anchor.download = filename
   anchor.click()
-  URL.revokeObjectURL(url)
 }
 
 function MobileMeoRoadmap({ storeId }: { storeId: string }) {
@@ -331,7 +328,7 @@ function QrPageForStore({ storeId }: { storeId: string }) {
       {message ? <Notice tone={messageTone}>{message}</Notice> : null}
       <Fades asChild inView inViewOnce holdDelay={70}>
       <div className="qr-page-grid"><section className="panel qr-large"><h2>{store.name}</h2>{qr ? <img src={qr} alt={text({ ja:`${publicUrl}のQRコード`, en:`QR code for ${publicUrl}` })} /> : null}<code>{publicUrl}</code></section>
-        <section className="panel action-list"><h2>{text({ ja:'共有する', en:'Share' })}</h2><Button onClick={() => void copyUrl()}><Copy />{text({ ja:'URLをコピー', en:'Copy URL' })}</Button><Button variant="secondary" onClick={() => qr && void downloadDataUrl(qr, 'kuchitoru-zero-qr.png').catch(() => { setMessageTone('error'); setMessage(text({ ja:'QRコードをダウンロードできませんでした。', en:'Could not download the QR code.' })) })}><Download />{text({ ja:'PNGをダウンロード', en:'Download PNG' })}</Button><Button variant="secondary" disabled={!navigator.share} onClick={() => void navigator.share?.({ title: store.name, url: publicUrl }).catch(() => { setMessageTone('error'); setMessage(text({ ja:'共有を完了できませんでした。', en:'Could not complete sharing.' })) })}><Share2 />{text({ ja:'共有', en:'Share' })}</Button><Button variant="secondary" onClick={() => window.print()}><Printer />{text({ ja:'印刷', en:'Print' })}</Button><hr />{store.status !== 'published' && !store.google_review_url ? <Notice tone="warning">{text({ ja:'公開前に、', en:'Before publishing, ' })}<Link to={ownerStorePath(storeId, '/store')}>{text({ ja:'店舗情報でGoogle口コミ投稿URLを登録', en:'add a Google review URL in store information' })}</Link>{text({ ja:'してください。', en:'.' })}</Notice> : <Button variant="secondary" animated={store.status !== 'published'} busy={statusMutation.isPending} onClick={() => statusMutation.mutate(store.status !== 'published')}>{store.status === 'published' ? <><Pause />{text({ ja:'公開を停止', en:'Unpublish' })}</> : <><Play />{text({ ja:'公開する', en:'Publish' })}</>}</Button>}</section></div>
+        <section className="panel action-list"><h2>{text({ ja:'共有する', en:'Share' })}</h2><Button onClick={() => void copyUrl()}><Copy />{text({ ja:'URLをコピー', en:'Copy URL' })}</Button><Button variant="secondary" onClick={() => qr && downloadUrl(qr, 'kuchitoru-zero-qr.png')}><Download />{text({ ja:'PNGをダウンロード', en:'Download PNG' })}</Button><Button variant="secondary" disabled={!navigator.share} onClick={() => void navigator.share?.({ title: store.name, url: publicUrl }).catch(() => { setMessageTone('error'); setMessage(text({ ja:'共有を完了できませんでした。', en:'Could not complete sharing.' })) })}><Share2 />{text({ ja:'共有', en:'Share' })}</Button><Button variant="secondary" onClick={() => window.print()}><Printer />{text({ ja:'印刷', en:'Print' })}</Button><hr />{store.status !== 'published' && !store.google_review_url ? <Notice tone="warning">{text({ ja:'公開前に、', en:'Before publishing, ' })}<Link to={ownerStorePath(storeId, '/store')}>{text({ ja:'店舗情報でGoogle口コミ投稿URLを登録', en:'add a Google review URL in store information' })}</Link>{text({ ja:'してください。', en:'.' })}</Notice> : <Button variant="secondary" animated={store.status !== 'published'} busy={statusMutation.isPending} onClick={() => statusMutation.mutate(store.status !== 'published')}>{store.status === 'published' ? <><Pause />{text({ ja:'公開を停止', en:'Unpublish' })}</> : <><Play />{text({ ja:'公開する', en:'Publish' })}</>}</Button>}</section></div>
       </Fades>
     </div>
   )
