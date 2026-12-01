@@ -162,10 +162,18 @@ stage 'stop upgraded services while preserving the upgraded volume' compose down
 source="$restore"
 release="$v1"
 export COMPOSE_PROJECT_NAME=community-ci-compose-restore
-stage 'fresh restore volume initialized by the same v1 PostgreSQL image' compose up -d --wait db
+stage 'fresh restore volume initialized with the original v1 Auth service' compose up -d --wait auth
 restored_volume=$(volume)
 [[ "$restored_volume" == community-ci-compose-restore_community-db-data && "$restored_volume" != "$legacy_volume" ]]
-# This database contains only the image's init fixture. The dump restores the original roles' objects.
+# Some cluster roles, including supabase_realtime_admin, are created by the
+# services on first boot. The database-level archive references those roles.
+stage 'initialize the original bundle roles on the fresh restore volume' compose up -d --wait
+[[ "$(compose exec -T db psql -XwAt --set=ON_ERROR_STOP=1 -U supabase_admin -d template1 \
+  -c "select count(*) from pg_roles where rolname = 'supabase_realtime_admin'")" == 1 ]]
+mapfile -t readers < <(compose ps --services --status running | grep -vx db)
+[[ ${#readers[@]} -gt 0 ]]
+stage 'stop the fresh restore bundle readers before loading the archive' compose stop "${readers[@]}"
+# Replacing the database keeps the roles initialized in the new cluster.
 stage 'replace the empty restore database' compose exec -T db psql -Xw --set=ON_ERROR_STOP=1 -U supabase_admin -d template1 \
   -c 'drop database postgres with (force)' -c 'create database postgres owner supabase_admin template template0'
 restore_archive() {
