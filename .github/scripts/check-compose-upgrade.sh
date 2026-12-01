@@ -177,6 +177,10 @@ restore_archive() {
     compose exec -T db rm -f /tmp/community-v1.dump
     return
   fi
+  return 1
+}
+if ! stage 'restore v1 archive in the separate volume' restore_archive; then
+  restore_log="$base/pg-restore.log"
   # Extract object names and common error classifications without SQL or connection strings.
   grep -Eo 'pg_restore: creating [A-Z ]{3,30} "[a-zA-Z0-9_.-]{1,90}"' "$restore_log" | tail -8 >&2 || true
   grep -Eio 'could not read from input file|could not execute query|connection to server.*failed|permission denied (for (schema|table|database) [A-Za-z0-9_.-]+)?|must be (superuser|owner) to [a-z ]+|already exists|does not exist|is not available|extension "[A-Za-z0-9_.-]+"|schema "[A-Za-z0-9_.-]+"|unsupported version|unrecognized configuration parameter "[A-Za-z0-9_.-]+"|violates [a-z ]+ constraint|cannot create extension|can only create extension in database [A-Za-z0-9_.-]+|input file appears to be a text format dump|out of memory' "$restore_log" |
@@ -185,9 +189,8 @@ restore_archive() {
   grep -E '^pg_restore: error:' "$restore_log" |
     sed -E 's/(postgres(ql)?:\/\/)[^ ]+/\1[redacted]/g; s/[A-Za-z0-9_+=\/-]{24,}/[redacted]/g' |
     cut -c1-240 | head -4 >&2 || true
-  return 1
-}
-stage 'restore v1 archive in the separate volume' restore_archive
+  exit 1
+fi
 stage 'restored v1 Compose web and services started' compose up -d --wait --build
 [[ "$(ledger)" == 20260829000000 ]]
 images restored-v1
