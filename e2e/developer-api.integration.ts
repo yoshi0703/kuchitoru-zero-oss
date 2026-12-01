@@ -2,9 +2,11 @@ import {
   deepStrictEqual as assertEquals,
   ok as assert,
 } from "node:assert/strict";
-import { test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { expect, type Page, test } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 
+import { installIntegrationTurnstile } from "./integration-turnstile";
 import { verifyLocalAuditRecord } from "./verify-local-audit-record";
 
 type RecordBody = Record<string, unknown>;
@@ -12,7 +14,75 @@ type ErrorBody = { error: { code: string } };
 type Location = { id: string; status: string; provenance: { source: string } };
 type TokenIssue = { data: { token: { id: string }; secret: string | null } };
 
-test("real developer REST invocation through the isolated Supabase gateway", async () => {
+const comparisonCopy = {
+  en: {
+    email: "Email address",
+    password: "Password",
+    signIn: "Sign in",
+    compare: "Compare stores",
+    title: "Store comparison",
+    download: "Download this page’s metrics as CSV",
+  },
+  ja: {
+    email: "メールアドレス",
+    password: "パスワード",
+    signIn: "ログイン",
+    compare: "店舗を比較",
+    title: "店舗比較",
+    download: "このページの集計CSVをダウンロード",
+  },
+};
+
+async function signInToComparison(
+  page: Page,
+  email: string,
+  password: string,
+  locale: keyof typeof comparisonCopy,
+) {
+  const token = process.env.KUCHITORU_INTEGRATION_TURNSTILE_TOKEN;
+  assert(token, "Use the repository local integration harness.");
+  const copy = comparisonCopy[locale];
+  await page.addInitScript((language) => {
+    localStorage.setItem("kuchitoru.locale", language);
+  }, locale);
+  await installIntegrationTurnstile(page, token);
+  await page.goto("/dashboard/compare");
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("button", { name: copy.download })).toHaveCount(
+    0,
+  );
+  await page.getByLabel(copy.email).fill(email);
+  await page.getByLabel(copy.password, { exact: true }).fill(password);
+  await page.getByRole("button", { name: copy.signIn, exact: true }).click();
+  await page.getByRole("link", { name: copy.compare, exact: true }).click();
+  await expect(page).toHaveURL(/\/dashboard\/compare$/);
+  await expect(page.getByRole("heading", { name: copy.title })).toBeVisible();
+}
+
+async function downloadComparison(
+  page: Page,
+  locale: keyof typeof comparisonCopy,
+) {
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: comparisonCopy[locale].download }).click(),
+  ]);
+  expect(file.suggestedFilename()).toBe("kuchitoru-store-comparison.csv");
+  const csv = await readFile(await file.path(), "utf8");
+  const [header, ...rows] = csv.trimEnd().split("\r\n");
+  expect(header).toBe(
+    "\uFEFFretrieved_at_utc,group_id,store_id,store_name,consented_responses,rated_responses,average_rating_out_of_5",
+  );
+  // Synthetic store names used here contain no CSV separators.
+  return new Map(rows.map((row) => {
+    const [timestamp, group, id, ...metrics] = row.split(",");
+    expect(timestamp).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+    expect(group).toBe("");
+    return [id, metrics];
+  }));
+}
+
+test("real developer REST invocation through the isolated Supabase gateway", async ({ page: ownerPage, browser }) => {
   const url = new URL(process.env.KUCHITORU_INTEGRATION_API_URL ?? "");
   const publishableKey = process.env.KUCHITORU_INTEGRATION_PUBLISHABLE_KEY;
   const localServiceKey = process.env.KUCHITORU_INTEGRATION_SECRET_KEY;
@@ -694,9 +764,20 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
     assertEquals(stillShared?.reviewParticipation, false);
     await draft(locationPath, review, 422, reviewKey);
 
+    await test.step("download only consented ratings through the signed-in comparison page", async () => {
+      await signInToComparison(ownerPage, email, password, "en");
+      const rows = await downloadComparison(ownerPage, "en");
+      assertEquals([...rows.keys()].sort(), stores.map(({ id }) => id).sort());
+      assertEquals(rows.get(first)?.slice(1), ["2", "2", "4"]);
+      assertEquals(rows.get(second)?.slice(1), ["0", "0", ""]);
+    });
     await request(`${publicPath}/feedback-consent/withdraw`, 200, {
       method: "POST",
       payload: { receipt: selected.data.withdrawalReceipt },
+    });
+    await test.step("download again without reloading after a visitor withdraws consent", async () => {
+      const rows = await downloadComparison(ownerPage, "en");
+      assertEquals(rows.get(first)?.slice(1), ["1", "1", "3"]);
     });
     assertEquals((await listFeedback()).data.map(({ rating }) => rating), [3]);
     assertEquals((await analysis()).data.averageRating, 3);
@@ -728,6 +809,7 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
       });
       const reviewer = data.user;
       assert(!error && reviewer?.email_confirmed_at);
+      let reviewerPage: Page | undefined;
       try {
         const { access_token: reviewerSession } = await request<
           { access_token: string }
@@ -744,6 +826,29 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
           payload: {
             payload: { userId: reviewer.id, role: "owner", scope: "store" },
           },
+        });
+
+        const { data: reviewerStore } = await request<{ data: { id: string } }>(
+          `${ownerBase}/stores`,
+          200,
+          {
+            method: "POST",
+            bearer: reviewerSession,
+            key: crypto.randomUUID(),
+            payload: { name: "Synthetic reviewer location" },
+          },
+        );
+        const mobilePage = reviewerPage = await browser.newPage({
+          baseURL: new URL(ownerPage.url()).origin,
+          viewport: { width: 390, height: 844 },
+        });
+        await test.step("a mobile operator exports only the owned and granted locations", async () => {
+          await signInToComparison(mobilePage, reviewerEmail, password, "ja");
+          const rows = await downloadComparison(mobilePage, "ja");
+          assertEquals(
+            [...rows.keys()].sort(),
+            [first, reviewerStore.id].sort(),
+          );
         });
 
         const createCandidate = () =>
@@ -783,6 +888,10 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
           method: "POST",
           bearer: owner,
           payload: { recordId: reviewer.id, payload: { scope: "store" } },
+        });
+        await test.step("the next download excludes the revoked location in the same browser session", async () => {
+          const rows = await downloadComparison(mobilePage, "ja");
+          assertEquals([...rows.keys()], [reviewerStore.id]);
         });
         const deniedList = await request<ErrorBody>(reviews, 403, {
           bearer: reviewerSession,
@@ -832,6 +941,7 @@ test("real developer REST invocation through the isolated Supabase gateway", asy
           status: "rejected",
         });
       } finally {
+        await reviewerPage?.close();
         await adminClient.auth.admin.deleteUser(reviewer.id);
       }
     });

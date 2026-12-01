@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createCsv, sanitizeCsvCell } from './csv'
 
 describe('sanitizeCsvCell', () => {
-  it.each(['=1+1', '+cmd', '-2+3', '@sum', '\tformula', '\rformula', '  =1+1'])(
+  it.each(['=1+1', '+cmd', '-2+3', '@sum', '\tformula', '\rformula', '\nformula', '  =1+1', '　＝1+1'])(
     'neutralizes spreadsheet formula input %s',
     (value) => expect(sanitizeCsvCell(value).replace(/^"/, '').startsWith("'")).toBe(true),
   )

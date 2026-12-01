@@ -11,8 +11,10 @@ const { rpc, request, identity } = vi.hoisted(() => ({
   request: vi.fn(),
   identity: { id: 'fixture-owner' },
 }))
+const { downloadTextFile } = vi.hoisted(() => ({ downloadTextFile: vi.fn() }))
 vi.mock('../../shared/api/supabase', () => ({ supabase: { rpc } }))
 vi.mock('../auth/auth-context', () => ({ useAuth: () => ({ user: { id: identity.id } }) }))
+vi.mock('../../shared/lib/download-text-file', () => ({ downloadTextFile }))
 
 const storeId = 'ac000000-0000-4000-8000-000000000011'
 const nextStoreId = 'ac000000-0000-4000-8000-000000000012'
@@ -113,4 +115,61 @@ test('never reuses another actor’s comparison and hides rows after denial', as
   expect(screen.queryByRole('link', { name: store.name })).toBeNull()
   expect(await screen.findByText('You do not have access to this comparison.')).toBeVisible()
   await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+})
+
+test('downloads only freshly authorized metrics for the selected group and page', async () => {
+  const groups = [{ id: groupId, name: 'Synthetic group' }]
+  request
+    .mockResolvedValueOnce({ data: { ...empty, groups, items: [store] }, error: null })
+    .mockResolvedValueOnce({ data: { ...empty, groups, items: [store], nextCursor: storeId }, error: null })
+    .mockResolvedValueOnce({ data: { ...empty, groups, items: [{ ...store, id: nextStoreId }] }, error: null })
+    .mockResolvedValueOnce({
+      data: {
+        ...empty,
+        groups,
+        items: [{
+          ...store, id: nextStoreId, name: '=1+1, "Second"', feedbackCount: 0, ratedCount: 0, averageRating: null,
+        }],
+      },
+      error: null,
+    })
+  renderComparison()
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Store group' }), { target: { value: groupId } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Next page' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Download this page’s metrics as CSV' }))
+
+  await waitFor(() => expect(downloadTextFile).toHaveBeenCalledTimes(1))
+  expect(rpc).toHaveBeenLastCalledWith('agency_comparison', { p_group: groupId, p_after: storeId, p_limit: 10 })
+  const [csv, filename, type] = downloadTextFile.mock.calls[0] ?? []
+  expect(filename).toBe('kuchitoru-store-comparison.csv')
+  expect(type).toBe('text/csv;charset=utf-8')
+  expect(csv.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/, 'UTC')).toBe(
+    '\uFEFFretrieved_at_utc,group_id,store_id,store_name,consented_responses,rated_responses,average_rating_out_of_5\r\n' +
+    `UTC,${groupId},${nextStoreId},"'=1+1, ""Second""",0,0,\r\n`,
+  )
+})
+
+test('does not download a stale page after the export is denied or the scope changes', async () => {
+  const groups = [{ id: groupId, name: 'Synthetic group' }]
+  const page = { ...empty, groups, items: [store] }
+  let completeDownload: (value: { data: typeof page; error: null }) => void = () => {}
+  request
+    .mockResolvedValueOnce({ data: page, error: null })
+    .mockResolvedValueOnce({ data: null, error: { code: '42501' } })
+    .mockImplementationOnce(() => new Promise((resolve) => { completeDownload = resolve }))
+    .mockResolvedValueOnce({ data: empty, error: null })
+  renderComparison()
+  const button = await screen.findByRole('button', { name: 'Download this page’s metrics as CSV' })
+  fireEvent.click(button)
+  expect(await screen.findByText('Could not create the CSV. Check your access and connection.')).toBeVisible()
+  expect(downloadTextFile).not.toHaveBeenCalled()
+
+  fireEvent.click(button)
+  const signal = request.mock.lastCall?.[0] as AbortSignal
+  fireEvent.change(screen.getByRole('combobox', { name: 'Store group' }), { target: { value: groupId } })
+  await screen.findByText('No stores available to compare')
+  expect(signal.aborted).toBe(true)
+  completeDownload({ data: page, error: null })
+  expect(downloadTextFile).not.toHaveBeenCalled()
+  expect(screen.queryByRole('button', { name: 'Download this page’s metrics as CSV' })).toBeNull()
 })
